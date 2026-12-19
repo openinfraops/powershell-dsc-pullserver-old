@@ -77,6 +77,11 @@ type HTTPConfig struct {
 	// IP; otherwise these headers are ignored (anti-bypass of the rate limit via
 	// spoofing).
 	TrustedProxies                          []string `json:"trusted_proxies"`
+	// UIPath optionally points to a directory that overrides the embedded web UI
+	// assets (templates/ and web/). Files found there take precedence over the
+	// compiled-in assets, for customization. Empty/absent => the embedded assets
+	// are used.
+	UIPath string `json:"ui_dir"`
 	EnableAgentPurge                        bool     `json:"enable_agent_purge"`
 	AgentPurgeRetentionDays                 int      `json:"agent_purge_retention_days"`
 	AgentPurgeIntervalMins                  int      `json:"agent_purge_interval_mins"`

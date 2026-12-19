@@ -3,7 +3,7 @@ package auth
 import (
 	"database/sql"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/db"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"net/http"
 	"strings"

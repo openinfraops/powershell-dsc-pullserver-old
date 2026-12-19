@@ -1,36 +1,41 @@
 package routes
 
 import (
+	"bytes"
+	"io"
 	"net/http"
-	"path/filepath"
+	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/handlers"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 )
 
 // WebLoginHandler serves the login page
 func WebLoginHandler(w http.ResponseWriter, r *http.Request) {
-	exeDir, err := utils.ExePath()
+	f, err := web.TemplatesFS().Open("login.tmpl")
 	if err != nil {
 		http.Error(w, "Template error: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	baseDir := filepath.Dir(exeDir)
-	loginPath := filepath.Join(baseDir, "templates/login.tmpl")
-	http.ServeFile(w, r, loginPath)
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		http.Error(w, "Template error: "+err.Error(), http.StatusInternalServerError)
+		return
+	}
+	http.ServeContent(w, r, "login.tmpl", time.Time{}, bytes.NewReader(data))
 }
 
 // WebUsersHandler serves the users page
 func WebUsersHandler(w http.ResponseWriter, r *http.Request) {
-	handlers.RenderPage(w, r, "users.tmpl", "Users")
+	web.RenderPage(w, r, "users.tmpl", "Users")
 }
 
 // WebUserEditHandler serves the user edit page
 func WebUserEditHandler(w http.ResponseWriter, r *http.Request) {
-	handlers.RenderPage(w, r, "user_edit.tmpl", "Edit User")
+	web.RenderPage(w, r, "user_edit.tmpl", "Edit User")
 }
 
 // WebUserPasswordHandler serves the user password page
 func WebUserPasswordHandler(w http.ResponseWriter, r *http.Request) {
-	handlers.RenderPage(w, r, "user_password.tmpl", "User Password")
+	web.RenderPage(w, r, "user_password.tmpl", "User Password")
 }

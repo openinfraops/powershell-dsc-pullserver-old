@@ -77,7 +77,7 @@ When a breaking change is unavoidable, it must:
 
 ## Zabbix template
 
-A [Zabbix 7.0 template](../monitoring/zabbix_template.yml) for monitoring the pull server is bundled in this repository. It consumes the unauthenticated [`/health`](dscpull/configuration.md#monitoring-endpoints) endpoint, the gated `/metrics` endpoint, and the authenticated `/api/v1` endpoints.
+A [Zabbix 7.0 template](../contrib/zabbix/zabbix_template.yml) for monitoring the pull server is bundled in this repository. It consumes the unauthenticated [`/health`](dscpull/configuration.md#monitoring-endpoints) endpoint, the gated `/metrics` endpoint, and the authenticated `/api/v1` endpoints.
 
 ### Data source and items
 

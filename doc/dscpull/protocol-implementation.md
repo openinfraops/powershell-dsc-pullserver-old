@@ -3,7 +3,7 @@
 This page records which operations of the **Microsoft Desired State Configuration Pull Model Protocol ([MS-DSCPM])** are implemented by `go-dsc-pull`, and how. The reference specification in the repository is `doc/[MS-DSCPM].pdf` (v20240423).
 
 > **Reference per-operation.** A line-by-line mapping of the protocol is maintained
-> in [`../dsc-protocole-spec/`](../dsc-protocole-spec/README.md) — one file per
+> in [`../dsc-protocol-spec/`](../dsc-protocol-spec/README.md) — one file per
 > operation (e.g. `registerdscagent.md`, `getdscaction.md`, …) plus a common
 > reference for HTTP headers / URI parameters (`_common.md`) and the full JSON
 > schema (`json-schema.md`). Use those files to verify wire-format alignment.

@@ -57,18 +57,18 @@ jobs:
             echo "::error::build/version.json (${VERSION}) does not match the release tag (${GITHUB_REF_NAME}). Bump the version before tagging."
             exit 1
           fi
-          for f in db/schema_sqlite.sql db/schema_mssql.sql; do
+          for f in internal/store/migrations/schema_sqlite.sql internal/store/migrations/schema_mssql.sql; do
             if ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
               echo "::error::$f does not stamp db_version to ${VERSION}"
               exit 1
             fi
           done
-          if [ ! -f "db/migration_v${VERSION}.sql" ] || ! grep -qE "'${VERSION}'" "db/migration_v${VERSION}.sql"; then
-            echo "::error::db/migration_v${VERSION}.sql missing or does not stamp ${VERSION}"
+          if [ ! -f "internal/store/migrations/migration_v${VERSION}.sql" ] || ! grep -qE "'${VERSION}'" "internal/store/migrations/migration_v${VERSION}.sql"; then
+            echo "::error::internal/store/migrations/migration_v${VERSION}.sql missing or does not stamp ${VERSION}"
             exit 1
           fi
-          if [ ! -f "doc/release_v${VERSION}.md" ]; then
-            echo "::error::doc/release_v${VERSION}.md not found"
+          if [ ! -f "doc/releases/release_v${VERSION}.md" ]; then
+            echo "::error::doc/releases/release_v${VERSION}.md not found"
             exit 1
           fi
           echo "Release tag ${GITHUB_REF_NAME} matches version markers: ${VERSION}"
@@ -226,7 +226,7 @@ jobs:
       - name: Test SQL Server migration
         env:
           MSSQL_TEST_PASSWORD: ${{ env.MSSQL_SA_PASSWORD }}
-        run: go test -v -timeout 300s -run 'TestMSSQL_' ./internal/db/
+        run: go test -v -timeout 300s -run 'TestMSSQL_' ./internal/store/
 
   release:
     needs: [build-windows, zip-powershell, mssql-test]

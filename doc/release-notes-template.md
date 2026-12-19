@@ -27,7 +27,7 @@ Describe the change in plain language. Include the motivation, the user-visible 
 
 > **When writing a release note**
 > - Keep the same structure as the previous release notes in this folder.
-> - Update the **latest** `doc/release_v*.md` (the newest) for in-progress work — never a historical one.
+> - Update the **latest** `doc/releases/release_v*.md` (the newest) for in-progress work — never a historical one.
 > - Always include the `API changes` section (write "No API changes" if none).
 > - List every impacted file in `## Impacted files`.
 > - Reference this file from the [documentation index](README.md#release-notes).

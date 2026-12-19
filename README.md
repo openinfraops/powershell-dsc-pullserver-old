@@ -41,7 +41,7 @@ The planned direction of the project — delivered releases, upcoming hardening 
 - [Log files](doc/logging.md) — combined and per-category log files (`-ui`, `-dsc`, `-scheduler`, `-core`), message prefixes, rotation, and the `disable_category_logs` toggle
 - [Audit trail](doc/Audit.md) — audited events, stored fields, retention, access control, gaps
 - [Database schema](doc/DatabaseSchema.md)
-- [DSC Pull Server configuration guide](doc/dscpull/configuration.md) (focused, mutual-TLS)
+- [DSC Pull Server configuration guide](doc/dscpull/configuration.md) (focused on `dsc_pullserver` runtime behaviour) 
 - [Configuration repository (Git) & Scheduler](doc/dscpull/configuration-repo.md)
 - [Node Registration](doc/dscpull/registration.md)
 - [Security](doc/dscpull/security.md)
@@ -58,7 +58,7 @@ The planned direction of the project — delivered releases, upcoming hardening 
 
 ## Getting started
 
-The server ships as a single self-contained **Go** executable — no Go runtime is needed on the target host. Grab the latest pre-built binary from the [GitHub Releases page](https://github.com/openinfraops/powershell-dsc-pullserver/releases) (the release zip keeps the required `web/`, `templates/` and `db/` directories).
+The server ships as a single self-contained **Go** executable — no Go runtime is needed on the target host, and the web UI assets (templates and static files) plus the database schema are embedded in the binary, so no companion `web/`, `templates/` or `db/` directories are required. Grab the latest pre-built binary from the [GitHub Releases page](https://github.com/openinfraops/powershell-dsc-pullserver/releases).
 
 To install or update on Windows, use the provided scripts (run as Administrator):
 
@@ -72,7 +72,7 @@ To install or update on Windows, use the provided scripts (run as Administrator)
 
 Then:
 
-- Edit `config.json` (database, SAML, web UI, DSC settings) — use [`config_example.json`](config_example.json) as a starting point.
+- Edit `config.json` (database, SAML, web UI, DSC settings) — use [`examples/config.json`](examples/config.json) as a starting point.
   - `config.json` is resolved **next to the executable**, so it is found regardless of the working directory (important for a Windows service, which the SCM starts in `System32`). Override the location with the `--config <path>` flag (`DSC-Admin-Console.exe --config C:\shared\config.json`) or the `DSC_CONFIG` environment variable; a relative `--config` path is resolved next to the executable too, and an absolute path is used as-is.
   - Optionally enable the [syslog output](doc/syslog.md) to forward application logs and audit events to a centralised server (SIEM, rsyslog, Graylog, Zabbix) in addition to the local file.
 - Bootstrap the initial admin account: `DSC-Admin-Console.exe init-bootstrap-admin`.

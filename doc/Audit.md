@@ -12,8 +12,8 @@ the identified gaps and their follow-up issues.
 ## Storage
 
 Audit events are stored in the `audit` table (created in
-`db/migration_v0.0.6_to_v1.0.0.sql` for MSSQL upgrades, and in
-`db/schema_sqlite.sql` / `db/schema_mssql.sql` for fresh deployments;
+`internal/store/migrations/migration_v0.0.6_to_v1.0.0.sql` for MSSQL upgrades, and in
+`internal/store/migrations/schema_sqlite.sql` / `internal/store/migrations/schema_mssql.sql` for fresh deployments;
 `db.EnsureAuditSchema` adds the columns and triggers on already-created
 databases). Every event is written by `db.InsertAudit(...)` /
 `db.InsertAuditBeforeAfter(...)`, which also forwards the entry to syslog when
@@ -222,7 +222,7 @@ The `.zip` path in `module_upload.go` now goes through `db.InsertAudit`, so the
 entry matches the real `audit` table. Resolved on the `v1.11.0` branch.
 
 ### 6. Audit table was not created on SQLite (bug) — **resolved**
-`db/schema_sqlite.sql` now creates the `audit` table (`CREATE TABLE IF NOT
+`internal/store/migrations/schema_sqlite.sql` now creates the `audit` table (`CREATE TABLE IF NOT
 EXISTS audit`), so the trail works on SQLite deployments. Resolved on the
 `v1.11.0` branch.
 

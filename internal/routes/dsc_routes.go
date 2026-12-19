@@ -2,7 +2,7 @@ package routes
 
 import (
 	"net/http"
-	"github.com/openinfraops/powershell-dsc-pullserver/handlers"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"database/sql"
 	"strings"
@@ -12,16 +12,16 @@ import (
 // RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux
 func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 	// Strict MS-DSCPM registration route: PUT only.
-	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", handlers.RegisterHandler)
-	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", handlers.ConfigurationContentHandler)
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", handlers.SendReportHandler)
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", handlers.CertificateRotationHandler)
-	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", handlers.GetReportsHandler)
+	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler)
+	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", dsc.ConfigurationContentHandler)
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler)
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", dsc.CertificateRotationHandler)
+	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", dsc.GetReportsHandler)
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{id}/GetDscAction", func(w http.ResponseWriter, r *http.Request) {
 		raw := r.PathValue("id")
 		agentId := utils.ExtractAgentId(raw)
 		log.Printf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
-		handlers.GetDscActionNodeHandlerWithId(w, r, agentId)
+		dsc.GetDscActionNodeHandlerWithId(w, r, agentId)
 	})
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{module}/ModuleContent", func(w http.ResponseWriter, r *http.Request) {
 		moduleSeg := r.PathValue("module")
@@ -49,6 +49,6 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 		q.Set("ModuleVersion", version)
 		if checksum != "" { q.Set("Checksum", checksum) }
 		r.URL.RawQuery = q.Encode()
-		handlers.ModuleDownloadHandler(dbConn)(w, r)
+		dsc.ModuleDownloadHandler(dbConn)(w, r)
 	})
 }

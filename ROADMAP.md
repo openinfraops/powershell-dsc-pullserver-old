@@ -20,7 +20,7 @@ This roadmap describes what go-dsc-pull has delivered so far and what is propose
 | 13 December | v1.16.0 | Hardening release: HTTP security headers on every response, offline-vendored client libraries, content-hash immutable asset caching, log-line injection fixes and SAST cleanup, audit for user/SAML/certificate-rotation operations, drift hardening (per-report resource cap + drift-event retention), legacy API-token path retired, full MS-DSCPM protocol mapped into the docs |
 | 15 December | v1.17.0 | Progressive rollout step 1 (deployment rings + gate, force/freeze, dependencies, orphan last ring, rollout screen), strict registration validation, SAST/CSP follow-up (`{{asset}}` auto-escaped, all SQL fully parameterised, `persist-credentials: false` on checkout) |
 
-See the `doc/release_v*.md` notes for the details of each version.
+See the `doc/releases/release_v*.md` notes for the details of each version.
 
 ## Delivered in v1.17.0
 

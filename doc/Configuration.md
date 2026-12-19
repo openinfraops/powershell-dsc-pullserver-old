@@ -2,7 +2,7 @@
 
 This page describes all configuration options available in `config.json` for the DSC Admin Console.
 
-> **This page is the exhaustive reference for every `config.json` section** (`database`, `dsc_pullserver`, `web_ui`, `saml`, `syslog`). For a **focused guide to the `dsc_pullserver` block** — mutual-TLS deep dive, secure secret generation and the startup security warnings — see [DSC Pull Server configuration](dscpull/configuration.md). For the syslog output, see [Forwarding logs to a syslog server](syslog.md).
+> **This page is the exhaustive reference for every `config.json` section** (`database`, `dsc_pullserver`, `web_ui`, `saml`, `syslog`). For the `dsc_pullserver` **runtime behaviour** (reboot detection, error detection, the DB-stored `dsc_settings` values and the monitoring endpoints), see [DSC Pull Server configuration](dscpull/configuration.md). For the syslog output, see [Forwarding logs to a syslog server](syslog.md).
 
 ---
 
@@ -263,7 +263,7 @@ The server writes application logs to files **next to the executable** (same dir
 
 - [Log files & log rotation](logging.md) — the combined and per-category log files, what each contains, rotation settings.
 - [Forwarding logs to a syslog server](syslog.md) — optional syslog output (RFC 5424) forwarded to a SIEM/rsyslog/Zabbix.
-- [DSC Pull Server configuration](dscpull/configuration.md) — focused guide to the `dsc_pullserver` block: mutual TLS, secure secret generation, startup warnings.
+- [DSC Pull Server configuration](dscpull/configuration.md) — `dsc_pullserver` runtime behaviour: reboot detection, error detection, DB-stored settings, monitoring endpoints.
 - [DSC Pull Server documentation](dscpull/README.md)
 - [WEB UI documentation](webui/README.md)
 - [Installation](installation.md)

@@ -1,7 +1,7 @@
 package service
 
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
 // WriteServiceLog writes a message to a log file next to the binary

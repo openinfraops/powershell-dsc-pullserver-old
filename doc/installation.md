@@ -59,7 +59,7 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 
 3. **Database setup:**
    - **SQLite:** nothing to do. The server creates the `dsc.db` file and the tables automatically on first start (`db.InitDB`).
-   - **MSSQL:** the **database** must exist on your SQL Server instance (`CREATE DATABASE DSCPullServer`). The **tables** are created automatically by the server on start; the [db/schema_mssql.sql](../db/schema_mssql.sql) script is provided as a reference and for pre-provisioning if you prefer to create the schema before first run.
+   - **MSSQL:** the **database** must exist on your SQL Server instance (`CREATE DATABASE DSCPullServer`). The **tables** are created automatically by the server on start; the [internal/store/migrations/schema_mssql.sql](../internal/store/migrations/schema_mssql.sql) script is provided as a reference and for pre-provisioning if you prefer to create the schema before first run.
    - The server loads and initializes the schema automatically when the database is empty (check `dsc-pull-server.log` for confirmation). You do **not** need to run the schema script manually on a fresh install.
 
 4. **Create the initial administrator account:**

@@ -6,8 +6,8 @@ This page documents the database schema for the DSC Pull Server. The same data m
 
 | Backend | Schema file | Notes |
 |---------|-------------|-------|
-| SQLite  | `db/schema_sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
-| MSSQL   | `db/schema_mssql.sql`  | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
+| SQLite  | `internal/store/migrations/schema_sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
+| MSSQL   | `internal/store/migrations/schema_mssql.sql`  | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
 
 > Type mapping (SQLite → MSSQL): `TEXT`→`NVARCHAR`, `INTEGER`→`INT`, `BOOLEAN`→`BIT`, `TIMESTAMP`→`DATETIME`, `BLOB`→`VARBINARY(MAX)`, auto-increment `INTEGER PRIMARY KEY AUTOINCREMENT`→`INT IDENTITY(1,1) PRIMARY KEY`.
 
@@ -301,7 +301,7 @@ Single-row table holding the configuration-repository sync settings.
 
 ## Schema Evolution
 
-- **SQLite**: update `db/schema_sqlite.sql`. Schema is created with `CREATE TABLE IF NOT EXISTS`; the server also calls `Ensure*Schema` helpers at startup to add columns missing on older databases.
-- **MSSQL**: update `db/schema_mssql.sql`. MSSQL uses `IF NOT EXISTS` guards for idempotent creation and `ALTER TABLE ... ADD` migrations for new columns.
+- **SQLite**: update `internal/store/migrations/schema_sqlite.sql`. Schema is created with `CREATE TABLE IF NOT EXISTS`; the server also calls `Ensure*Schema` helpers at startup to add columns missing on older databases.
+- **MSSQL**: update `internal/store/migrations/schema_mssql.sql`. MSSQL uses `IF NOT EXISTS` guards for idempotent creation and `ALTER TABLE ... ADD` migrations for new columns.
 
 > Always back up your database before applying schema changes or upgrading.
