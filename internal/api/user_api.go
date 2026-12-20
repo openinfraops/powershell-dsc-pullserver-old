@@ -110,7 +110,10 @@ func ListUserAPITokensHandler(db *sql.DB) http.HandlerFunc {
 			var t schema.APIToken
 			var revokedAt sql.NullString
 			var tokenSHA sql.NullString
-			rows.Scan(&t.ID, &t.UserID, &t.Label, &t.IsActive, &t.CreatedAt, &revokedAt, &tokenSHA)
+			if err := rows.Scan(&t.ID, &t.UserID, &t.Label, &t.IsActive, &t.CreatedAt, &revokedAt, &tokenSHA); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
 			if revokedAt.Valid {
 				t.RevokedAt = &revokedAt.String
 			} else {

@@ -85,6 +85,19 @@ jobs:
           set -euo pipefail
           go run ./cmd/funlencheck .
 
+      # Fails the job when any unchecked error is silently dropped. errcheck
+      # flags every call whose error value is ignored; the committed
+      # errcheck.exclude lists the deliberate best-effort cases (deferred
+      # Close/Rollback, HTTP response-writer Write, JSON Encode, os.Remove
+      # cleanup, and the WriteLogFile calls being migrated to log/slog). Anything
+      # outside that list is a genuine ignored error and must be handled.
+      - name: Check ignored errors (errcheck)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go install github.com/kisielk/errcheck@v1.30.0
+          errcheck -ignoretests -exclude errcheck.exclude ./...
+
       # Fail the job when the release version markers drift apart. build/version.json
       # is the single source of truth for the app/tag version. Since FN3 the schema
       # is a single ordered migration set (numbered, with a SQLite and SQL Server

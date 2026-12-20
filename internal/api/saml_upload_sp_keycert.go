@@ -120,8 +120,10 @@ func SAMLUploadSPKeyCertHandler(w http.ResponseWriter, r *http.Request) {
 		zipFile, err := os.Create(zipName)
 		if err == nil {
 			zipWriter := zip.NewWriter(zipFile)
-			addFileToZip(zipWriter, keyPath)
-			addFileToZip(zipWriter, certPath)
+			// Best-effort archive of the existing key/cert: a failed addFileToZip
+			// only yields an incomplete backup, never a failed upload.
+			_ = addFileToZip(zipWriter, keyPath)
+			_ = addFileToZip(zipWriter, certPath)
 			zipWriter.Close()
 			zipFile.Close()
 		}

@@ -16,6 +16,6 @@ func LoggingMiddleware(next http.Handler, category Category) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &schema.StatusRecorder{ResponseWriter: w, Status: 200}
 		next.ServeHTTP(rec, r)
-		WriteLogFileCategory(fmt.Sprintf("INFO [HTTP] %s %s %s %d", r.Method, r.URL.Path, r.RemoteAddr, rec.Status), category)
+		_ = WriteLogFileCategory(fmt.Sprintf("INFO [HTTP] %s %s %s %d", r.Method, r.URL.Path, r.RemoteAddr, rec.Status), category)
 	})
 }
