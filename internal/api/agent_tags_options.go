@@ -8,31 +8,22 @@ import (
 )
 
 // AgentTagsOptionsHandler returns the distinct tag keys present on the
-// nodes, to feed the tag filter/selector of the Nodes page.
+// nodes, to feed the tag filter/selector of the Nodes page. The store is injected
+// at route registration (OPT6/F24).
 //
 //	GET /api/v1/agents/tags/options
-func AgentTagsOptionsHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodGet {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	database := db.Shared()
-
-	rows, err := database.Query(`SELECT DISTINCT tag_key FROM agent_tags WHERE tag_key IS NOT NULL AND tag_key <> '' ORDER BY tag_key`)
-	if err != nil {
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
-	}
-	defer rows.Close()
-
-	keys := []string{}
-	for rows.Next() {
-		var k string
-		if err := rows.Scan(&k); err == nil {
-			keys = append(keys, k)
+func AgentTagsOptionsHandler(s *db.TagStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
 		}
+		keys, err := s.DistinctTagKeys()
+		if err != nil {
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"keys": keys})
 	}
-
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"keys": keys})
 }

@@ -187,3 +187,20 @@ func (s *NodeStore) RotateCertificate(agentID string, thumbprint, subject, issue
 		thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, agentID)
 	return err
 }
+
+// SoftDeleteAgent moves a node to the trash (soft delete), recording who did it.
+func (s *NodeStore) SoftDeleteAgent(driver, agentID, deletedBy string) error {
+	return SoftDeleteAgent(s.db, driver, agentID, deletedBy)
+}
+
+// RestoreAgent brings a node out of the trash.
+func (s *NodeStore) RestoreAgent(driver, agentID string) error {
+	return RestoreAgent(s.db, driver, agentID)
+}
+
+// MarkAgentNeedsRecompile sets the needs_recompile flag on a node. It is the
+// shared effect of a restore or a tag write.
+func (s *NodeStore) MarkAgentNeedsRecompile(agentID string) error {
+	_, err := s.db.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentID)
+	return err
+}

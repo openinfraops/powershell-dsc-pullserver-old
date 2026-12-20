@@ -63,194 +63,197 @@ func writeBulkResult(w http.ResponseWriter, processed, failed int, errs []string
 }
 
 // BulkAgentsRecompileHandler triggers the recompilation of the configuration of
-// several nodes. Restricted to admins.
+// several nodes. Restricted to admins. The store is injected at route
+// registration (OPT6/F24).
 //
 //	POST /api/v1/agents/bulk/recompile  {"agent_ids": ["..."]}
-func BulkAgentsRecompileHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	req, err := decodeBulkAgentReq(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-
-	processed, failed := 0, 0
-	errs := []string{}
-	for _, id := range req.AgentIDs {
-		var nodeName string
-		if err := database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, id).Scan(&nodeName); err != nil || strings.TrimSpace(nodeName) == "" {
-			failed++
-			errs = append(errs, id+": agent not found")
-			continue
+func BulkAgentsRecompileHandler(s *db.NodeStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
 		}
-		TriggerNodeRecompileAsync(id, nodeName)
-		processed++
+		req, err := decodeBulkAgentReq(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !auth.IsAdmin(r, s.DB()) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+
+		processed, failed := 0, 0
+		errs := []string{}
+		for _, id := range req.AgentIDs {
+			nodeName, found, err := s.NodeName(id)
+			if err != nil || !found || strings.TrimSpace(nodeName) == "" {
+				failed++
+				errs = append(errs, id+": agent not found")
+				continue
+			}
+			TriggerNodeRecompileAsync(id, nodeName)
+			processed++
+		}
+		writeBulkResult(w, processed, failed, errs)
 	}
-	writeBulkResult(w, processed, failed, errs)
 }
 
 // BulkAgentsTrashHandler moves several nodes to trash (soft delete).
 //
 //	POST /api/v1/agents/bulk/trash  {"agent_ids": ["..."]}
-func BulkAgentsTrashHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	req, err := decodeBulkAgentReq(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-
-	deletedBy := currentUserEmail(r, database)
-	driver := global.AppConfig.Database.Driver
-
-	processed, failed := 0, 0
-	errs := []string{}
-	for _, id := range req.AgentIDs {
-		if err := db.SoftDeleteAgent(database, driver, id, deletedBy); err != nil {
-			failed++
-			errs = append(errs, id+": "+err.Error())
-			continue
+func BulkAgentsTrashHandler(s *db.NodeStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
 		}
-		_ = db.InsertAudit(database, driver, deletedBy, "trash", "agent", "Moved agent to trash: "+id, "")
-		processed++
+		req, err := decodeBulkAgentReq(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !auth.IsAdmin(r, s.DB()) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+
+		deletedBy := currentUserEmail(r, s.DB())
+		driver := global.AppConfig.Database.Driver
+
+		processed, failed := 0, 0
+		errs := []string{}
+		for _, id := range req.AgentIDs {
+			if err := s.SoftDeleteAgent(driver, id, deletedBy); err != nil {
+				failed++
+				errs = append(errs, id+": "+err.Error())
+				continue
+			}
+			_ = db.InsertAudit(s.DB(), driver, deletedBy, "trash", "agent", "Moved agent to trash: "+id, "")
+			processed++
+		}
+		writeBulkResult(w, processed, failed, errs)
 	}
-	writeBulkResult(w, processed, failed, errs)
 }
 
 // BulkAgentsRestoreHandler brings several nodes out of the trash.
 //
 //	POST /api/v1/agents/bulk/restore  {"agent_ids": ["..."]}
-func BulkAgentsRestoreHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	req, err := decodeBulkAgentReq(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-
-	deletedBy := currentUserEmail(r, database)
-	driver := global.AppConfig.Database.Driver
-
-	processed, failed := 0, 0
-	errs := []string{}
-	for _, id := range req.AgentIDs {
-		if err := db.RestoreAgent(database, driver, id); err != nil {
-			failed++
-			errs = append(errs, id+": "+err.Error())
-			continue
+func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
 		}
-		// On return from trash, the configuration must be recalculated.
-		_, _ = database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, id)
-		var nodeName string
-		_ = database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, id).Scan(&nodeName)
-		TriggerNodeRecompileAsync(id, nodeName)
-		_ = db.InsertAudit(database, driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
-		processed++
+		req, err := decodeBulkAgentReq(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if !auth.IsAdmin(r, s.DB()) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+
+		deletedBy := currentUserEmail(r, s.DB())
+		driver := global.AppConfig.Database.Driver
+
+		processed, failed := 0, 0
+		errs := []string{}
+		for _, id := range req.AgentIDs {
+			if err := s.RestoreAgent(driver, id); err != nil {
+				failed++
+				errs = append(errs, id+": "+err.Error())
+				continue
+			}
+			// On return from trash, the configuration must be recalculated.
+			_ = s.MarkAgentNeedsRecompile(id)
+			nodeName, _, _ := s.NodeName(id)
+			TriggerNodeRecompileAsync(id, nodeName)
+			_ = db.InsertAudit(s.DB(), driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
+			processed++
+		}
+		writeBulkResult(w, processed, failed, errs)
 	}
-	writeBulkResult(w, processed, failed, errs)
 }
 
 // BulkAgentsTagsHandler applies a key/value tag to several nodes.
 //
 //	PUT /api/v1/agents/bulk/tags  {"agent_ids": ["..."], "key": "env", "value": "prod"}
-func BulkAgentsTagsHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPut {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	req, err := decodeBulkAgentReq(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-	if strings.TrimSpace(req.Key) == "" || strings.TrimSpace(req.Value) == "" {
-		http.Error(w, "key and value are required", http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
+func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPut {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		req, err := decodeBulkAgentReq(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if strings.TrimSpace(req.Key) == "" || strings.TrimSpace(req.Value) == "" {
+			http.Error(w, "key and value are required", http.StatusBadRequest)
+			return
+		}
+		if !auth.IsAdmin(r, s.DB()) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
 
-	driver := global.AppConfig.Database.Driver
-	// SEC2/F31 — a bulk tag that would make ANY node match rules of two rings is
-	// refused (409) unless the operator confirms the overlap.
-	overlapping := []string{}
-	for _, id := range req.AgentIDs {
-		if matched, err := db.MatchingGroupsAfterTagAdd(database, id, req.Key, req.Value); err == nil && len(matched) > 1 {
-			overlapping = append(overlapping, id)
+		driver := global.AppConfig.Database.Driver
+		// SEC2/F31 — a bulk tag that would make ANY node match rules of two rings is
+		// refused (409) unless the operator confirms the overlap.
+		overlapping := []string{}
+		for _, id := range req.AgentIDs {
+			if matched, err := s.MatchingGroupsAfterTagAdd(id, req.Key, req.Value); err == nil && len(matched) > 1 {
+				overlapping = append(overlapping, id)
+			}
 		}
-	}
-	if len(overlapping) > 0 && !req.ConfirmOverlap {
-		tagOverlapResponseBulk(w, overlapping, req.Key, req.Value)
-		return
-	}
-	processed, failed := 0, 0
-	errs := []string{}
-	changes := []string{}
-	released := []recompileTarget{}
-	for _, id := range req.AgentIDs {
-		prev := tagValuesForAudit(database, id, req.Key)
-		wasQuarantined := db.IsAgentQuarantined(database, id)
-		if err := db.SetAgentTag(database, driver, id, req.Key, req.Value); err != nil {
-			failed++
-			errs = append(errs, id+": "+err.Error())
-			continue
+		if len(overlapping) > 0 && !req.ConfirmOverlap {
+			tagOverlapResponseBulk(w, overlapping, req.Key, req.Value)
+			return
 		}
-		// F1 — a tag change makes the configuration stale and must refresh the
-		// node's membership/quarantine state. The bulk path previously wrote only
-		// needs_recompile, so a node tagged in bulk stayed stuck (quarantined, or
-		// never compiled). Refresh here; the recompiles are batched below.
-		refreshAgentAfterTagWrite(database, id)
-		if wasQuarantined && !db.IsAgentQuarantined(database, id) {
-			var nodeName string
-			_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, id).Scan(&nodeName)
-			released = append(released, recompileTarget{agentID: id, nodeName: nodeName})
+		processed, failed := 0, 0
+		errs := []string{}
+		changes := []string{}
+		released := []recompileTarget{}
+		for _, id := range req.AgentIDs {
+			prev := tagValuesForAudit(s.DB(), id, req.Key)
+			wasQuarantined := s.IsAgentQuarantined(id)
+			if err := s.SetAgentTag(id, req.Key, req.Value); err != nil {
+				failed++
+				errs = append(errs, id+": "+err.Error())
+				continue
+			}
+			// F1 — a tag change makes the configuration stale and must refresh the
+			// node's membership/quarantine state. The bulk path previously wrote only
+			// needs_recompile, so a node tagged in bulk stayed stuck (quarantined, or
+			// never compiled). Refresh here; the recompiles are batched below.
+			refreshAgentAfterTagWrite(s, id)
+			if wasQuarantined && !s.IsAgentQuarantined(id) {
+				nodeName, _, _ := s.NodeName(id)
+				released = append(released, recompileTarget{agentID: id, nodeName: nodeName})
+			}
+			changes = append(changes, id+"{"+prev+"->"+req.Value+"}")
+			processed++
 		}
-		changes = append(changes, id+"{"+prev+"->"+req.Value+"}")
-		processed++
-	}
-	if len(released) > 0 {
-		// Coalesce: one background goroutine compiles every node that left
-		// quarantine, instead of firing one goroutine per node (F1).
-		triggerNodeRecompilesAsync(released)
-	}
-	if processed > 0 {
-		_ = db.InsertAudit(database, driver, currentUserEmail(r, database),
-			"tag.set", "agent",
-			fmt.Sprintf("Bulk set tag %s=%s on %d agent(s): %s", req.Key, req.Value, processed, strings.Join(changes, ", ")),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-		if req.ConfirmOverlap && len(overlapping) > 0 {
-			_ = db.InsertAudit(database, driver, currentUserEmail(r, database),
-				"tag.overlap.confirm", "agent",
-				fmt.Sprintf("Admin confirmed an overlapping bulk tag %s=%s on %d agent(s)", req.Key, req.Value, len(overlapping)),
+		if len(released) > 0 {
+			// Coalesce: one background goroutine compiles every node that left
+			// quarantine, instead of firing one goroutine per node (F1).
+			triggerNodeRecompilesAsync(released)
+		}
+		if processed > 0 {
+			_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
+				"tag.set", "agent",
+				fmt.Sprintf("Bulk set tag %s=%s on %d agent(s): %s", req.Key, req.Value, processed, strings.Join(changes, ", ")),
 				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			if req.ConfirmOverlap && len(overlapping) > 0 {
+				_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
+					"tag.overlap.confirm", "agent",
+					fmt.Sprintf("Admin confirmed an overlapping bulk tag %s=%s on %d agent(s)", req.Key, req.Value, len(overlapping)),
+					auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			}
 		}
+		writeBulkResult(w, processed, failed, errs)
 	}
-	writeBulkResult(w, processed, failed, errs)
 }

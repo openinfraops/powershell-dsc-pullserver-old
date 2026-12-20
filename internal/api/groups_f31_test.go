@@ -11,6 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -138,7 +139,7 @@ func TestAgentTagsSetHandler_Overlap409ThenConfirm(t *testing.T) {
 	req := f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/agent-1/tags", `{"key":"env","value":"prod"}`)
 	req.SetPathValue("id", "agent-1")
 	w := httptest.NewRecorder()
-	AgentTagsSetHandler(w, req)
+	AgentTagsSetHandler(db.NewTagStore(database, ""))(w, req)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -154,7 +155,7 @@ func TestAgentTagsSetHandler_Overlap409ThenConfirm(t *testing.T) {
 	req2 := f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/agent-1/tags", `{"key":"env","value":"prod","confirm_overlap":true}`)
 	req2.SetPathValue("id", "agent-1")
 	w2 := httptest.NewRecorder()
-	AgentTagsSetHandler(w2, req2)
+	AgentTagsSetHandler(db.NewTagStore(database, ""))(w2, req2)
 	if w2.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 with confirmation, got %d (body=%s)", w2.Code, w2.Body.String())
 	}
@@ -180,7 +181,7 @@ func TestBulkAgentsTagsHandler_Overlap409ThenConfirm(t *testing.T) {
 
 	// Without confirmation: 409.
 	w := httptest.NewRecorder()
-	BulkAgentsTagsHandler(w, f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/bulk/tags", `{"agent_ids":["agent-1"],"key":"env","value":"prod"}`))
+	BulkAgentsTagsHandler(db.NewTagStore(database, ""))(w, f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/bulk/tags", `{"agent_ids":["agent-1"],"key":"env","value":"prod"}`))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -193,7 +194,7 @@ func TestBulkAgentsTagsHandler_Overlap409ThenConfirm(t *testing.T) {
 
 	// With confirmation: accepted and audited.
 	w2 := httptest.NewRecorder()
-	BulkAgentsTagsHandler(w2, f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/bulk/tags", `{"agent_ids":["agent-1"],"key":"env","value":"prod","confirm_overlap":true}`))
+	BulkAgentsTagsHandler(db.NewTagStore(database, ""))(w2, f31AdminReq(t, token, http.MethodPut, "/api/v1/agents/bulk/tags", `{"agent_ids":["agent-1"],"key":"env","value":"prod","confirm_overlap":true}`))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 with confirmation, got %d (body=%s)", w2.Code, w2.Body.String())
 	}

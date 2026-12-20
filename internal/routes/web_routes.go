@@ -66,6 +66,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 		driver = global.AppConfig.Database.Driver
 	}
 	nodeStore := db.NewNodeStore(dbConn, driver)
+	tagStore := db.NewTagStore(dbConn, driver)
 
 	// Handler for the admin audit page
 	// Admin-only middleware for user management
@@ -191,11 +192,11 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("GET /api/v1/agents", jwtAuthMiddleware(http.HandlerFunc(api.GetAgentsHandler)))
 	mux.Handle("GET /api/v1/agents/export", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.ExportAgentsCSVHandler))))
 	mux.Handle("GET /api/v1/search", jwtAuthMiddleware(http.HandlerFunc(api.GlobalSearchHandler)))
-	mux.Handle("GET /api/v1/agents/tags/options", jwtAuthMiddleware(http.HandlerFunc(api.AgentTagsOptionsHandler)))
-	mux.Handle("POST /api/v1/agents/bulk/recompile", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.BulkAgentsRecompileHandler))))
-	mux.Handle("POST /api/v1/agents/bulk/trash", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.BulkAgentsTrashHandler))))
-	mux.Handle("POST /api/v1/agents/bulk/restore", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.BulkAgentsRestoreHandler))))
-	mux.Handle("PUT /api/v1/agents/bulk/tags", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.BulkAgentsTagsHandler))))
+	mux.Handle("GET /api/v1/agents/tags/options", jwtAuthMiddleware(api.AgentTagsOptionsHandler(tagStore)))
+	mux.Handle("POST /api/v1/agents/bulk/recompile", jwtAuthMiddleware(adminOnly(api.BulkAgentsRecompileHandler(nodeStore))))
+	mux.Handle("POST /api/v1/agents/bulk/trash", jwtAuthMiddleware(adminOnly(api.BulkAgentsTrashHandler(nodeStore))))
+	mux.Handle("POST /api/v1/agents/bulk/restore", jwtAuthMiddleware(adminOnly(api.BulkAgentsRestoreHandler(nodeStore))))
+	mux.Handle("PUT /api/v1/agents/bulk/tags", jwtAuthMiddleware(adminOnly(api.BulkAgentsTagsHandler(tagStore))))
 	mux.Handle("POST /api/v1/agents/preenroll", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.PreEnrollAgentHandler))))
 	mux.Handle("GET /api/v1/agents/{id}/configs", jwtAuthMiddleware(api.AgentConfigsAPIHandler(nodeStore)))
 	mux.Handle("POST /api/v1/agents/{id}/configs", jwtAuthMiddleware(http.HandlerFunc(api.AgentConfigsAPIHandlerPostDelete)))
@@ -293,9 +294,9 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("DELETE /api/v1/users/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.DeleteUserHandler(dbConn)))))
 	mux.Handle("POST /api/v1/users/{id}/active", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.SetUserActiveHandler(dbConn)))))
 	// API tags agents
-	mux.Handle("GET /api/v1/agents/{id}/tags", jwtAuthMiddleware(http.HandlerFunc(api.AgentTagsListHandler)))
-	mux.Handle("PUT /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentTagsSetHandler))))
-	mux.Handle("DELETE /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentTagsDeleteHandler))))
+	mux.Handle("GET /api/v1/agents/{id}/tags", jwtAuthMiddleware(api.AgentTagsListHandler(tagStore)))
+	mux.Handle("PUT /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(api.AgentTagsSetHandler(tagStore))))
+	mux.Handle("DELETE /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(api.AgentTagsDeleteHandler(tagStore))))
 	mux.Handle("GET /api/v1/agents/{id}/audit", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentAuditListHandler))))
 	mux.Handle("POST /api/v1/agents/{id}/recompile", jwtAuthMiddleware(adminOnly(api.AgentRecompileHandler(nodeStore))))
 	mux.Handle("POST /api/v1/agents/{id}/rotate-certificate", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRotateCertificateHandler))))
