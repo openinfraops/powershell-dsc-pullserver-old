@@ -168,7 +168,7 @@ func TestCertificateRotationHandler_RotatesCert(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -209,7 +209,7 @@ func TestCertificateRotationHandler_MarksNeedsRecompile(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -247,7 +247,7 @@ func TestCertificateRotationHandler_SameCertKeepsNeedsRecompile(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -294,7 +294,7 @@ func TestCertificateRotationHandler_StoresPublicKey(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -333,7 +333,7 @@ func TestCertificateRotationHandler_DisabledRejects(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when rotation disabled, got %d", rec.Code)
 	}
@@ -407,7 +407,7 @@ func TestCertificateRotationHandler_MtlsDisabledRejects(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when client-certificate validation is disabled, got %d", rec.Code)
 	}
@@ -461,7 +461,7 @@ func TestCertificateRotationHandler_AuditsRotation(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(rec, req)
+	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

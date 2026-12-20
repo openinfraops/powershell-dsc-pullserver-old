@@ -210,14 +210,17 @@ func asObject(v interface{}, path ...string) map[string]interface{} {
 // Thus an attacker who intercepts the request cannot renew the certificate of a
 // node for which they do not hold the old private key (no hijacking vector: they
 // would already need to possess the current certificate to be allowed to replace it).
-func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
+//
+// The store is injected at route registration (OPT6/F24): the handler holds no
+// sql.DB handle and runs no SQL of its own.
+func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
 	rawId := r.PathValue("node")
 	agentId := utils.ExtractAgentId(rawId)
 	if agentId == "" {
 		http.Error(w, "Bad request: missing AgentId", http.StatusBadRequest)
 		return
 	}
-	database := db.Shared()
+	database := s.DB()
 	if database == nil {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
@@ -250,14 +253,15 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 	// DSC-certificateRotation previously emitted): global activation in the
 	// database OR a forced admin request ("renew now" button). Per §3.12
 	// (MAY: the server may reject an unsolicited rotation).
-	var force int
+	force, found, err := s.RotationForceFlag(agentId)
 	// OPT3/F20: a DB error on this serving path must not silently read as
 	// "force=0" (which would then answer 403); fail closed with 500.
-	if found, err := db.QueryOptional(database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId), &force); err != nil {
+	if err != nil {
 		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading rotation flag for agentId=%q: %v", agentId, err))
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
-	} else if !found {
+	}
+	if !found {
 		force = 0
 	}
 	settings, err := db.GetDscSettings(database)
@@ -312,12 +316,12 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 	pubKey, keyAlgo := parsePublicKeyField(asString(certInfo["PublicKey"]))
 
 	// Check that the node exists (404 otherwise).
-	var exists int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, agentId).Scan(&exists); err != nil {
+	exists, err := s.NodeExists(agentId)
+	if err != nil {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	if exists == 0 {
+	if !exists {
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}
@@ -325,8 +329,8 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 	// Read the node's CURRENT (old) thumbprint so the audit records the
 	// before/after value of the rotation (before_value -> after_value). OPT3/F20:
 	// a DB error here is fail-closed (500) rather than silently reading "".
-	var oldThumb string
-	if _, err := db.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb); err != nil {
+	oldThumb, _, err := s.NodeThumbprint(agentId)
+	if err != nil {
 		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading old thumbprint for agentId=%q: %v", agentId, err))
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
@@ -334,8 +338,7 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 
 	// Updates the certificate and clears the forced renewal flag: the rotation
 	// succeeded, the node must no longer be solicited "ASAP".
-	if _, err := database.Exec(`UPDATE agents SET certificate_thumbprint=?, certificate_subject=?, certificate_issuer=?, certificate_notbefore=?, certificate_notafter=?, certificate_public_key=COALESCE(NULLIF(?, ''), certificate_public_key), certificate_key_algorithm=COALESCE(NULLIF(?, ''), certificate_key_algorithm), force_cert_rotation=0 WHERE agent_id=?`,
-		thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, agentId); err != nil {
+	if err := s.RotateCertificate(agentId, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo); err != nil {
 		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Failed to update certificate for agentId=%q: %v", agentId, err))
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return

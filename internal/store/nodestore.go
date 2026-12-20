@@ -73,3 +73,37 @@ func (s *NodeStore) GetConfigurationMof(configName string) ([]byte, error) {
 	err := s.db.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&data)
 	return data, err
 }
+
+// RotationForceFlag reads the force_cert_rotation flag of a node, reporting
+// whether the row exists (found=false means the node is absent). A real DB error
+// is returned so a serving path can fail closed.
+func (s *NodeStore) RotationForceFlag(agentID string) (force int, found bool, err error) {
+	found, err = QueryOptional(s.db.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentID), &force)
+	return force, found, err
+}
+
+// NodeExists reports whether a node row exists for the id.
+func (s *NodeStore) NodeExists(agentID string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, agentID).Scan(&n)
+	return n > 0, err
+}
+
+// NodeThumbprint returns the current certificate thumbprint of a node, reporting
+// whether the row exists (found=false when the node is absent). A real DB error
+// is returned so a serving path can fail closed.
+func (s *NodeStore) NodeThumbprint(agentID string) (string, bool, error) {
+	var thumb string
+	found, err := QueryOptional(s.db.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentID), &thumb)
+	return thumb, found, err
+}
+
+// RotateCertificate replaces a node's certificate fields and clears the forced
+// renewal flag (the rotation succeeded; the node must no longer be solicited
+// ASAP). The public key and algorithm are kept when the request carried an empty
+// value (COALESCE).
+func (s *NodeStore) RotateCertificate(agentID string, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo string) error {
+	_, err := s.db.Exec(`UPDATE agents SET certificate_thumbprint=?, certificate_subject=?, certificate_issuer=?, certificate_notbefore=?, certificate_notafter=?, certificate_public_key=COALESCE(NULLIF(?, ''), certificate_public_key), certificate_key_algorithm=COALESCE(NULLIF(?, ''), certificate_key_algorithm), force_cert_rotation=0 WHERE agent_id=?`,
+		thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, agentID)
+	return err
+}

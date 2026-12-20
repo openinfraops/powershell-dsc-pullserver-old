@@ -29,7 +29,9 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 		dsc.ConfigurationContentHandler(nodeStore, w, r)
 	})
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler)
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", dsc.CertificateRotationHandler)
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", func(w http.ResponseWriter, r *http.Request) {
+		dsc.CertificateRotationHandler(nodeStore, w, r)
+	})
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", func(w http.ResponseWriter, r *http.Request) {
 		dsc.GetReportsHandler(nodeStore, w, r)
 	})
