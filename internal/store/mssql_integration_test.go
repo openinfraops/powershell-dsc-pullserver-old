@@ -408,33 +408,14 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 	if err != nil {
 		t.Fatalf("mssql dump: list tables: %v", err)
 	}
+	var names []string
 	for tables.Next() {
 		var tbl string
 		if err := tables.Scan(&tbl); err != nil {
 			tables.Close()
 			t.Fatalf("mssql dump: scan table: %v", err)
 		}
-		cols, err := db.Query(`SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME=? ORDER BY ORDINAL_POSITION`, tbl)
-		if err != nil {
-			tables.Close()
-			t.Fatalf("mssql dump: columns of %s: %v", tbl, err)
-		}
-		fmt.Fprintf(&b, "TABLE %s\n", tbl)
-		for cols.Next() {
-			var name, dtype, nullable string
-			if err := cols.Scan(&name, &dtype, &nullable); err != nil {
-				cols.Close()
-				tables.Close()
-				t.Fatalf("mssql dump: scan column %s: %v", tbl, err)
-			}
-			fmt.Fprintf(&b, "  col %s:%s nullable=%s\n", name, dtype, nullable)
-		}
-		if err := cols.Err(); err != nil {
-			cols.Close()
-			tables.Close()
-			t.Fatalf("mssql dump: columns iter %s: %v", tbl, err)
-		}
-		cols.Close()
+		names = append(names, tbl)
 	}
 	if err := tables.Err(); err != nil {
 		tables.Close()
@@ -442,7 +423,42 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 	}
 	tables.Close()
 
-	idxs, err := db.Query(`SELECT i.name, OBJECT_NAME(i.object_id), i.is_unique, i.is_primary_key FROM sys.indexes i WHERE i.name IS NOT NULL ORDER BY i.name`)
+	// Query columns only after the TABLES cursor is fully drained and closed: a
+	// MaxOpenConns(1) pool cannot hold two open result sets at once, so nesting a
+	// COLUMNS query inside the TABLES iteration deadlocks on a real engine.
+	for _, tbl := range names {
+		cols, err := db.Query(`SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME=? ORDER BY ORDINAL_POSITION`, tbl)
+		if err != nil {
+			t.Fatalf("mssql dump: columns of %s: %v", tbl, err)
+		}
+		fmt.Fprintf(&b, "TABLE %s\n", tbl)
+		for cols.Next() {
+			var name, dtype, nullable string
+			if err := cols.Scan(&name, &dtype, &nullable); err != nil {
+				cols.Close()
+				t.Fatalf("mssql dump: scan column %s: %v", tbl, err)
+			}
+			fmt.Fprintf(&b, "  col %s:%s nullable=%s\n", name, dtype, nullable)
+		}
+		if err := cols.Err(); err != nil {
+			cols.Close()
+			t.Fatalf("mssql dump: columns iter %s: %v", tbl, err)
+		}
+		cols.Close()
+	}
+
+	// Scope the index dump to the application tables (the same set the table
+	// query returns via INFORMATION_SCHEMA.TABLES). sys.indexes includes indexes
+	// on SQL Server's internal system tables (syscommittab, db_ledger*, sys*,
+	// Service Broker queue_messages*, etc.) that are NOT part of the application
+	// schema and whose names can differ per engine/database, which would make the
+	// fresh-vs-upgraded comparison spuriously differ.
+	idxs, err := db.Query(`SELECT i.name, OBJECT_NAME(i.object_id), i.is_unique, i.is_primary_key
+		FROM sys.indexes i
+		WHERE i.name IS NOT NULL
+		  AND OBJECT_SCHEMA_NAME(i.object_id) = 'dbo'
+		  AND i.object_id IN (SELECT OBJECT_ID(TABLE_SCHEMA + '.' + TABLE_NAME) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE = 'BASE TABLE')
+		ORDER BY i.name`)
 	if err != nil {
 		t.Fatalf("mssql dump: list indexes: %v", err)
 	}
@@ -453,7 +469,12 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 			idxs.Close()
 			t.Fatalf("mssql dump: scan index: %v", err)
 		}
-		fmt.Fprintf(&b, "INDEX %s on %s unique=%v pk=%v\n", name, tbl, unique, pk)
+		// Auto-generated PRIMARY KEY / UNIQUE constraint index names look like
+		// PK__<table8>__<hex> or UQ__<table8>__<hex>; the hex suffix is a random
+		// per-database value, so it must be stripped for a stable fresh-vs-upgraded
+		// comparison. Explicitly named indexes (idx_*, uq_*, ux_*, pk_*, fk_*,
+		// plus the app's pk_ring_deployment_members) are left unchanged.
+		fmt.Fprintf(&b, "INDEX %s on %s unique=%v pk=%v\n", normalizeAutoIndexName(name), tbl, unique, pk)
 	}
 	if err := idxs.Err(); err != nil {
 		idxs.Close()
@@ -462,6 +483,21 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 	idxs.Close()
 
 	return b.String()
+}
+
+// normalizeAutoIndexName strips the random hex suffix from SQL Server's
+// auto-generated constraint index names so a schema comparison is stable across
+// databases. An inline "PRIMARY KEY" / "UNIQUE" in CREATE TABLE yields an index
+// named PK__<table8>__<hex> / UQ__<table8>__<hex> whose <hex> is generated per
+// database; otherwise all databases would differ spuriously. Explicitly named
+// indexes (idx_*, uq_*, ux_*, pk_*, fk_*) are returned unchanged.
+func normalizeAutoIndexName(name string) string {
+	if strings.HasPrefix(name, "PK__") || strings.HasPrefix(name, "UQ__") {
+		if i := strings.LastIndex(name, "__"); i > 0 {
+			return name[:i] + "__auto"
+		}
+	}
+	return name
 }
 
 // seedMSSQLLegacyDB applies the 0001 baseline (a pre-2.0 database, no
@@ -515,12 +551,12 @@ func TestMSSQL_UpgradeSchemaEqualsFresh(t *testing.T) {
 	if id != "abc-123" {
 		t.Fatalf("agent_id = %q, want 'abc-123'", id)
 	}
-	var quarantine int
+	var quarantine bool
 	if err := upgraded.QueryRow(`SELECT quarantine_enabled FROM dsc_settings WHERE id = 1`).Scan(&quarantine); err != nil {
 		t.Fatalf("read quarantine_enabled: %v", err)
 	}
-	if quarantine != 0 {
-		t.Fatalf("quarantine_enabled = %d, want 0 (upgrade)", quarantine)
+	if quarantine {
+		t.Fatalf("quarantine_enabled = true, want 0/false (upgrade)")
 	}
 	var dbVersion string
 	if err := upgraded.QueryRow(`SELECT db_version FROM dsc_infra_info WHERE id = 1`).Scan(&dbVersion); err != nil {
