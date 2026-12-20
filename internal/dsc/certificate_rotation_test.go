@@ -1,6 +1,6 @@
 package dsc
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"crypto/sha1"
 	"crypto/tls"
 	"crypto/x509"
@@ -8,15 +8,16 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestParseCertTime(t *testing.T) {

@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebRolloutHandler displays the progressive rollout tracking screen (deployment

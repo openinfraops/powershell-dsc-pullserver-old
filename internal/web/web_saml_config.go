@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebSAMLConfigHandler displays the SAML authentication configuration page

@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebDscSettingsHandler displays the DSC settings page (admin only).

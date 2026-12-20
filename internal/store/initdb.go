@@ -2,8 +2,8 @@ package db
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"os"

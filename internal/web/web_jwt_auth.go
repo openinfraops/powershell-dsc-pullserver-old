@@ -1,11 +1,12 @@
 package web
+
 import (
 	"context"
 	"fmt"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 	"strings"
 )

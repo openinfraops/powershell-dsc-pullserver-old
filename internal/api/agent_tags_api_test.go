@@ -1,9 +1,10 @@
 package api
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"context"
 	"database/sql"
 	"encoding/json"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -338,7 +339,6 @@ func TestPreEnrollAgentHandler_AdminAppliesTags(t *testing.T) {
 }
 
 // --- A node's registration must not allow setting tags ---
-
 
 // --- History of a node's changes (GET /api/v1/agents/{id}/audit) ---
 

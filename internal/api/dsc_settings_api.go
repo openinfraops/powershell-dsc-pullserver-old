@@ -1,4 +1,5 @@
 package api
+
 import (
 	"encoding/json"
 	"fmt"
@@ -7,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DscSettingsDTO is the JSON body exchanged with the admin API /api/v1/dsc/settings.
@@ -107,24 +108,24 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		_ = json.NewEncoder(w).Encode(DscSettingsDTO{
-			CertificateRotationEnabled:  settings.CertificateRotationEnabled,
-			CertificateRenewalDays:      settings.CertificateRenewalDays,
-			ReregistrationMode:          settings.ReregistrationMode,
-			EphemeralReregistrationMode: settings.EphemeralReregistrationMode,
-			DefaultPersistent:           settings.DefaultPersistent,
-			PersistentNameRegex:         settings.PersistentNameRegex,
-			NonPersistentNameRegex:      settings.NonPersistentNameRegex,
-			DriftEnabled:                settings.DriftEnabled,
-			DriftDetectionIntervalMins:  settings.DriftDetectionIntervalMins,
-			DriftTransitionThreshold:    settings.DriftTransitionThreshold,
-			DriftPeriodHours:            settings.DriftPeriodHours,
-			DriftAlertRepeatMinutes:     settings.DriftAlertRepeatMinutes,
-			DriftMaxResourcesPerReport:  settings.DriftMaxResourcesPerReport,
-			RegistrationValidationMode:  settings.RegistrationValidationMode,
-			GroupDeploymentEnabled:      settings.GroupDeploymentEnabled,
-			QuarantineEnabled:           settings.QuarantineEnabled,
-			SamlAllowMutableNameID:      settings.SamlAllowMutableNameID,
-			GroupDeploymentPaused:       db.GroupDeploymentPaused(database),
+			CertificateRotationEnabled:    settings.CertificateRotationEnabled,
+			CertificateRenewalDays:        settings.CertificateRenewalDays,
+			ReregistrationMode:            settings.ReregistrationMode,
+			EphemeralReregistrationMode:   settings.EphemeralReregistrationMode,
+			DefaultPersistent:             settings.DefaultPersistent,
+			PersistentNameRegex:           settings.PersistentNameRegex,
+			NonPersistentNameRegex:        settings.NonPersistentNameRegex,
+			DriftEnabled:                  settings.DriftEnabled,
+			DriftDetectionIntervalMins:    settings.DriftDetectionIntervalMins,
+			DriftTransitionThreshold:      settings.DriftTransitionThreshold,
+			DriftPeriodHours:              settings.DriftPeriodHours,
+			DriftAlertRepeatMinutes:       settings.DriftAlertRepeatMinutes,
+			DriftMaxResourcesPerReport:    settings.DriftMaxResourcesPerReport,
+			RegistrationValidationMode:    settings.RegistrationValidationMode,
+			GroupDeploymentEnabled:        settings.GroupDeploymentEnabled,
+			QuarantineEnabled:             settings.QuarantineEnabled,
+			SamlAllowMutableNameID:        settings.SamlAllowMutableNameID,
+			GroupDeploymentPaused:         db.GroupDeploymentPaused(database),
 			RolloutMembershipRefreshBatch: db.RolloutMembershipRefreshBatch(database),
 		})
 
@@ -210,8 +211,8 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusConflict)
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error":               "quarantine_enabled would quarantine " + fmt.Sprintf("%d", wouldQuarantine) + " node(s); set quarantine_confirm_count to confirm",
-					"would_quarantine":    wouldQuarantine,
+					"error":                    "quarantine_enabled would quarantine " + fmt.Sprintf("%d", wouldQuarantine) + " node(s); set quarantine_confirm_count to confirm",
+					"would_quarantine":         wouldQuarantine,
 					"quarantine_confirm_count": wouldQuarantine,
 				})
 				return
@@ -232,8 +233,8 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(http.StatusConflict)
 				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error":                    "saml_allow_mutable_nameid=0 would refuse " + fmt.Sprintf("%d", affected) + " SAML account(s) bound with a mutable NameID; set saml_allow_mutable_confirm_count to confirm",
-					"saml_allow_mutable_affected": affected,
+					"error":                            "saml_allow_mutable_nameid=0 would refuse " + fmt.Sprintf("%d", affected) + " SAML account(s) bound with a mutable NameID; set saml_allow_mutable_confirm_count to confirm",
+					"saml_allow_mutable_affected":      affected,
 					"saml_allow_mutable_confirm_count": affected,
 				})
 				return

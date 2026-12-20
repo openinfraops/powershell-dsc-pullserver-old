@@ -1,12 +1,13 @@
 package api
+
 import (
 	"encoding/json"
 	"net/http"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // searchAgentItem is a search result on the nodes side.

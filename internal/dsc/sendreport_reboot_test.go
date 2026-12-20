@@ -1,15 +1,16 @@
 package dsc
+
 import (
+	"encoding/json"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
-	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestExtractRebootRequester(t *testing.T) {

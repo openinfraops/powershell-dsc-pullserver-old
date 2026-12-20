@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebGroupsHandler displays the deployment groups (rings) list page.

@@ -3,8 +3,8 @@ package auth
 import (
 	"testing"
 
-	"github.com/golang-jwt/jwt/v5"
 	samlsp "github.com/crewjam/saml/samlsp"
+	"github.com/golang-jwt/jwt/v5"
 )
 
 // activeTestMiddleware returns a non-nil SAML middleware so tests can simulate a

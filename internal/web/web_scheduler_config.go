@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebSchedulerConfigHandler displays the scheduler configuration page.

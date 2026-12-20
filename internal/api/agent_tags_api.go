@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io"
 	"net/http"
 )
@@ -34,9 +35,9 @@ func AgentTagsSetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Key           string `json:"key"`
-		Value         string `json:"value"`
-		ConfirmOverlap bool  `json:"confirm_overlap"`
+		Key            string `json:"key"`
+		Value          string `json:"value"`
+		ConfirmOverlap bool   `json:"confirm_overlap"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key == "" || req.Value == "" {
 		if err != nil {

@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebIndexHandler displays the dashboard (index) page.

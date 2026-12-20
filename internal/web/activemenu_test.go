@@ -1,4 +1,5 @@
 package web
+
 import "testing"
 
 // TestActiveMenuForPath locks the path -> sidebar menu mapping that drives the

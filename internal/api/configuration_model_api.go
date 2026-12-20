@@ -1,14 +1,15 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
 	jwt "github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/utils"
 	"io/ioutil"
 	"log"

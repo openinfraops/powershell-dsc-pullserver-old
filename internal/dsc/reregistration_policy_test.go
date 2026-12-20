@@ -1,7 +1,6 @@
 package dsc
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"bytes"
 	"context"
 	"crypto/hmac"
@@ -9,15 +8,17 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	_ "modernc.org/sqlite"
 )

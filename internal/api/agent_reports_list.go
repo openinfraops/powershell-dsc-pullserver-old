@@ -1,4 +1,5 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
@@ -7,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentReportsListHandler returns the list of reports of an agent

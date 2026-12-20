@@ -1,4 +1,5 @@
 package web
+
 import "strings"
 
 // ActiveMenuForPath returns the sidebar menu key that should be highlighted for

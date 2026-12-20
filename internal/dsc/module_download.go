@@ -1,14 +1,15 @@
 package dsc
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"database/sql"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"log"
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DSC Handler: serves the DSC module (zip) if name, version, checksum match

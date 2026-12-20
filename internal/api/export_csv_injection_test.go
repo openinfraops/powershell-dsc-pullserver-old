@@ -1,7 +1,8 @@
 package api
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"encoding/csv"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"

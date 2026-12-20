@@ -203,6 +203,7 @@ func TestDescribeLegacyAPITokens(t *testing.T) {
 		t.Fatalf("empty affected: target=%q actor=%q details=%q", target, actor, details)
 	}
 }
+
 // to a bcrypt scan when the presented token is invalid but the active token set
 // is large and already indexed — i.e. the O(N) bcrypt DoS is gone for tokens
 // that have token_sha256 set. We assert this behaviourally: after seeding many

@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 )
 
 type aboutResponse struct {

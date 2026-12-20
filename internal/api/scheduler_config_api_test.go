@@ -1,8 +1,9 @@
 package api
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"database/sql"
 	"encoding/json"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,10 +11,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // testCredKey returns the credential-encryption key used by these tests, so the

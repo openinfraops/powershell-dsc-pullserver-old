@@ -1,4 +1,5 @@
 package dsc
+
 import (
 	"errors"
 	"io"

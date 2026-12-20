@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebNodesHandler displays the node view page (agent list, trash,

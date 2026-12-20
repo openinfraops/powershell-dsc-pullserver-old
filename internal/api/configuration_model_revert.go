@@ -1,4 +1,5 @@
 package api
+
 import (
 	"encoding/json"
 	"net/http"
@@ -6,8 +7,8 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ConfigurationModelRevertHandler replaces the active configuration with an

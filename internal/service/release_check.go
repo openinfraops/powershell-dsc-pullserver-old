@@ -164,7 +164,7 @@ func CheckLatestRelease(currentVersion string) (ReleaseCheckResult, error) {
 		// equality) means a build that is ahead of the latest published release
 		// (e.g. this 1.16.0 build while the newest tag is v1.15.1) reports "no
 		// update", which is correct: there is nothing newer to download.
-		UpdateAvailable:  isNewerVersion(tag, currentVersion),
+		UpdateAvailable: isNewerVersion(tag, currentVersion),
 	}
 	return result, nil
 }

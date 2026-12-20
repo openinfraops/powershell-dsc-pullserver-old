@@ -1,4 +1,5 @@
 package dsc
+
 import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
@@ -190,20 +191,20 @@ func TestValidNodeName(t *testing.T) {
 	}
 
 	invalid := []string{
-		"",                                     // empty
-		"a/b",                                  // path separator
-		`..\..\x`,                              // traversal (backslash + dots)
-		"..",                                   // traversal
-		"a..b",                                 // traversal sequence inside
-		"has space",                            // space
-		"has\x00nul",                           // NUL
-		".leading-dot",                         // leading dot
-		"trailing-dot.",                        // trailing dot
-		"-leading-dash",                        // leading dash
-		"trailing-dash-",                       // trailing dash
-		"café",                                 // non-ASCII
-		strings.Repeat("a", 300),               // too long (300 chars)
-	} 
+		"",                       // empty
+		"a/b",                    // path separator
+		`..\..\x`,                // traversal (backslash + dots)
+		"..",                     // traversal
+		"a..b",                   // traversal sequence inside
+		"has space",              // space
+		"has\x00nul",             // NUL
+		".leading-dot",           // leading dot
+		"trailing-dot.",          // trailing dot
+		"-leading-dash",          // leading dash
+		"trailing-dash-",         // trailing dash
+		"café",                   // non-ASCII
+		strings.Repeat("a", 300), // too long (300 chars)
+	}
 	for _, s := range invalid {
 		if validNodeName(s) {
 			t.Errorf("validNodeName(%q) = true, want false", s)

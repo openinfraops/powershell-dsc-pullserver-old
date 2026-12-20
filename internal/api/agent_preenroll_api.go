@@ -1,13 +1,14 @@
 package api
+
 import (
 	"crypto/sha1"
 	"encoding/json"
 	"fmt"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"
@@ -32,9 +33,9 @@ func PreEnrollAgentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		NodeName      string `json:"node_name"`
-		ConfirmOverlap bool  `json:"confirm_overlap"`
-		Tags          []struct {
+		NodeName       string `json:"node_name"`
+		ConfirmOverlap bool   `json:"confirm_overlap"`
+		Tags           []struct {
 			Key   string `json:"key"`
 			Value string `json:"value"`
 		} `json:"tags"`

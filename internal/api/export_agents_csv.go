@@ -1,4 +1,5 @@
 package api
+
 import (
 	"encoding/csv"
 	"log"
@@ -7,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ExportAgentsCSVHandler exports the agents (nodes) list as a CSV file.

@@ -1,12 +1,13 @@
 package api
+
 import (
 	"encoding/json"
 	"net/http"
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentAuditEntry is the JSON representation of an audit entry returned by

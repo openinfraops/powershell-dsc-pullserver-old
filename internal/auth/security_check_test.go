@@ -42,8 +42,8 @@ func TestSecurityWarningsPlaceholderSharedSecret(t *testing.T) {
 
 func TestSecurityWarningsShortSecrets(t *testing.T) {
 	cfg := &schema.AppConfig{}
-	cfg.WebUI.SharedAccessSecret = "abc"     // too short
-	cfg.DSCPullServer.RegistrationKey = "x"  // too short
+	cfg.WebUI.SharedAccessSecret = "abc"    // too short
+	cfg.DSCPullServer.RegistrationKey = "x" // too short
 	w := SecurityWarnings(cfg)
 	if len(w) != 2 {
 		t.Fatalf("expected two warnings for short secrets, got %v", w)

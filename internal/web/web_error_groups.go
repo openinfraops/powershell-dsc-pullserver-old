@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebErrorGroupsHandler displays the DSC error groups page.

@@ -1,9 +1,10 @@
 package api
+
 import (
-	"net/http"
+	"encoding/json"
 	"github.com/crewjam/saml/samlsp"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"encoding/json"
+	"net/http"
 )
 
 // SAMLUserInfoHandler exposes the user info extracted from SAML claims according to the mapping

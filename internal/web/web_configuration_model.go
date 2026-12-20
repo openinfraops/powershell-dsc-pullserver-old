@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebConfigurationModelHandler displays the configuration models list page.

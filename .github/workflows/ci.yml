@@ -36,61 +36,51 @@ jobs:
       - name: Vet
         run: go vet ./...
 
-      # Fail the job when any Go file changed in this change set is not gofmt-clean.
-      # Scoped to the changed .go files (against the base branch) rather than the
-      # whole tree, so a pre-existing unformatted file does not block unrelated
-      # PRs; a newly-added or edited file must be gofmt-clean on merge.
-      - name: Check formatting (gofmt, changed files)
+      # Fail the job when any tracked Go file is not gofmt-clean. This is the
+      # whole-tree check (F11/OPT7): `gofmt -l $(git ls-files '*.go')` must print
+      # nothing, so a noisy tree can never hide a real diff in review.
+      - name: Check formatting (gofmt, whole tree)
         shell: bash
         run: |
           set -euo pipefail
-          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            BASE="${{ github.event.pull_request.base.sha }}"
-          else
-            BASE="HEAD~1"
-          fi
-          CHANGED_GO=$(git diff --name-only --diff-filter=d "$BASE" -- '*.go' || true)
-          if [ -z "$CHANGED_GO" ]; then
-            echo "No changed .go files to check."
-            exit 0
-          fi
-          UNFORMATTED=$(gofmt -l ${CHANGED_GO})
+          UNFORMATTED=$(gofmt -l $(git ls-files '*.go'))
           if [ -n "$UNFORMATTED" ]; then
-            echo "::error::The following changed Go files are not gofmt-clean:"
+            echo "::error::The following Go files are not gofmt-clean:"
             echo "${UNFORMATTED}"
             echo "Run 'gofmt -w <files>' and amend the commit."
             exit 1
           fi
-          echo "All changed .go files are gofmt-clean."
+          echo "All tracked .go files are gofmt-clean."
 
       # Fail the job when the release version markers drift apart. build/version.json
-      # is the single source of truth for the app/tag version; the stored database
-      # version (db_version in the SQLite/MSSQL schema files and the per-release
-      # migration) and the release note must all carry the same version. This keeps
-      # an operator able to verify, after deploying a binary + its migration, that
-      # the schema upgrade actually landed (db_version == the release version).
+      # is the single source of truth for the app/tag version. Since FN3 the schema
+      # is a single ordered migration set (numbered, with a SQLite and SQL Server
+      # variant), and the 2.0.0 release lives in one migration that stamps
+      # db_version to the release version. This keeps an operator able to verify,
+      # after deploying a binary + its migration, that the schema upgrade actually
+      # landed (db_version == the release version). The release note must carry the
+      # same version.
       - name: Check version marker consistency
         shell: bash
         run: |
           set -euo pipefail
           VERSION=$(grep -oP '"version"\s*:\s*"\K[^"]+' build/version.json)
           echo "version.json version: ${VERSION}"
-          # SQLite + MSSQL base schema must stamp db_version to the release version.
-          for f in internal/store/migrations/schema_sqlite.sql internal/store/migrations/schema_mssql.sql; do
-            if ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
-              echo "::error::$f does not stamp db_version to ${VERSION}"
+          # A migration in the numbered set must stamp db_version to the release
+          # version, in BOTH the SQLite and the SQL Server variant.
+          for ext in sqlite.sql mssql.sql; do
+            HIT=0
+            for f in internal/store/migrations/*.${ext}; do
+              if grep -qE "db_version[^']*'${VERSION}'" "$f"; then
+                HIT=1
+                echo "  ${f} stamps db_version to ${VERSION}"
+              fi
+            done
+            if [ "$HIT" -eq 0 ]; then
+              echo "::error::no *.${ext} migration in internal/store/migrations/ stamps db_version to ${VERSION}"
               exit 1
             fi
           done
-          # A per-release migration for the version must exist and stamp it.
-          if [ ! -f "internal/store/migrations/migration_v${VERSION}.sql" ]; then
-            echo "::error::internal/store/migrations/migration_v${VERSION}.sql not found"
-            exit 1
-          fi
-          if ! grep -qE "'${VERSION}'" "internal/store/migrations/migration_v${VERSION}.sql"; then
-            echo "::error::internal/store/migrations/migration_v${VERSION}.sql does not stamp ${VERSION}"
-            exit 1
-          fi
           # The release note for the version must exist.
           if [ ! -f "doc/releases/release_v${VERSION}.md" ]; then
             echo "::error::doc/releases/release_v${VERSION}.md not found"

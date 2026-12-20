@@ -1,13 +1,14 @@
 package web
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"database/sql"
 	samlsp "github.com/crewjam/saml/samlsp"
 	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"

@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebAuditHandler displays the audit log page (admin only).

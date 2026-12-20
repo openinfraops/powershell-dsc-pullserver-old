@@ -1,4 +1,5 @@
 package dsc
+
 import (
 	"crypto"
 	"crypto/ecdsa"
@@ -15,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // clientCertThumbprint returns the SHA-1 thumbprint (lowercase hex) of the first

@@ -1,8 +1,9 @@
 package api
+
 import (
 	"encoding/json"
-	"net/http"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"net/http"
 )
 
 // AgentConfigsAPIHandler returns the list of configurations for a given agent

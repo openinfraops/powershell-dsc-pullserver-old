@@ -7,8 +7,8 @@ import (
 )
 
 var (
-	compileMu       sync.Mutex
-	activeCompiles  = make(map[string]chan struct{})
+	compileMu      sync.Mutex
+	activeCompiles = make(map[string]chan struct{})
 )
 
 // MarkNodeCompileStart signals that a compilation is starting for nodeName and

@@ -118,7 +118,10 @@ func TestPruneOldConfigurationVersionsUnlinksPreviousIDChain(t *testing.T) {
 
 	// Version chain for base 'app': the active version (name==original_name)
 	// plus 5 historical versions, each pointing to the previous one via previous_id.
-	rows := []struct{ id int; name, original, uploadDate string }{
+	rows := []struct {
+		id                         int
+		name, original, uploadDate string
+	}{
 		{1, "app", "app", "2026-01-01 00:00:00"},   // active, previous_id NULL
 		{2, "app-1", "app", "2026-01-02 00:00:00"}, // previous_id = 1
 		{3, "app-2", "app", "2026-01-03 00:00:00"}, // previous_id = 2

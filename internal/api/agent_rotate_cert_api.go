@@ -1,12 +1,13 @@
 package api
+
 import (
 	"encoding/json"
 	"fmt"
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentRotateCertificateHandler forces the renewal of a node's certificate

@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // healthResponse is the JSON payload of GET /health. It is intentionally

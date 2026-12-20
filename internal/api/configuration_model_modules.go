@@ -1,4 +1,5 @@
 package api
+
 import (
 	"encoding/binary"
 	"sort"

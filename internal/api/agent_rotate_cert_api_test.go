@@ -1,7 +1,8 @@
 package api
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"database/sql"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -191,4 +192,3 @@ func TestAgentRotateCertificateHandler_WrongMethod(t *testing.T) {
 		t.Fatalf("expected 405, got %d", rec.Code)
 	}
 }
-

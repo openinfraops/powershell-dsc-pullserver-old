@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"golang.org/x/crypto/bcrypt"
 	"log"
 	"net/http"

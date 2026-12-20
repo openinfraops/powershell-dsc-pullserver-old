@@ -12,8 +12,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	samlsp "github.com/crewjam/saml/samlsp"
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
@@ -86,27 +86,27 @@ func buildSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, string, 
 	if appCfg == nil || !appCfg.SAML.Enabled {
 		return nil, "", nil
 	}
-	   // Dynamically resolve the key/cert file paths if necessary
-	   spKeyPath := appCfg.SAML.SPKeyFile
-	   spCertPath := appCfg.SAML.SPCertFile
-	   if !filepath.IsAbs(spKeyPath) || !filepath.IsAbs(spCertPath) {
-		   exePath, err := utils.ExePath()
-		   if err != nil {
-			   return nil, "", fmt.Errorf("Error locating executable: %v", err)
-		   }
-		   baseDir := filepath.Dir(exePath)
-		   if !filepath.IsAbs(spKeyPath) {
-			   spKeyPath = filepath.Join(baseDir, spKeyPath)
-		   }
-		   if !filepath.IsAbs(spCertPath) {
-			   spCertPath = filepath.Join(baseDir, spCertPath)
-		   }
-	   }
-	   // Load the private key and the certificate
-	   cert, err := tls.LoadX509KeyPair(spCertPath, spKeyPath)
-	   if err != nil {
-		   return nil, "", fmt.Errorf("Error loading SP key/cert: %v", err)
-	   }
+	// Dynamically resolve the key/cert file paths if necessary
+	spKeyPath := appCfg.SAML.SPKeyFile
+	spCertPath := appCfg.SAML.SPCertFile
+	if !filepath.IsAbs(spKeyPath) || !filepath.IsAbs(spCertPath) {
+		exePath, err := utils.ExePath()
+		if err != nil {
+			return nil, "", fmt.Errorf("Error locating executable: %v", err)
+		}
+		baseDir := filepath.Dir(exePath)
+		if !filepath.IsAbs(spKeyPath) {
+			spKeyPath = filepath.Join(baseDir, spKeyPath)
+		}
+		if !filepath.IsAbs(spCertPath) {
+			spCertPath = filepath.Join(baseDir, spCertPath)
+		}
+	}
+	// Load the private key and the certificate
+	cert, err := tls.LoadX509KeyPair(spCertPath, spKeyPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("Error loading SP key/cert: %v", err)
+	}
 	// Use the config's entity_id for the SP URL
 	spURL := appCfg.SAML.EntityID
 	idpMetadataURL := appCfg.SAML.IdpMetadataURL
@@ -285,5 +285,3 @@ func newMetadataHTTPClient(idpOrigin *url.URL) *http.Client {
 		},
 	}
 }
-
-

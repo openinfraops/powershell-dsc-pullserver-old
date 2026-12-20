@@ -1,11 +1,12 @@
 package api
+
 import (
 	"encoding/json"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 	"strconv"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 )
 
 // --- Properties CRUD ---
@@ -18,11 +19,11 @@ func PropertiesListHandler(w http.ResponseWriter, r *http.Request) {
 		_ = rows.Scan(&p.ID, &p.Name, &p.Description, &p.Priority)
 		props = append(props, p)
 	}
-	   w.Header().Set("Content-Type", "application/json")
-	   if props == nil {
-		   props = make([]schema.Property, 0)
-	   }
-	   _ = json.NewEncoder(w).Encode(props)
+	w.Header().Set("Content-Type", "application/json")
+	if props == nil {
+		props = make([]schema.Property, 0)
+	}
+	_ = json.NewEncoder(w).Encode(props)
 }
 
 func PropertiesCreateHandler(w http.ResponseWriter, r *http.Request) {
@@ -106,11 +107,11 @@ func NodePropertiesListHandler(w http.ResponseWriter, r *http.Request) {
 		_ = rows.Scan(&p.NodeName, &p.PropertyID, &p.Value)
 		props = append(props, p)
 	}
-	   w.Header().Set("Content-Type", "application/json")
-	   if props == nil {
-		   props = make([]schema.NodeProperty, 0)
-	   }
-	   _ = json.NewEncoder(w).Encode(props)
+	w.Header().Set("Content-Type", "application/json")
+	if props == nil {
+		props = make([]schema.NodeProperty, 0)
+	}
+	_ = json.NewEncoder(w).Encode(props)
 }
 
 func NodePropertiesCreateHandler(w http.ResponseWriter, r *http.Request) {

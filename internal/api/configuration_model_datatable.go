@@ -1,4 +1,5 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
@@ -7,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/utils"
 )
 

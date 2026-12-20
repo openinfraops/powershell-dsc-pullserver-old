@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebNodeHandler displays a single node's detail page.

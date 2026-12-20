@@ -1,11 +1,12 @@
 package api
+
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io/ioutil"
 	"net/http"
 )

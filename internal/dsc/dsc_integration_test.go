@@ -1,6 +1,6 @@
 package dsc
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"bytes"
 	"crypto/hmac"
 	"crypto/sha1"
@@ -12,6 +12,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"log"
 	"net/http"
 	"net/http/httptest"

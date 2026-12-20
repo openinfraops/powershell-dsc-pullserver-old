@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebSecurityNotificationsHandler displays the reviewable security

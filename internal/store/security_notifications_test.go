@@ -26,10 +26,10 @@ func setupSecurityNotifDB(t *testing.T) *sql.DB {
 
 func TestSensitiveSecurityNotification(t *testing.T) {
 	cases := []struct {
-		action   string
-		details  string
+		action    string
+		details   string
 		sensitive bool
-		severity string
+		severity  string
 	}{
 		{"agent.overwrite", "thumbprint changed", true, "high"},
 		{"agent.collision", "name collision", true, "high"},

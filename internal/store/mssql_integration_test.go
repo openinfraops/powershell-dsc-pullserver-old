@@ -289,7 +289,7 @@ func TestMSSQL_DriftStateUpdate(t *testing.T) {
 	applyDrift(t, db, DriftInput{
 		AgentID: agent, ReportID: 1,
 		StatusData: []string{driftSD(checksum, resID, "Res1", true)},
-		Now: base, Threshold: 2, Period: 24 * time.Hour,
+		Now:        base, Threshold: 2, Period: 24 * time.Hour,
 	})
 	// 2. Second report, same config, resource now NOT desired -> UPDATE with a
 	// state change (this is where the "CASE WHEN ?" predicate ran and, on the
@@ -297,14 +297,14 @@ func TestMSSQL_DriftStateUpdate(t *testing.T) {
 	applyDrift(t, db, DriftInput{
 		AgentID: agent, ReportID: 2,
 		StatusData: []string{driftSD(checksum, resID, "Res1", false)},
-		Now: base.Add(time.Minute), Threshold: 2, Period: 24 * time.Hour,
+		Now:        base.Add(time.Minute), Threshold: 2, Period: 24 * time.Hour,
 	})
 	// 3. Third report, still NOT desired -> UPDATE with no state change (the
 	// ELSE branch must also be valid on SQL Server).
 	applyDrift(t, db, DriftInput{
 		AgentID: agent, ReportID: 3,
 		StatusData: []string{driftSD(checksum, resID, "Res1", false)},
-		Now: base.Add(2 * time.Minute), Threshold: 2, Period: 24 * time.Hour,
+		Now:        base.Add(2 * time.Minute), Threshold: 2, Period: 24 * time.Hour,
 	})
 }
 

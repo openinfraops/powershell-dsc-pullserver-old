@@ -582,16 +582,16 @@ func TestVersionIsOlder(t *testing.T) {
 		db, app string
 		want    bool
 	}{
-		{"1.17.0", "2.0.0", true},        // upgrade (major bump)
-		{"2.0.0", "2.0.0", false},        // same version
-		{"2.0.1", "2.0.0", false},        // DB newer than app (downgrade)
-		{"1.9.0", "2.0.0", true},         // numeric ordering, not lexicographic
-		{"2.0.0", "2.0.1", true},         // patch bump
-		{"2.0.0", "1.17.0", false},       // DB newer
-		{"dev", "2.0.0", false},          // non-numeric DB -> not older
-		{"2.0.0", "dev", false},          // non-numeric app -> not older
-		{"", "2.0.0", false},             // empty -> not older
-		{"2.0.0-beta", "2.0.0", false},   // prerelease suffix stripped, equal
+		{"1.17.0", "2.0.0", true},      // upgrade (major bump)
+		{"2.0.0", "2.0.0", false},      // same version
+		{"2.0.1", "2.0.0", false},      // DB newer than app (downgrade)
+		{"1.9.0", "2.0.0", true},       // numeric ordering, not lexicographic
+		{"2.0.0", "2.0.1", true},       // patch bump
+		{"2.0.0", "1.17.0", false},     // DB newer
+		{"dev", "2.0.0", false},        // non-numeric DB -> not older
+		{"2.0.0", "dev", false},        // non-numeric app -> not older
+		{"", "2.0.0", false},           // empty -> not older
+		{"2.0.0-beta", "2.0.0", false}, // prerelease suffix stripped, equal
 	}
 	for _, c := range cases {
 		if got := versionIsOlder(c.db, c.app); got != c.want {

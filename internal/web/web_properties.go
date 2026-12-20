@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // WebNodePropertiesHandler displays a node's properties editor.

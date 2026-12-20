@@ -1,19 +1,20 @@
 package api
+
 import (
-	"log"
 	"archive/zip"
 	"bytes"
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io"
 	"io/ioutil"
+	"log"
 	"net/http"
-	"strings"
 	"path/filepath"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"strings"
 )
 
 // Helper: extract module name/version from .psd1
@@ -93,39 +94,39 @@ func ModuleUploadHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		// If the uploaded file is a native DSC .zip, store it as-is
-			   if strings.HasSuffix(strings.ToLower(r.MultipartForm.File["nupkg"][0].Filename), ".zip") {
-				   zipName := r.MultipartForm.File["nupkg"][0].Filename
-				   base := strings.TrimSuffix(zipName, ".zip")
-				   name := base
-				   version := ""
-				   if strings.Contains(base, "_") {
-					   parts := strings.SplitN(base, "_", 2)
-					   name = parts[0]
-					   version = parts[1]
-				   }
-				   // (Removed the temporary zip backup)
-				   log.Printf("[DEBUG] Zip size: %d", len(nupkgBytes))
-				   log.Printf("[DEBUG] name: %s, version: %s", name, version)
-				   log.Printf("[DEBUG] Checksum...")
-				   sha := sha256.Sum256(nupkgBytes)
-				   checksum := strings.ToUpper(fmt.Sprintf("%x", sha[:]))
-				   log.Printf("[DEBUG] DB insert...")
-			   		_, err := db.Exec(`INSERT INTO modules (name, version, checksum, zip_blob) VALUES (?, ?, ?, ?)`, name, version, checksum, nupkgBytes)
-				   // Audit log for zip upload
-				  if( err == nil) {
-					user := currentUserEmail(r, db)
-					// Try to load driver name for audit
-					driverName := global.AppConfig.Database.Driver
-					if driverName != "" {
-						// Insert audit log (uses the same InsertAudit path as the .nupkg case,
-						// so the entry matches the real `audit` table schema).
-						_ = internaldb.InsertAudit(db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (zip)", name, version), "")
-					}
-					w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-					fmt.Fprintf(w, "Module %s v%s uploaded and processed as zip.\n", name, version)
-					return
-				}
+		if strings.HasSuffix(strings.ToLower(r.MultipartForm.File["nupkg"][0].Filename), ".zip") {
+			zipName := r.MultipartForm.File["nupkg"][0].Filename
+			base := strings.TrimSuffix(zipName, ".zip")
+			name := base
+			version := ""
+			if strings.Contains(base, "_") {
+				parts := strings.SplitN(base, "_", 2)
+				name = parts[0]
+				version = parts[1]
 			}
+			// (Removed the temporary zip backup)
+			log.Printf("[DEBUG] Zip size: %d", len(nupkgBytes))
+			log.Printf("[DEBUG] name: %s, version: %s", name, version)
+			log.Printf("[DEBUG] Checksum...")
+			sha := sha256.Sum256(nupkgBytes)
+			checksum := strings.ToUpper(fmt.Sprintf("%x", sha[:]))
+			log.Printf("[DEBUG] DB insert...")
+			_, err := db.Exec(`INSERT INTO modules (name, version, checksum, zip_blob) VALUES (?, ?, ?, ?)`, name, version, checksum, nupkgBytes)
+			// Audit log for zip upload
+			if err == nil {
+				user := currentUserEmail(r, db)
+				// Try to load driver name for audit
+				driverName := global.AppConfig.Database.Driver
+				if driverName != "" {
+					// Insert audit log (uses the same InsertAudit path as the .nupkg case,
+					// so the entry matches the real `audit` table schema).
+					_ = internaldb.InsertAudit(db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (zip)", name, version), "")
+				}
+				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+				fmt.Fprintf(w, "Module %s v%s uploaded and processed as zip.\n", name, version)
+				return
+			}
+		}
 		// Otherwise, process the nupkg as before
 		log.Printf("[DEBUG] zip.NewReader...")
 		zipReader, err := zip.NewReader(bytes.NewReader(nupkgBytes), int64(len(nupkgBytes)))
@@ -186,25 +187,25 @@ func ModuleUploadHandler(db *sql.DB) http.HandlerFunc {
 				log.Printf("[DEBUG] Found root psd1: %s", psd1Name)
 			}
 		}
-		   log.Printf("[DEBUG] ExtractModuleInfo...")
-		   name := ""
-		   version := ""
-		   if psd1Name != "" {
-			   name = strings.TrimSuffix(filepath.Base(psd1Name), ".psd1")
-			   version = ""
-			   lines := strings.Split(psd1Content, "\n")
-			   for _, line := range lines {
-				   l := strings.ToLower(line)
-				   if strings.Contains(l, "moduleversion") {
-					   parts := strings.SplitN(line, "=", 2)
-					   if len(parts) == 2 {
-						   version = strings.TrimSpace(parts[1])
-						   version = strings.Trim(version, "'\"")
-					   }
-				   }
-			   }
-		   }
-		   if name == "" || version == "" {
+		log.Printf("[DEBUG] ExtractModuleInfo...")
+		name := ""
+		version := ""
+		if psd1Name != "" {
+			name = strings.TrimSuffix(filepath.Base(psd1Name), ".psd1")
+			version = ""
+			lines := strings.Split(psd1Content, "\n")
+			for _, line := range lines {
+				l := strings.ToLower(line)
+				if strings.Contains(l, "moduleversion") {
+					parts := strings.SplitN(line, "=", 2)
+					if len(parts) == 2 {
+						version = strings.TrimSpace(parts[1])
+						version = strings.Trim(version, "'\"")
+					}
+				}
+			}
+		}
+		if name == "" || version == "" {
 			http.Error(w, "Module info not found in root psd1", http.StatusBadRequest)
 			return
 		}
@@ -240,11 +241,11 @@ func ModuleUploadHandler(db *sql.DB) http.HandlerFunc {
 		checksum := strings.ToUpper(fmt.Sprintf("%x", sha[:]))
 		log.Printf("[DEBUG] DB insert...")
 		_, err = db.Exec(`INSERT INTO modules (name, version, checksum, zip_blob) VALUES (?, ?, ?, ?)`, name, version, checksum, zipBytes)
-		   w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-		   fmt.Fprintf(w, "Module %s v%s uploaded and processed.\n", name, version)
-		   // Audit log for nupkg upload
-		   user := currentUserEmail(r, db)
-		   // Try to load driver name for audit
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		fmt.Fprintf(w, "Module %s v%s uploaded and processed.\n", name, version)
+		// Audit log for nupkg upload
+		user := currentUserEmail(r, db)
+		// Try to load driver name for audit
 		driverName := global.AppConfig.Database.Driver
 		if driverName != "" {
 			_ = internaldb.InsertAudit(db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (nupkg)", name, version), "")

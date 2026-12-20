@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
 	"fmt"
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // collisionDetectionWindowMinutes is the window (in minutes) during which two

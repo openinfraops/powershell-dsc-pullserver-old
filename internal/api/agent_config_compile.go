@@ -1,13 +1,14 @@
 package api
+
 import (
 	"database/sql"
 	"fmt"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // compileNodeConfig compiles a node's configuration from the configuration

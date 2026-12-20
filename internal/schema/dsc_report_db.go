@@ -2,7 +2,7 @@ package schema
 
 // For SQL insert/read (with JSON for the arrays)
 type DscReportDB struct {
-	ID                  int64  // id in the database
+	ID                  int64 // id in the database
 	AgentId             string
 	JobId               string
 	ReportFormatVersion string

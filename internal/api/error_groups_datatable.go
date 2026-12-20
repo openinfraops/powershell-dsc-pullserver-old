@@ -1,4 +1,5 @@
 package api
+
 import (
 	"encoding/json"
 	"html"
@@ -37,10 +38,10 @@ type errorGroupDTRow struct {
 // errorGroupDTResponse is the JSON response expected by DataTable in serverSide
 // mode (DataTables v1.x protocol).
 type errorGroupDTResponse struct {
-	Draw            int                `json:"draw"`
-	RecordsTotal    int                `json:"recordsTotal"`
-	RecordsFiltered int                `json:"recordsFiltered"`
-	Data            []errorGroupDTRow  `json:"data"`
+	Draw            int               `json:"draw"`
+	RecordsTotal    int               `json:"recordsTotal"`
+	RecordsFiltered int               `json:"recordsFiltered"`
+	Data            []errorGroupDTRow `json:"data"`
 }
 
 // ErrorGroupsDataTableHandler implements the DataTables serverSide protocol for

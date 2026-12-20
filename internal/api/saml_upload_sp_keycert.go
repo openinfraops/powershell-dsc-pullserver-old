@@ -1,19 +1,20 @@
 package api
+
 import (
 	"archive/zip"
-	"crypto/x509"
 	"crypto/ecdsa"
-	"crypto/rsa"
 	"crypto/ed25519"
+	"crypto/rsa"
+	"crypto/x509"
 	"encoding/pem"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"io"
 	"io/ioutil"
 	"net/http"
 	"os"
 	"path/filepath"
 	"time"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 var allowedSPFiles = map[string]bool{
@@ -177,11 +178,11 @@ func addFileToZip(zipWriter *zip.Writer, filename string) error {
 	if err != nil {
 		return err
 	}
-	   file, err := os.Open(absPath)
-	   if err != nil {
-		   return err
-	   }
-	   defer file.Close()
+	file, err := os.Open(absPath)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
 	w, err := zipWriter.Create(filepath.Base(filename))
 	if err != nil {
 		return err

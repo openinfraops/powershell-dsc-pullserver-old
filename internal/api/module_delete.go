@@ -1,12 +1,13 @@
 package api
+
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"net/http"
-	"strconv"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"net/http"
+	"strconv"
 )
 
 // ModuleDeleteHandler deletes a module by id (admin only)
@@ -23,26 +24,26 @@ func ModuleDeleteHandler(db *sql.DB) http.HandlerFunc {
 			w.Write([]byte("Invalid module id"))
 			return
 		}
-		   // Fetch the module info before deletion
-		   var modName, modVersion string
-		   err = db.QueryRow(`SELECT name, version FROM modules WHERE id = ?`, id).Scan(&modName, &modVersion)
-		   if err != nil {
-			   w.WriteHeader(http.StatusInternalServerError)
-			   w.Write([]byte("DB error: unable to fetch module info"))
-			   return
-		   }
-		   _, err = db.Exec(`DELETE FROM modules WHERE id = ?`, id)
-		   if err != nil {
-			   w.WriteHeader(http.StatusInternalServerError)
-			   w.Write([]byte("DB error"))
-			   return
-		   }
-		   // Audit deletion
-		   driverName := global.AppConfig.Database.Driver
-		   user := currentUserEmail(r, db)
-		   if r.Context().Value("userId") != nil {
-			   _ = internaldb.InsertAudit(db, driverName, user, "delete", "module", fmt.Sprintf("Deleted module: %s v%s", modName, modVersion), "")
-		   }
+		// Fetch the module info before deletion
+		var modName, modVersion string
+		err = db.QueryRow(`SELECT name, version FROM modules WHERE id = ?`, id).Scan(&modName, &modVersion)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("DB error: unable to fetch module info"))
+			return
+		}
+		_, err = db.Exec(`DELETE FROM modules WHERE id = ?`, id)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("DB error"))
+			return
+		}
+		// Audit deletion
+		driverName := global.AppConfig.Database.Driver
+		user := currentUserEmail(r, db)
+		if r.Context().Value("userId") != nil {
+			_ = internaldb.InsertAudit(db, driverName, user, "delete", "module", fmt.Sprintf("Deleted module: %s v%s", modName, modVersion), "")
+		}
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("Module deleted"))
 	}

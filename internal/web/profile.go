@@ -1,4 +1,5 @@
 package web
+
 import "net/http"
 
 // ProfileHandler serves the user profile page.

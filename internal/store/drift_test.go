@@ -367,7 +367,7 @@ func TestPurgeOldDriftEvents(t *testing.T) {
 	// exactly what the purge query compares against.
 	mkEvent := func(resourceID, status, lastSeenExpr string) {
 		t.Helper()
-		_, err := database.Exec(`INSERT INTO drift_events (agent_id, config_checksum, config_version, resource_id, drift_type, transition_count, status, first_seen, last_seen) VALUES (?,?,?,?,?,?,?, ` + lastSeenExpr + `, ` + lastSeenExpr + `)`,
+		_, err := database.Exec(`INSERT INTO drift_events (agent_id, config_checksum, config_version, resource_id, drift_type, transition_count, status, first_seen, last_seen) VALUES (?,?,?,?,?,?,?, `+lastSeenExpr+`, `+lastSeenExpr+`)`,
 			"ret1", "ccfg", "v1", resourceID, "regression", 1, status)
 		if err != nil {
 			t.Fatalf("insert event %s: %v", resourceID, err)

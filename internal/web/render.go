@@ -1,4 +1,5 @@
 package web
+
 import (
 	"errors"
 	"html/template"
@@ -82,8 +83,8 @@ func RenderPageWithMenu(w http.ResponseWriter, r *http.Request, pageTmpl, title,
 		return
 	}
 	data := map[string]interface{}{
-		"Title":         title,
-		"ActiveMenu":    activeMenu,
+		"Title":          title,
+		"ActiveMenu":     activeMenu,
 		"OverrideActive": uiOverrideActive,
 	}
 	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {

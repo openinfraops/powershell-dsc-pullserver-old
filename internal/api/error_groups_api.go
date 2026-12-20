@@ -1,4 +1,5 @@
 package api
+
 import (
 	"database/sql"
 	"encoding/json"
@@ -9,9 +10,9 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // errorGroupResponse is the JSON payload for a single error group, enriched with

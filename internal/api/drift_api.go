@@ -1,10 +1,11 @@
 package api
+
 import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DriftEventsListHandler handles GET /api/v1/drift_events. Filters: status

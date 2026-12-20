@@ -1,15 +1,16 @@
 package dsc
+
 import (
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"crypto/rand"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/utils"
 	utils "github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
