@@ -13,230 +13,314 @@ import (
 	"time"
 )
 
-// SendReportHandler handles POST /PSDSCPullServer.svc/Nodes(AgentId='...')/SendReport
-func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		reportBody, err := readBodyLimited(w, r, maxDSCRequestBody)
+// sendReportFlow carries the request-derived state of a single report so the
+// handler body can be decomposed into focused steps without threading a dozen
+// parameters. Every step preserves the exact statements and ordering of the
+// original handler (F23: pure extraction, no logic change). In particular the
+// report row write, the heartbeat update, the node-state update and the
+// reboot/error-groups steps all run inside the SAME transaction, so the mutable
+// tx state (tx, txFailed, reportId) lives on the flow.
+type sendReportFlow struct {
+	w                  http.ResponseWriter
+	r                  *http.Request
+	db                 *sql.DB
+	agentId            string
+	reportBody         []byte
+	report             schema.DscReport
+	errorsJson         []byte
+	statusDataJson     []byte
+	additionalDataJson []byte
+	mofApplied         int
+	rebootRequested    bool
+	requester          string
+	now                time.Time
+	thr                int
+	win                int
+	driftCfg           db.DriftConfig
+	tx                 *sql.Tx
+	txFailed           bool
+	reportId           int64
+}
+
+// readRequest reads the body, extracts the agent id, enforces the certificate
+// binding and deserializes the report into its JSON/state fields. It writes a
+// response and returns false when the request must be rejected.
+func (f *sendReportFlow) readRequest() bool {
+	reportBody, err := readBodyLimited(f.w, f.r, maxDSCRequestBody)
+	if err != nil {
+		log.Printf("[SENDREPORT] Error reading body: %v", err)
+		return false
+	}
+	rawId := f.r.PathValue("node")
+	f.agentId = utils.ExtractAgentId(rawId)
+	log.Printf("[SENDREPORT] AgentId=%s (raw=%s), ReportSize=%d", f.agentId, rawId, len(reportBody))
+
+	// Identity binding: the presented client certificate must match the node
+	// sending the report. No effect if client certificate validation
+	// is disabled.
+	if ok, cause := verifyNodeCertBinding(f.r, f.db, f.agentId); !ok {
+		log.Printf("[SENDREPORT] Certificate-to-node binding refused for agentId=%q: %s", f.agentId, cause)
+		http.Error(f.w, "Forbidden", http.StatusForbidden)
+		return false
+	}
+
+	// Deserialize the report
+	var report schema.DscReport
+	if err := json.Unmarshal(reportBody, &report); err != nil {
+		log.Printf("[SENDREPORT] Error parsing report JSON: %v", err)
+		f.w.WriteHeader(http.StatusBadRequest)
+		return false
+	}
+	f.report = report
+	f.reportBody = reportBody
+
+	// Prepare the JSON fields for the database
+	f.errorsJson, _ = json.Marshal(report.Errors)
+	f.statusDataJson, _ = json.Marshal(report.StatusData)
+	f.additionalDataJson, _ = json.Marshal(report.AdditionalData)
+
+	// Check for the presence of MetaData in StatusData
+	f.mofApplied = 0
+	for _, statusEntry := range report.StatusData {
+		var entryMap map[string]interface{}
+		if err := json.Unmarshal([]byte(statusEntry), &entryMap); err == nil {
+			if _, ok := entryMap["MetaData"]; ok {
+				f.mofApplied = 1
+				break
+			}
+		}
+	}
+
+	// Reboot-derived state: the report is treated as unreliable, any
+	// invalid/malformed value is considered "no reboot".
+	f.rebootRequested = bool(report.RebootRequested)
+	f.requester = extractRebootRequester(report.StatusData)
+	return true
+}
+
+// initRuntime snapshots the per-report runtime knobs (reboot threshold/window)
+// and the drift configuration. Drift detection uses the DB (dsc_settings) as the
+// authoritative source, falling back to config.json then to the built-in
+// defaults when a knob is not configured (NULL).
+func (f *sendReportFlow) initRuntime() {
+	f.now = time.Now().UTC()
+	if global.AppConfig != nil {
+		f.thr = global.AppConfig.DSCPullServer.RebootLoopThreshold
+		f.win = global.AppConfig.DSCPullServer.RebootLoopWindowMins
+	}
+	var driftCfg db.DriftConfig
+	if settings, err := db.GetDscSettings(f.db); err == nil {
+		cfg := schema.HTTPConfig{}
+		if global.AppConfig != nil {
+			cfg = global.AppConfig.DSCPullServer
+		}
+		driftCfg = db.ResolveDriftConfig(settings, cfg)
+	}
+	f.driftCfg = driftCfg
+}
+
+// beginTx opens the single transaction used for the report write, the heartbeat
+// update and the node-state/rollout update. It returns false when the
+// transaction could not be started (the caller responds without persisting).
+func (f *sendReportFlow) beginTx() bool {
+	tx, err := f.db.Begin()
+	if err != nil {
+		log.Printf("[SENDREPORT] Error starting transaction: %v", err)
+		return false
+	}
+	f.tx = tx
+	return true
+}
+
+// writeReportRow writes the report row (update of an owned job, refusal of a
+// foreign job, or insert of a new job) inside the transaction. The DSC job_id
+// ownership check (GHSA-j7jm-8j59-cf2x) is preserved.
+func (f *sendReportFlow) writeReportRow() {
+	report := f.report
+	agentId := f.agentId
+
+	// A DSC job_id belongs to a single node. A node may re-send (update) a
+	// report it already owns, but must never overwrite or claim another
+	// node's report by reusing its job_id: the update is scoped to
+	// (job_id, agent_id), and a job_id owned by another node is refused rather
+	// than reattributed to the caller.
+	var owned, foreign int
+	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId).Scan(&owned); err != nil {
+		log.Printf("[SENDREPORT] Error SELECT COUNT (owned) on reports: %v", err)
+	}
+	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id <> ?`, report.JobId, agentId).Scan(&foreign); err != nil {
+		log.Printf("[SENDREPORT] Error SELECT COUNT (foreign) on reports: %v", err)
+	}
+	switch {
+	case owned > 0:
+		log.Printf("[SENDREPORT] Updating report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
+		_, err := f.tx.Exec(`UPDATE reports SET 
+			agent_id=?, report_format_version=?, operation_type=?, refresh_mode=?, status=?, start_time=?, end_time=?, reboot_requested=?, errors=?, status_data=?, additional_data=?, mof_applied=?, raw_json=?
+			WHERE job_id=? AND agent_id=?`,
+			agentId,
+			report.ReportFormatVersion,
+			report.OperationType,
+			report.RefreshMode,
+			report.Status,
+			report.StartTime,
+			report.EndTime,
+			rebootRequestedString(report.RebootRequested),
+			string(f.errorsJson),
+			string(f.statusDataJson),
+			string(f.additionalDataJson),
+			f.mofApplied,
+			string(f.reportBody),
+			report.JobId,
+			agentId,
+		)
 		if err != nil {
-			log.Printf("[SENDREPORT] Error reading body: %v", err)
-			return
+			log.Printf("[SENDREPORT] Error updating report in database: %v", err)
+			f.txFailed = true
 		}
-		rawId := r.PathValue("node")
-		agentId := utils.ExtractAgentId(rawId)
-		log.Printf("[SENDREPORT] AgentId=%s (raw=%s), ReportSize=%d", agentId, rawId, len(reportBody))
-
-		// Identity binding: the presented client certificate must match the node
-		// sending the report. No effect if client certificate validation
-		// is disabled.
-		if ok, cause := verifyNodeCertBinding(r, dbConn, agentId); !ok {
-			log.Printf("[SENDREPORT] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
-			http.Error(w, "Forbidden", http.StatusForbidden)
-			return
+		if !f.txFailed {
+			// OPT3/F20: a DB error reading the report id is not ignored; it
+			// marks the tx as failed so the whole report is rolled back.
+			if _, err := db.QueryOptional(f.tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &f.reportId); err != nil {
+				log.Printf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err)
+				f.txFailed = true
+			}
 		}
-
-		// Deserialize the report
-		var report schema.DscReport
-		if err := json.Unmarshal(reportBody, &report); err != nil {
-			log.Printf("[SENDREPORT] Error parsing report JSON: %v", err)
-			w.WriteHeader(http.StatusBadRequest)
-			return
+	case foreign > 0:
+		log.Printf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId)
+		f.txFailed = true
+	default:
+		log.Printf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
+		insRes, err := f.tx.Exec(`INSERT INTO reports (
+			agent_id, job_id, report_format_version, operation_type, refresh_mode, status, start_time, end_time, reboot_requested, errors, status_data, additional_data, mof_applied, raw_json, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			agentId,
+			report.JobId,
+			report.ReportFormatVersion,
+			report.OperationType,
+			report.RefreshMode,
+			report.Status,
+			report.StartTime,
+			report.EndTime,
+			rebootRequestedString(report.RebootRequested),
+			string(f.errorsJson),
+			string(f.statusDataJson),
+			string(f.additionalDataJson),
+			f.mofApplied,
+			string(f.reportBody),
+			db.NowValue(global.AppConfig.Database.Driver),
+		)
+		if err != nil {
+			log.Printf("[SENDREPORT] Error inserting report in database: %v", err)
+			f.txFailed = true
+		} else if id, e := insRes.LastInsertId(); e == nil {
+			f.reportId = id
 		}
+	}
+}
 
-		// Prepare the JSON fields for the database
-		errorsJson, _ := json.Marshal(report.Errors)
-		statusDataJson, _ := json.Marshal(report.StatusData)
-		additionalDataJson, _ := json.Marshal(report.AdditionalData)
+// touchAgentHeartbeat always updates the agent heartbeat inside the transaction.
+// The frontend assumes a storage in UTC (parseUtc adds 'Z'), so the timestamp is
+// bound via NowValue (driver-aware format) rather than a DB-local
+// CURRENT_TIMESTAMP.
+func (f *sendReportFlow) touchAgentHeartbeat() {
+	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), f.agentId)
+	if err != nil {
+		log.Printf("[SENDREPORT] Error updating last_communication: %v", err)
+		f.txFailed = true
+	}
+}
 
-		// Check for the presence of MetaData in StatusData
-		mofApplied := 0
-		for _, statusEntry := range report.StatusData {
-			var entryMap map[string]interface{}
-			if err := json.Unmarshal([]byte(statusEntry), &entryMap); err == nil {
-				if _, ok := entryMap["MetaData"]; ok {
-					mofApplied = 1
-					break
+// applyNodeState updates the agent's derived state (has_error_last_report/state)
+// from the report and, when a MOF was applied, records the applied config for
+// progressive rollout.
+func (f *sendReportFlow) applyNodeState() {
+	if f.mofApplied == 1 {
+		hasError := 1
+		state := "Failure"
+		if strings.ToLower(strings.TrimSpace(f.report.Status)) == "success" {
+			hasError = 0
+			state = "Success"
+		}
+		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, f.agentId)
+		if err != nil {
+			log.Printf("[SENDREPORT] Error updating has_error_last_report/state: %v", err)
+			f.txFailed = true
+		}
+		// Progressive rollout: promote the node to the "applied" version it
+		// reports (the MOF it actually consumed). Applies regardless of the
+		// outcome; the gate separately requires Success (validated) before a
+		// downstream ring opens.
+		if !f.txFailed && db.RolloutEnabled(f.db) {
+			if checksum := db.ReportChecksum(f.report.StatusData); checksum != "" {
+				if err := db.SetAgentAppliedConfigTx(f.tx, global.AppConfig.Database.Driver, f.agentId, db.AgentConfigName(f.db, f.agentId), checksum); err != nil {
+					log.Printf("[SENDREPORT] Error recording applied config for rollout: %v", err)
+					f.txFailed = true
 				}
 			}
 		}
+	} else {
+		log.Printf("[SENDREPORT] Report ignored for web state (mof_applied=0): agent_id=%s, job_id=%s, operation_type=%s", f.agentId, f.report.JobId, f.report.OperationType)
+	}
+}
 
-		// Reboot-derived state: the report is treated as unreliable, any
-		// invalid/malformed value is considered "no reboot".
-		rebootRequested := bool(report.RebootRequested)
-		requester := extractRebootRequester(report.StatusData)
+// finalizeTx commits the transaction after applying the reboot state and the
+// error groups, or rolls it back when any step failed.
+func (f *sendReportFlow) finalizeTx() {
+	if f.txFailed {
+		_ = f.tx.Rollback()
+		log.Printf("[SENDREPORT] Transaction rolled back (report not persisted): agent_id=%s, job_id=%s", f.agentId, f.report.JobId)
+		return
+	}
+	// Update of the derived reboot state, in the same transaction.
+	if err := db.ApplyRebootReportState(f.tx, f.agentId, f.rebootRequested, f.requester, f.now, f.thr, f.win); err != nil {
+		log.Printf("[SENDREPORT] Error applying reboot report state: %v", err)
+		_ = f.tx.Rollback()
+	} else if err := applyErrorGroups(f.tx, f.agentId, f.report, f.now, f.reportId, f.driftCfg); err != nil {
+		log.Printf("[SENDREPORT] Error applying error groups: %v", err)
+		_ = f.tx.Rollback()
+	} else if err := f.tx.Commit(); err != nil {
+		log.Printf("[SENDREPORT] Error committing transaction: %v", err)
+	}
+}
 
+// respond signals a certificate rotation if applicable and writes the DSC
+// SendReport response.
+func (f *sendReportFlow) respond() {
+	// Signals to the node, if applicable, that its certificate is in the renewal
+	// window (DSC-certificateRotation header, Â§2.2.2.8).
+	maybeSetCertificateRotationHeader(f.w, f.db, f.agentId)
+
+	f.w.Header().Set("ProtocolVersion", "2.0")
+	f.w.Header().Set("Content-Type", "application/json")
+	f.w.WriteHeader(http.StatusOK)
+	f.w.Write([]byte("{}"))
+}
+
+// SendReportHandler handles POST /PSDSCPullServer.svc/Nodes(AgentId='...')/SendReport
+func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f := &sendReportFlow{w: w, r: r, db: dbConn}
+		if !f.readRequest() {
+			return
+		}
+		if f.db == nil {
+			f.respond()
+			return
+		}
 		// Insert into the database, in a single transaction with the update of the
 		// node's derived state (reboot). If a step fails, everything is rolled back so
 		// as not to leave an inconsistent partial state between reports.reboot_requested and
 		// agents.reboot_*.
-		database := dbConn
-		if database != nil {
-			now := time.Now().UTC()
-			thr := 0
-			win := 0
-			if global.AppConfig != nil {
-				thr = global.AppConfig.DSCPullServer.RebootLoopThreshold
-				win = global.AppConfig.DSCPullServer.RebootLoopWindowMins
-			}
-			// Drift detection uses the DB (dsc_settings) as the authoritative source,
-			// falling back to config.json then to the built-in defaults when a knob is
-			// not configured (NULL). Centralizing it makes the setting consistent
-			// across multiple application nodes.
-			var driftCfg db.DriftConfig
-			if settings, err := db.GetDscSettings(database); err == nil {
-				cfg := schema.HTTPConfig{}
-				if global.AppConfig != nil {
-					cfg = global.AppConfig.DSCPullServer
-				}
-				driftCfg = db.ResolveDriftConfig(settings, cfg)
-			}
-
-			tx, err := database.Begin()
-			if err != nil {
-				log.Printf("[SENDREPORT] Error starting transaction: %v", err)
-			} else {
-				txFailed := false
-				reportId := int64(0)
-
-				// A DSC job_id belongs to a single node. A node may re-send (update) a
-				// report it already owns, but must never overwrite or claim another
-				// node's report by reusing its job_id (GHSA-j7jm-8j59-cf2x): the update
-				// is scoped to (job_id, agent_id), and a job_id owned by another node is
-				// refused rather than reattributed to the caller.
-				var owned, foreign int
-				if err := tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId).Scan(&owned); err != nil {
-					log.Printf("[SENDREPORT] Error SELECT COUNT (owned) on reports: %v", err)
-				}
-				if err := tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id <> ?`, report.JobId, agentId).Scan(&foreign); err != nil {
-					log.Printf("[SENDREPORT] Error SELECT COUNT (foreign) on reports: %v", err)
-				}
-				switch {
-				case owned > 0:
-					log.Printf("[SENDREPORT] Updating report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
-					_, err = tx.Exec(`UPDATE reports SET 
-						agent_id=?, report_format_version=?, operation_type=?, refresh_mode=?, status=?, start_time=?, end_time=?, reboot_requested=?, errors=?, status_data=?, additional_data=?, mof_applied=?, raw_json=?
-						WHERE job_id=? AND agent_id=?`,
-						agentId,
-						report.ReportFormatVersion,
-						report.OperationType,
-						report.RefreshMode,
-						report.Status,
-						report.StartTime,
-						report.EndTime,
-						rebootRequestedString(report.RebootRequested),
-						string(errorsJson),
-						string(statusDataJson),
-						string(additionalDataJson),
-						mofApplied,
-						string(reportBody),
-						report.JobId,
-						agentId,
-					)
-					if err != nil {
-						log.Printf("[SENDREPORT] Error updating report in database: %v", err)
-						txFailed = true
-					}
-					if !txFailed {
-						// OPT3/F20: a DB error reading the report id is not ignored; it
-						// marks the tx as failed so the whole report is rolled back.
-						if _, err := db.QueryOptional(tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &reportId); err != nil {
-							log.Printf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err)
-							txFailed = true
-						}
-					}
-				case foreign > 0:
-					log.Printf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId)
-					txFailed = true
-				default:
-					log.Printf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
-					insRes, err := tx.Exec(`INSERT INTO reports (
-						agent_id, job_id, report_format_version, operation_type, refresh_mode, status, start_time, end_time, reboot_requested, errors, status_data, additional_data, mof_applied, raw_json, created_at
-					) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-						agentId,
-						report.JobId,
-						report.ReportFormatVersion,
-						report.OperationType,
-						report.RefreshMode,
-						report.Status,
-						report.StartTime,
-						report.EndTime,
-						rebootRequestedString(report.RebootRequested),
-						string(errorsJson),
-						string(statusDataJson),
-						string(additionalDataJson),
-						mofApplied,
-						string(reportBody),
-						db.NowValue(global.AppConfig.Database.Driver),
-					)
-					if err != nil {
-						log.Printf("[SENDREPORT] Error inserting report in database: %v", err)
-						txFailed = true
-					} else if id, e := insRes.LastInsertId(); e == nil {
-						reportId = id
-					}
-				}
-				// Always update the agent heartbeat. The frontend assumes a storage in
-				// UTC (parseUtc adds 'Z'), so the timestamp is bound via NowValue
-				// (driver-aware format) rather than a DB-local CURRENT_TIMESTAMP.
-				_, err = tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), agentId)
-				if err != nil {
-					log.Printf("[SENDREPORT] Error updating last_communication: %v", err)
-					txFailed = true
-				}
-
-				if mofApplied == 1 {
-					hasError := 1
-					state := "Failure"
-					if strings.ToLower(strings.TrimSpace(report.Status)) == "success" {
-						hasError = 0
-						state = "Success"
-					}
-					_, err = tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, agentId)
-					if err != nil {
-						log.Printf("[SENDREPORT] Error updating has_error_last_report/state: %v", err)
-						txFailed = true
-					}
-					// Progressive rollout: promote the node to the "applied" version it
-					// reports (the MOF it actually consumed). Applies regardless of the
-					// outcome; the gate separately requires Success (validated) before a
-					// downstream ring opens.
-					if !txFailed && db.RolloutEnabled(database) {
-						if checksum := db.ReportChecksum(report.StatusData); checksum != "" {
-							if err := db.SetAgentAppliedConfigTx(tx, global.AppConfig.Database.Driver, agentId, db.AgentConfigName(database, agentId), checksum); err != nil {
-								log.Printf("[SENDREPORT] Error recording applied config for rollout: %v", err)
-								txFailed = true
-							}
-						}
-					}
-				} else {
-					log.Printf("[SENDREPORT] Report ignored for web state (mof_applied=0): agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
-				}
-
-				if txFailed {
-					_ = tx.Rollback()
-					log.Printf("[SENDREPORT] Transaction rolled back (report not persisted): agent_id=%s, job_id=%s", agentId, report.JobId)
-				} else {
-					// Update of the derived reboot state, in the same transaction.
-					if err := db.ApplyRebootReportState(tx, agentId, rebootRequested, requester, now, thr, win); err != nil {
-						log.Printf("[SENDREPORT] Error applying reboot report state: %v", err)
-						_ = tx.Rollback()
-					} else if err := applyErrorGroups(tx, agentId, report, now, reportId, driftCfg); err != nil {
-						log.Printf("[SENDREPORT] Error applying error groups: %v", err)
-						_ = tx.Rollback()
-					} else if err := tx.Commit(); err != nil {
-						log.Printf("[SENDREPORT] Error committing transaction: %v", err)
-					}
-				}
-			}
+		f.initRuntime()
+		if !f.beginTx() {
+			f.respond()
+			return
 		}
-
-		// Signals to the node, if applicable, that its certificate is in the renewal
-		// window (DSC-certificateRotation header, §2.2.2.8).
-		maybeSetCertificateRotationHeader(w, database, agentId)
-
-		w.Header().Set("ProtocolVersion", "2.0")
-		w.Header().Set("Content-Type", "application/json")
-		w.WriteHeader(http.StatusOK)
-		w.Write([]byte("{}"))
+		f.writeReportRow()
+		f.touchAgentHeartbeat()
+		f.applyNodeState()
+		f.finalizeTx()
+		f.respond()
 	}
 }
 
