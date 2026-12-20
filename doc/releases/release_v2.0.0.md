@@ -1,0 +1,164 @@
+# Release v2.0.0
+
+Date: 2026-12-20
+
+**Major release.** go-dsc-pull 2.0.0 completes the security hardening started
+in the 1.12–1.16 series, finishes the progressive-rollout plan, cleans up the
+database and logging paths, and fixes the documentation. The database schema is
+changed once (migration `0002_v2_0_0`); a server that has never run 2.0.0 will
+refuse to start against a database that is already newer than the binary.
+
+## Breaking changes
+
+> Read these first. They change the behaviour of an existing deployment on
+> upgrade, or the schema, or the API contract.
+
+1. **The rollout/quarantine model is now the default for a fresh install.**
+   `quarantine_enabled` is `1` on a **fresh** database and `0` on an **upgrade**
+   (a database that already holds agents keeps the pre-2.0.0 behaviour until an
+   administrator opts in). When it is on, a node with **no tag** is quarantined
+   (never served a configuration) until an admin tags it or forces it into a
+   ring with a justification. This is a secure-by-default change that does not
+   affect existing fleets until the switch is turned on.
+2. **Strict registration validation is the default on a fresh install.**
+   `registration_validation_mode` is `strict` on a **fresh** database and `lax`
+   on an **upgrade**. In `strict` mode a malformed `AgentId` or an
+   empty/whitespace `NodeName` is **rejected** with `400` (and audited); `lax`
+   keeps the v1.16 log-only behaviour.
+3. **Name-only group rules become inert `both` rules.** A rule that matched only
+   on the node name (`match_on = 'name'`) is converted to `both` in the 2.0.0
+   migration. A `both` rule requires a tag **and** the name regex to match, so a
+   name-only rule (which R3 forbids) no longer places nodes. Review your
+   `group_rules` after upgrading.
+4. **`ConfigurationContent` now returns `403` for a quarantined or gated node.**
+   A node that is quarantined (no tag) or whose deployment-ring gate is closed is
+   refused its configuration with `403` instead of being served it. A database
+   error on this path returns `503` (fail-closed), never a silent success.
+5. **The `mysql` and `postgres` database drivers are no longer accepted.**
+   Only `sqlite` and `mssql` are supported; an unsupported `database.driver` is
+   refused at start-up with a clear error.
+
+### Stability contract (2.x)
+
+For a major version, the following are considered **stable** for the 2.x line;
+changing them will need a new major version:
+
+- the **REST API** (`/api/v1/**`) — additive evolution, but existing routes,
+  methods and field names stay;
+- the **node-context file** handed to the configuration compiler (it may be
+  extended for incremental compilation, but existing fields stay);
+- the **database schema** — migrations are append-only and forward-only; a
+  database newer than the binary is refused.
+
+## API changes
+
+**New fields (additive):**
+
+- `GET/PUT /api/v1/dsc/settings` — `log_level` (`"debug" | "info" | "warn" |
+  "error"`, default `info`) and `saml_allow_mutable_nameid` (boolean). `PUT`
+  rejects an unknown `log_level` with `400`.
+- `GET /api/v1/groups/overlaps` — admin only; lists rings whose matching
+  priority can overlap (a ring that is upstream of another matched ring is
+  flagged `High`).
+
+**Behavioural (non-additive):** `ConfigurationContent` may now return `403` or
+`503` per the breaking changes above.
+
+## Changes
+
+### Fail-closed serving paths (SEC1)
+
+- `AgentQuarantineState`/quarantine and the rollout gate are enforced fail-closed
+  on the DSC serving paths (`ConfigurationContent`, `ModuleDownload`,
+  `GetDscAction`): a database error on the path is a `5xx`, never a silent
+  success, and a quarantined/gated node is refused with `403`.
+- The DSC serving-path handlers (`register.go`, `certificate_rotation.go`,
+  `sendreport.go`) no longer ignore database errors on the fail-open reads
+  (`db.QueryOptional` treats only `sql.ErrNoRows` as absent).
+
+### Identity and safe names (SEC2)
+
+- `AgentId` is canonicalised (lower-case, dashed) on registration and lookup;
+  a case-insensitive unique index protects the `agents` table.
+- Node and configuration names are validated against a safe charset before they
+  are used as a filesystem path or passed to the compiler (`validNodeName`); an
+  unsafe name is rejected in `strict` mode and audited in `lax` mode.
+- The 8 child tables that carry `agent_id` are expected to store the canonical
+  form; the boundary (`ExtractAgentId`/`CanonicalAgentID`) normalises it.
+
+### Progressive rollout — step 2 (FN2/FN5)
+
+- **Transitive gate dependencies**: a dependency is satisfied only when its
+  nodes are validated at `promotion_percent` **and** its own gate is not blocked
+  (recursively), so a ring opens only when every upstream ring has both
+  validated and opened.
+- **Observation window**: `observation_minutes` is honoured before a "manual
+  promotion" check; a forced-open gate is version-scoped and short-circuits the
+  window. `group_gate` gains `satisfied_since`/`satisfied_version`.
+- **Matching priority is visible** and overlaps are deliberate: `MatchingGroups`
+  orders by `position` → rule `priority` → rule `id`, and
+  `GET /api/v1/groups/overlaps` surfaces rings whose winner is upstream of
+  another matched ring.
+
+### Database and storage (OPT1/OPT2/OPT3)
+
+- **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,
+  `synchronous=NORMAL`, `foreign_keys=1`) with a larger pool, so concurrent
+  polling writers no longer hit "database is locked". WAL creates `-wal`/`-shm`
+  files next to the database; back up all three and do not put the database on a
+  network share (see `doc/webui/storage.md`).
+- **The per-poll node read is consolidated** to two queries (one on `agents`,
+  one on `agent_configurations`) via `loadNodeRow`, and it fails closed on a
+  database error instead of serving zero values.
+- **Hot-path indexes**: `agents(node_name)` and the lower-cased configuration
+  name (`configuration_model(LOWER(name))` in SQLite, a persisted `name_lc` in
+  SQL Server).
+- **`Dialect` interface** centralises the UTC `now` expression and the
+  LIMIT/OFFSET vs OFFSET…FETCH pagination, so a query builder is exercised the
+  same way on both dialects; the `mysql`/`postgres` branches are gone.
+
+### Logging (OPT4)
+
+- Leveled logging: `log_level` (`debug`/`info`/`warn`/`error`, default `info`) in
+  `config.json` gates the output. The per-poll and per-config `GetDscAction`
+  lines and the `[GETDSCACTION-ROUTE]`/`[MODULECONTENT]` access lines moved to
+  `debug`, so a 5,000-node fleet no longer writes ~5 lines/second at `info`.
+
+### Registration and SAML (FN3/FN1/SEC4)
+
+- `registration_validation_mode` defaults to `strict` on a fresh install, `lax`
+  on an upgrade.
+- New-node quarantine (`quarantine_enabled`) defaults to `1` on a fresh install,
+  `0` on an upgrade.
+- `saml_allow_mutable_nameid` is stored in `dsc_settings`; a mutable
+  NameID format (`emailAddress`, `unspecified`, empty) is accepted only when the
+  flag is on, and the first such login is audited.
+
+### One versioned migration runner (FN3)
+
+The schema is now defined once — an ordered migration set with an embedded
+SQLite and SQL Server variant (`internal/store/migrations/0001_initial.*`,
+`0002_v2_0_0.*`). On start-up the server applies pending migrations inside a
+transaction, refuses a modified migration (checksum) and refuses a database
+newer than the binary. The manual SQL Server path is `server --migrate`.
+All 2.0.0 schema changes live in `0002_v2_0_0`.
+
+### Documentation and assets (FN4)
+
+- `doc/[MS-DSCPM].pdf` is replaced by a link to the official Microsoft page and
+  a short summary in `doc/dsc-protocol-spec` (the bundled PDF's redistribution
+  terms were not verified).
+- The rollout guide, the storage notes and the roadmap were updated; a
+  documentation-review pass corrected wrong statements and documented
+  previously-undocumented routes.
+
+## Upgrade notes
+
+1. Back up the database (all three SQLite files if you use WAL).
+2. Run the migrations — automatic on start-up, or `server --migrate` for SQL
+   Server.
+3. Review your `group_rules` (name-only rules are now inert `both` rules) and
+   decide whether to enable `group_deployment_enabled` and
+   `quarantine_enabled` (off on an upgrade by default).
+4. Confirm `registration_validation_mode` and the `log_level` you want before
+   starting.

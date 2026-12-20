@@ -7,8 +7,11 @@ can legitimately "register twice". It records the protocol evidence used to
 decide how the re-registration policy distinguishes a legitimate same-node
 registration from an identity takeover.
 
-The reference specification is `doc/[MS-DSCPM].pdf` (v20240423) and the
-published [MS-DSCPM Appendix A: Full JSON Schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dscpm/4cd205ec-5b1c-426e-8176-d5e02a91106b).
+The reference specification is the official [MS-DSCPM] document (rev. 10.0,
+2024-04-23), published by Microsoft at
+<https://learn.microsoft.com/openspecs/windows_protocols/ms-dscpm/>. The
+[MS-DSCPM Appendix A: Full JSON Schema](https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-dscpm/4cd205ec-5b1c-426e-8176-d5e02a91106b)
+is part of the same published reference.
 
 ---
 

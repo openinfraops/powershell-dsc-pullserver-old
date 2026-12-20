@@ -1,6 +1,6 @@
 # MS-DSCPM Protocol Implementation Status
 
-This page records which operations of the **Microsoft Desired State Configuration Pull Model Protocol ([MS-DSCPM])** are implemented by `go-dsc-pull`, and how. The reference specification in the repository is `doc/[MS-DSCPM].pdf` (v20240423).
+This page records which operations of the **Microsoft Desired State Configuration Pull Model Protocol ([MS-DSCPM])** are implemented by `go-dsc-pull`, and how. The reference specification is the official MS-DSCPM document (rev. 10.0, 2024-04-23), published by Microsoft at <https://learn.microsoft.com/openspecs/windows_protocols/ms-dscpm/>. We do not bundle a copy in the repository because its redistribution terms were not verified.
 
 > **Reference per-operation.** A line-by-line mapping of the protocol is maintained
 > in [`../dsc-protocol-spec/`](../dsc-protocol-spec/README.md) — one file per

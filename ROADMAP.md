@@ -1,6 +1,6 @@
 # Roadmap
 
-This roadmap describes what go-dsc-pull has delivered so far and what is proposed for the next releases. It reflects the state of the project at **v1.17.0** (December 2026).
+This roadmap describes what go-dsc-pull has delivered so far and what is proposed for the next releases. It reflects the state of the project at **v2.0.0** (December 2026).
 
 > **Status:** the sections marked *Proposed* are suggestions, not commitments. Scope and order may change. Sizes are rough estimates (S: up to about a week, M: two to three weeks, L: a month or more).
 
@@ -19,8 +19,38 @@ This roadmap describes what go-dsc-pull has delivered so far and what is propose
 | 7 to 12 December | v1.12 to v1.15.1 | Security hardening release series: mTLS enabled by default, indexed API tokens, SAML accounts bound to the identity provider, CSRF protection, encrypted repository credentials, protected installation tree, configuration drift detection, `govulncheck` in CI, pinned CI actions |
 | 13 December | v1.16.0 | Hardening release: HTTP security headers on every response, offline-vendored client libraries, content-hash immutable asset caching, log-line injection fixes and SAST cleanup, audit for user/SAML/certificate-rotation operations, drift hardening (per-report resource cap + drift-event retention), legacy API-token path retired, full MS-DSCPM protocol mapped into the docs |
 | 15 December | v1.17.0 | Progressive rollout step 1 (deployment rings + gate, force/freeze, dependencies, orphan last ring, rollout screen), strict registration validation, SAST/CSP follow-up (`{{asset}}` auto-escaped, all SQL fully parameterised, `persist-credentials: false` on checkout) |
+| 20 December | v2.0.0 | Major release: fail-closed serving paths (quarantine/gate/registration), canonical `AgentId` and safe node names, one versioned migration runner with embedded SQL, progressive rollout step 2 (transitive gate dependencies, observation window), matching-priority visibility, SQLite WAL + indexes + single-read poll path, leveled logging, dialect interface, documentation/release-note pass |
 
 See the `doc/releases/release_v*.md` notes for the details of each version.
+
+## Delivered in v2.0.0
+
+The v2.0.0 items are delivered (see the Delivered table). The release completes
+the security and rollout hardening, cleans up the database access and the
+logging, and fixes the documentation:
+
+- [x] **Fail-closed serving paths** — quarantine/gate checks and registration
+  validation are enforced fail-closed (a DB error on a serving path is a 5xx,
+  never a silent success). New-node quarantine and strict registration are the
+  secure-by-default on a fresh install; an upgrade keeps the previous behaviour.
+- [x] **Canonical `AgentId` and safe node names** — identity is normalized
+  (lower-case, dashed) and a node name or configuration name is validated against
+  a safe charset before it is used as a filesystem path or passed to the compiler.
+- [x] **One versioned migration runner** — a single ordered migration set with
+  embedded SQLite/SQL Server variants replaces the three-way schema definition
+  (schema + 18 manual scripts + 9 start-up `ensure` functions). Schema 2.0.0
+  changes live in one migration.
+- [x] **Progressive rollout — step 2** — transitive gate dependencies (a ring
+  opens only when each upstream ring is validated **and** its own gate is not
+  blocked) and the observation window; matching priority is visible and overlaps
+  surfaced.
+- [x] **Performance** — SQLite opened in WAL mode with a sane pool, the per-poll
+  node read consolidated to two queries, hot-path indexes, leveled logging (the
+  per-poll debug lines are opt-in), and the `mysql`/`postgres` dead driver
+  branches removed behind a `Dialect` interface.
+- [x] **Release and documentation** — version bumped to 2.0.0, breaking changes
+  documented at the top of the release note, the MS-DSCPM PDF replaced by a link
+  to the official page, and the roadmap / rollout / storage docs updated.
 
 ## Delivered in v1.17.0
 
@@ -84,8 +114,9 @@ A version V is released to group B when, among the **active** nodes of each grou
 | Release | Size | Scope | Status |
 | --- | --- | --- | --- |
 | v1.17.0 | L | Groups by tag, gate state, dependencies, exclusions and maintenance, audit, follow-up screen; **plus** configurable `promotion_percent`, observation time and automatic freeze on failure rate (absorbed from v1.18) | Delivered |
-| v1.18 | M | Role dependencies (database before application) | Planned |
-| v1.19 | M | Waves inside a group (for example 10 %, 50 %, 100 % selected by a stable hash of the node id), dependency graph view, API and Terraform support, notifications | Planned |
+| v2.0.0 | L | Rollout step 2: transitive gate dependencies (a dependency is satisfied only when it is validated **and** its own gate is not blocked) and the observation window; matching-priority visibility and overlap surfacing | Delivered |
+| 2.0.1 | M | Role dependencies (database before application) | Planned |
+| 2.1 | M | Waves inside a group (for example 10 %, 50 %, 100 % selected by a stable hash of the node id), dependency graph view, API and Terraform support, notifications | Planned |
 
 ### Open questions
 

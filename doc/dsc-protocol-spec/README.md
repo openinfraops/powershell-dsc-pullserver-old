@@ -8,10 +8,13 @@ single authoritative source, aligned with the official spec, for:
   (Windows DSC) expects;
 - serving as the basis for conformance checks and future interoperability tests.
 
-> **Source.** The reference spec is the official MS-DSCPM DOCX
-> (`[MS-DSCPM]-240423.docx`). The section references (`§x.y`) below refer to that
-> revision. The working text extraction is kept at
-> `C:\Users\cgerardl\AppData\Local\Temp\opencode\msdscpm_clean.txt`.
+> **Source.** The reference spec is the official **MS-DSCPM** document
+> (rev. 10.0, 2024-04-23). The section references (`§x.y`) below refer to that
+> revision. The spec is published by Microsoft and can be downloaded free of
+> charge; we do not bundle a copy in the repository because its redistribution
+> terms were not verified. A short summary of the protocol is kept at
+> <https://learn.microsoft.com/openspecs/windows_protocols/ms-dscpm/> — see the
+> [Protocol overview](#protocol-overview) below.
 
 ---
 

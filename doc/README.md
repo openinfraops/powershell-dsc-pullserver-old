@@ -27,7 +27,7 @@ The documentation is organized into three layers:
 
 ## Protocol reference (spec)
 
-- [MS-DSCPM] Desired State Configuration Pull Model Protocol: [`[MS-DSCPM].pdf`](%5BMS-DSCPM%5D.pdf) (reference specification, v20240423).
+- [MS-DSCPM] Desired State Configuration Pull Model Protocol: [official specification, rev. 10.0](https://learn.microsoft.com/openspecs/windows_protocols/ms-dscpm/) (v20240423; published by Microsoft, not bundled).
 - [Per-operation reference & interoperability notes](dsc-protocol-spec/README.md) — a one-file-per-operation mapping of the MS-DSCPM operations, with the server's implementation status.
 
 ## Tested platforms & support lifecycle
