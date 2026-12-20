@@ -329,6 +329,24 @@ Residual (intentional) risk: an admin who tags a node is explicitly making a mem
 
 **Known limitation (R16, point 3) — pre-enrollment and identity merge keep tags.** A node that was **pre-enrolled by name** (`POST /api/v1/agents/preenroll`, which can supply tags) or that **merges** an ephemeral identity into a persistent one is **not** re-quarantined at registration: `register.go` skips quarantine when `!isNewNode` (pre-enrolled) or when an identity merge occurred, so the existing tags (and therefore the deployment-ring membership) are **kept**. Consequently an operator's **registration key** combined with a **pre-enrolled `node_name`** is enough to register a node that **inherits the pre-enrolled tags and ring** — this is a node-identity/ownership gap, not a privilege escalation (the node is limited to the ring it was pre-staged into). It is tracked as a known limitation; a per-node enrollment key (planned for a future release) removes this shortcut. Until then, treat pre-enrollment as an admin-staged identity: only pre-enroll names you expect to register, and limit the registration key's blast radius.
 
+**Two distinct notions: release order vs matching priority.** Do not confuse them.
+*Release order* is the dependency graph — it decides **when** a ring opens (see
+[Progressive rollout](../APIv1.md#progressive-rollout)): a ring is released
+only once each ring it depends on has both validated and opened. *Matching
+priority* is different — it decides **which** ring a node lands in when several
+rules match: the rule with the lowest `position`, then the lowest rule `priority`,
+then the lowest rule `id` (in `ruleMatchingGroup`). A node belongs to exactly one
+effective ring. `GET /api/v1/groups/overlaps` (admin) lists rings whose matching
+priority can overlap, flagging a ring whose winner is upstream of another matched
+ring (`group_overlap.high`).
+
+**The observation window is resolved by the rollout monitor.** `observation_minutes`
+is checked by the `rollout_monitor` scheduler task, which runs on the scheduler
+interval (default ~1 minute), not synchronously on every pull. A ring stays
+closed until it has been observed (validated at `promotion_percent`) for at least
+its configured window; a forced-open gate (version-scoped) short-circuits the
+window.
+
 ### `bypass_ca_validation: true`
 
 With `bypass_ca_validation: true`, the TLS layer accepts **any** client certificate (`RequireAnyClientCert`): the certificate's signature/chain is **not** validated against a CA. Node identity then rests **only** on the enrolled thumbprint.
