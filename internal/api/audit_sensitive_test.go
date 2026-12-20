@@ -16,8 +16,8 @@ import (
 )
 
 // newAuditTestDB creates an in-memory SQLite DB with the `users` and `audit`
-// tables (real schema from `db.go`/`migration_v0.0.6_to_v1.0.0.sql`), in order
-// to test the audit path of a sensitive action.
+// tables (real schema from `0001_initial`), in order to test the audit path of
+// a sensitive action.
 func newAuditTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	database, err := sql.Open("sqlite", testutil.UniqueMemoryDSN(t))
