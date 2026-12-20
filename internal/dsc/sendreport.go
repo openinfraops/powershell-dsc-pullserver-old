@@ -134,7 +134,12 @@ func SendReportHandler(w http.ResponseWriter, r *http.Request) {
 					txFailed = true
 				}
 				if !txFailed {
-					_ = tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId).Scan(&reportId)
+					// OPT3/F20: a DB error reading the report id is not ignored; it
+					// marks the tx as failed so the whole report is rolled back.
+					if _, err := db.QueryOptional(tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &reportId); err != nil {
+						log.Printf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err)
+						txFailed = true
+					}
 				}
 			case foreign > 0:
 				log.Printf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId)

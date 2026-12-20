@@ -1189,7 +1189,10 @@ func observationElapsed(database *sql.DB, driver string, groupID int64, version 
 		}
 	}
 	// Start (or restart) the clock for this version. The MSSQL upsert uses the
-	// MERGE form used elsewhere; SQLite uses ON CONFLICT.
+	// MERGE form used elsewhere; SQLite uses ON CONFLICT (group_gate has
+	// PRIMARY KEY (group_id)). The OPT3/F21 Dialect consolidation covers Now()
+	// and Page(); the MERGE upsert remains an explicit per-site form because its
+	// value placeholders differ between dialects.
 	if strings.ToLower(driver) == "mssql" || strings.ToLower(driver) == "sqlserver" {
 		_, err = database.Exec(`MERGE group_gate AS t
 			USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id

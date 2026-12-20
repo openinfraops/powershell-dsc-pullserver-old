@@ -23,6 +23,22 @@ func InsertAudit(db *sql.DB, driverName string, userEmail, action, target, detai
 	return InsertAuditBeforeAfter(db, driverName, userEmail, action, target, details, "", "", ip)
 }
 
+// QueryOptional scans a single-row query, treating only sql.ErrNoRows as "not
+// found". Any other error is returned so a caller on a serving path can fail
+// closed instead of silently continuing with zero values — which was the fail-open
+// pattern of F9 (OPT3/F20). found=false with err=nil means the row is absent
+// (e.g. a tag or setting that does not exist yet).
+func QueryOptional(row *sql.Row, dest ...any) (found bool, err error) {
+	err = row.Scan(dest...)
+	if err == sql.ErrNoRows {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // InsertAuditIfAbsent inserts an audit entry only if no prior row with the same
 // action exists. It is used for "first time" events (e.g. the first SAML login
 // accepted with a mutable NameID format) so a recurring condition is audited once
@@ -107,6 +123,19 @@ func UpdateRole(db *sql.DB, userId interface{}, role string) error {
 	return err
 }
 
+// ValidateDatabaseDriver reports an error unless the configured database driver
+// is one the server actually supports ("sqlite" or "mssql"/"sqlserver"). The
+// mysql/postgres drivers are not in go.mod, so a misconfigured value is refused
+// at startup (OPT3/F22) rather than failing later at connection time.
+func ValidateDatabaseDriver(driver string) error {
+	switch strings.ToLower(strings.TrimSpace(driver)) {
+	case "sqlite", "mssql", "sqlserver":
+		return nil
+	default:
+		return fmt.Errorf("database: unsupported driver %q (must be sqlite or mssql)", driver)
+	}
+}
+
 func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 	dsn := cfg.Database
 	driver := strings.ToLower(cfg.Driver)
@@ -117,13 +146,7 @@ func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 			dsn = filepath.Join(baseDir, dsn)
 		}
 	}
-	if driver == "mysql" {
-		dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s", cfg.User, cfg.Password, cfg.Server, cfg.Port, cfg.Database)
-		return sql.Open(driver, dsn)
-	} else if driver == "postgres" {
-		dsn = fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", cfg.User, cfg.Password, cfg.Server, cfg.Port, cfg.Database)
-		return sql.Open(driver, dsn)
-	} else if driver == "mssql" || driver == "sqlserver" {
+	if driver == "mssql" || driver == "sqlserver" {
 		dsn = buildMSDSN(cfg)
 		return sql.Open(driver, dsn)
 	} else if driver == "sqlite" {
@@ -135,7 +158,7 @@ func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 		//   - synchronous(NORMAL): fast commits that are still consistent on app
 		//     crash (WAL), and
 		//   - foreign_keys(1): enforce the schema's referential integrity.
-		// WAL creates -wal/-shm files next to the database (see doc/dscpull/storage.md);
+		// WAL creates -wal/-shm files next to the database (see doc/webui/storage.md);
 		// the database must not live on a network share.
 		dsn = "file:" + filepath.ToSlash(dsn) +
 			"?_pragma=busy_timeout(5000)" +
@@ -152,6 +175,10 @@ func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 		conn.SetConnMaxLifetime(0)
 		return conn, nil
 	}
+	// OPT3/F22 — only sqlite and mssql are supported. The mysql/postgres drivers
+	// are not in go.mod (the branches were dead); an unsupported value is refused
+	// here so a misconfigured server fails fast instead of opening a driver that
+	// is not registered.
 	return nil, fmt.Errorf("database: unsupported driver %q (must be sqlite or mssql)", cfg.Driver)
 }
 

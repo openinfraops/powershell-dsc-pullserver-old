@@ -99,7 +99,13 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	var existingAgentCount int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, agentId).Scan(&existingAgentCount)
+	// OPT3/F20: a DB error on this registration path is fail-closed (500), not a
+	// silent "count=0" that would create a duplicate node.
+	if _, err := db.QueryOptional(database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, agentId), &existingAgentCount); err != nil {
+		logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error checking existing agent agentId=%q: %v", agentId, err))
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
 	isNewNode := existingAgentCount == 0
 	// Insert or update the main agent row. We extract fields via comma-ok
 	// assertions (never panic on a malformed payload or an empty body). Missing
@@ -219,7 +225,13 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	// request.
 	mergeTargetID := ""
 	if isNewNode && tempAgentId == "" && strings.TrimSpace(nodeName) != "" {
-		_ = database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, nodeName, agentId).Scan(&mergeTargetID)
+		// OPT3/F20: a DB error looking up a merge target is fail-closed (500), not
+		// a silent "no target" that could create a duplicate ephemeral row.
+		if _, qerr := db.QueryOptional(database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, nodeName, agentId), &mergeTargetID); qerr != nil {
+			logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error looking up ephemeral merge target for node_name=%q: %v", nodeName, qerr))
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 	}
 	if mergeTargetID != "" {
 		// The policy applies to the existing ephemeral row, not to the new
@@ -485,7 +497,12 @@ func upsertAgent(database *sql.DB, driver, agentId, nodeName, lcmVersion, regist
 	// needs_recompile is preserved when the certificate is unchanged (a
 	// re-registration that re-sends the same certificate / refreshes metadata).
 	var oldThumb string
-	_ = database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId).Scan(&oldThumb)
+	// OPT3/F20: a DB error reading the old thumbprint is fail-closed (returned),
+	// not silently read as "" which would treat every re-registration as a cert
+	// replacement.
+	if _, err := db.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb); err != nil {
+		return err
+	}
 	certChanged := 0
 	if certificateReplaced(oldThumb, thumbprint) {
 		certChanged = 1

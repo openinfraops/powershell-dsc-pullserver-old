@@ -244,6 +244,13 @@ func main() {
 		// operator opts in via log_level=debug.
 		logs.SetLevelFromConfig(appCfg.DSCPullServer.LogLevel)
 
+		// OPT3/F22 — only sqlite and mssql are supported; refuse anything else
+		// before opening a database (fail fast, not at connection time).
+		if err := db.ValidateDatabaseDriver(global.AppConfig.Database.Driver); err != nil {
+			logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] %v", err))
+			os.Exit(1)
+		}
+
 		// Credential-at-rest encryption: derive the key from config.json and hand
 		// it to the db layer so repository credentials are stored encrypted. The
 		// key lives outside the database (in config.json, gitignored and written

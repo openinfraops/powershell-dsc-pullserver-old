@@ -250,7 +250,15 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 	// database OR a forced admin request ("renew now" button). Per §3.12
 	// (MAY: the server may reject an unsolicited rotation).
 	var force int
-	_ = database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId).Scan(&force)
+	// OPT3/F20: a DB error on this serving path must not silently read as
+	// "force=0" (which would then answer 403); fail closed with 500.
+	if found, err := db.QueryOptional(database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId), &force); err != nil {
+		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading rotation flag for agentId=%q: %v", agentId, err))
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	} else if !found {
+		force = 0
+	}
 	settings, err := db.GetDscSettings(database)
 	rotationAllowed := (err == nil && settings.CertificateRotationEnabled) || force == 1
 	if !rotationAllowed {
@@ -314,9 +322,14 @@ func CertificateRotationHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	// Read the node's CURRENT (old) thumbprint so the audit records the
-	// before/after value of the rotation (before_value -> after_value).
+	// before/after value of the rotation (before_value -> after_value). OPT3/F20:
+	// a DB error here is fail-closed (500) rather than silently reading "".
 	var oldThumb string
-	_ = database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId).Scan(&oldThumb)
+	if _, err := db.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb); err != nil {
+		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading old thumbprint for agentId=%q: %v", agentId, err))
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return
+	}
 
 	// Updates the certificate and clears the forced renewal flag: the rotation
 	// succeeded, the node must no longer be solicited "ASAP".
