@@ -322,6 +322,7 @@ func (c *webRouteCtx) registerWebStaticRoutes() {
 // registerUserRoutes registers the user CRUD endpoints (admin only).
 func (c *webRouteCtx) registerUserRoutes() {
 	mux := c.mux
+	mux.Handle("GET /api/v1/user_roles", c.jwtAuthMiddleware(c.adminOnly(http.HandlerFunc(api.UserRolesHandler()))))
 	mux.Handle("POST /api/v1/users/{id}/password", c.jwtAuthMiddleware(c.adminOnly(http.HandlerFunc(api.ChangeUserPasswordHandler(c.dbConn)))))
 	mux.Handle("GET /api/v1/users", c.jwtAuthMiddleware(c.adminOnly(http.HandlerFunc(api.ListUsersHandler(c.dbConn)))))
 	mux.Handle("GET /api/v1/users/{id}", c.jwtAuthMiddleware(c.adminOnly(http.HandlerFunc(api.GetUserHandler(c.dbConn)))))

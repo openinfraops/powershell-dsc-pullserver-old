@@ -71,10 +71,15 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 ## Roles & Profile
 
 ### GET `/api/v1/user_roles`
-- List available user roles.
+- **Admin only.** List available user roles (`user`, `admin`).
 
 ### GET `/api/v1/my`
 - Get current account info.
+
+### GET `/api/v1/about`
+- Readable by any authenticated user. Returns application version details.
+- Response: `{ "build_version": "...", "db_version": "...", "release_check_enabled": <bool>, "latest_release": "...", "latest_release_url": "...", "update_available": <bool>, "release_check_ok": <bool> }`.
+- When the release-check task is disabled the `latest_release*`/`update_available`/`release_check_ok` block is omitted (`release_check_enabled=false`).
 
 ---
 
@@ -187,6 +192,110 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 - Entries are matched by the agent id, which appears in the free-text `details` of the audited actions that touch a node (`preenroll`, `tag.set`, `tag.delete`, `trash`, `restore`, `agent.overwrite`, `agent.collision`, …).
 - Response: JSON array of `{ "id", "user_email", "action", "target", "details", "ip_address", "created_at" }`, capped at the last 100 entries.
 
+### POST `/api/v1/agents/{id}/recompile`
+- **Admin only.** Mark a node for recompilation and trigger it in the background.
+
+### POST `/api/v1/agents/{id}/restore`
+- **Admin only.** Restore a trashed node back to the active list.
+
+### POST `/api/v1/agents/{id}/purge`
+- **Admin only.** Force-purge a trashed node (bypasses the retention window) and its reports.
+
+### PUT `/api/v1/agents/{id}/maintenance`
+- **Admin only.** Enter or exit maintenance for a node.
+- Body: `{ "maintenance": boolean, "reason": string }`. `reason` is required when entering maintenance (else `400`). A node in maintenance keeps its applied configuration but is never served changes or recompiled.
+- Audited (`agent.maintenance.enter` / `agent.maintenance.exit`).
+
+### GET `/api/v1/agents/export`
+- **Admin only.** Export agents as CSV. Mirrors the `GET /api/v1/agents` filters (`node_name`, `deleted`, `has_error_last_report`, `stale`, `cert_at_risk`, `tag=key:value`).
+
+### GET `/api/v1/agents/tags/options`
+- List the distinct tag keys and values, for the tag-filter dropdowns.
+
+### POST `/api/v1/agents/bulk/recompile`
+- **Admin only.** Trigger recompilation for a list of nodes.
+- Body: `{ "agent_ids": [ "..." ] }`.
+
+### POST `/api/v1/agents/bulk/trash`
+- **Admin only.** Move a list of nodes to the trash.
+- Body: `{ "agent_ids": [ "..." ] }`.
+
+### POST `/api/v1/agents/bulk/restore`
+- **Admin only.** Restore a list of trashed nodes.
+- Body: `{ "agent_ids": [ "..." ] }`.
+
+### GET `/api/v1/agents/{id}/reports/export`
+- Export a node's reports as CSV.
+
+---
+
+## Security Notifications
+
+### GET `/api/v1/notifications/summary`
+- Readable by any authenticated user. Returns a summary of the unacknowledged security notifications (counts per level).
+
+### GET `/api/v1/notifications`
+- **Admin only.** List security notifications.
+
+### PUT `/api/v1/notifications/{id}`
+- **Admin only.** Acknowledge a security notification (`{ "acknowledged": boolean }`).
+
+---
+
+## Scheduler
+
+The scheduler tasks can be inspected and triggered manually over the API. Every
+mutating endpoint is **admin only**.
+
+### GET `/api/v1/scheduler/config`
+- **Admin only.** Read the scheduler configuration.
+
+### GET `/api/v1/scheduler/tasks`
+- Readable by any authenticated user. Returns the list of registered scheduled tasks with their current configuration.
+- Each item carries the task key/name, the configured next run time and an `enabled` flag (derived from config).
+
+### GET `/api/v1/scheduler/tasks/{task}/history`
+- Readable by any authenticated user. Returns the run history of a scheduled task.
+
+### POST `/api/v1/scheduler/cleanup/run`
+- **Admin only.** Run the report-cleanup task now. Returns `{ "deleted": n }`.
+
+### POST `/api/v1/scheduler/release-check/run`
+- **Admin only.** Run the release-check task now.
+
+### POST `/api/v1/scheduler/configuration-repo/run`
+- **Admin only.** Run the configuration-repository sync now.
+
+### POST `/api/v1/scheduler/agent-purge/run`
+- **Admin only.** Run the agent-purge task now.
+
+### POST `/api/v1/scheduler/configuration-version-cleanup/run`
+- **Admin only.** Run the configuration-version cleanup now.
+
+### POST `/api/v1/scheduler/ephemeral-node-cleanup/run`
+- **Admin only.** Run the ephemeral-node cleanup now.
+
+### POST `/api/v1/scheduler/logs/cleanup/run`
+- **Admin only.** Run the log-cleanup task now.
+
+### POST `/api/v1/scheduler/index-maintenance/run`
+- **Admin only.** Run the database index-maintenance task now.
+
+---
+
+## Search
+
+### GET `/api/v1/search`
+- Readable by any authenticated user. Global search across nodes, configurations,
+  modules, error groups and properties. Query param: `q=<term>`.
+
+---
+
+## Drift
+
+### GET `/api/v1/drift_events`
+- Readable by any authenticated user. List drift events.
+
 ---
 
 ## DSC Settings
@@ -211,6 +320,13 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 - Response: `{ "matched": int, "applied": int, "dry_run": boolean }`.
 - Returns `400` when no rule is configured (neither stored nor provided) or the provided regex is invalid.
 - Audited (actor, source IP) with the `agent.persistent_rule_apply` action (only when `dry_run` is `false` and at least one node is applied).
+
+### POST `/api/v1/dsc/settings/non-persistent-rule/apply`
+- **Admin only.** Apply (or preview) the **non-persistent** name rule: mark **non-persistent** (`agents.persistent = 0`) every persistent node whose `node_name` matches the rule. The rule only loosens — it never marks a node persistent.
+- Body: `{ "dry_run": boolean, "regex": string }`. Both optional; `regex` defaults to the stored `non_persistent_name_regex`; `dry_run` (default `false`) only counts matches without writing.
+- Response: `{ "matched": int, "applied": int, "dry_run": boolean }`.
+- Returns `400` when no rule is configured (neither stored nor provided) or the provided regex is invalid.
+- Audited (actor, source IP) with the `agent.non_persistent_rule_apply` action (only when `dry_run` is `false` and at least one node is applied).
 
 > **Scope:** these settings control server-initiated certificate rotation, the re-registration policy, registration validation and the progressive rollout. `certificate_rotation_enabled` (default `false`) turns on the `DSC-certificateRotation: True` response header for nodes whose certificate is inside the renewal window; `certificate_renewal_days` (default `30`) is that window in days before `certificate_notafter`. `reregistration_mode` (default `deny`) gates re-registration of **persistent** nodes (#87), and `ephemeral_reregistration_mode` (default `approval`) gates re-registration of **non-persistent** (ephemeral) nodes. `default_persistent` (default `true`) makes a **newly registered** node persistent by default, and `persistent_name_regex` (optional) marks matching nodes persistent by name. `registration_validation_mode` (default `strict`) rejects a malformed `AgentId`/empty `NodeName` at registration (`lax` accepts but audits). `group_deployment_enabled` (default `false`) turns on gated deployment by group (progressive rollout). See [Re-registration policy](dscpull/security.md#re-registration-policy) and [Configuration](dscpull/configuration.md).
 
@@ -346,7 +462,15 @@ Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
 ### GET `/api/v1/audit/export`
 - Export audit rows as CSV.
 
+### GET `/api/v1/audit/export/json`
+- **Admin only.** Export audit rows as JSON (`{ "rows": [ ... ] }`).
+
 ---
+
+## Logout
+
+### POST `/api/v1/logout`
+- Clears the JWT session cookie. Returns `204 No Content`.
 
 ## Modules
 
@@ -355,6 +479,13 @@ Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
 
 ### GET `/api/v1/modules`
 - List available modules.
+
+### GET `/api/v1/modules/{name}`
+- Readable by any authenticated user. Returns whether a module version is available.
+- Query params:
+	- `latest=1`: return the most recent version.
+	- `version=<v>`: return that specific version.
+- Response: `{ "available": <bool>, "version": "..." }`.
 
 ### DELETE `/api/v1/modules/delete`
 - Delete a module.
@@ -390,6 +521,23 @@ Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
 
 ### GET `/api/v1/configuration_models/{id}`
 - Get model details.
+
+### GET `/api/v1/configuration_models/{id}/detail`
+- Readable by any authenticated user. Returns the model plus its full version history (all versions sharing the same `original_name`).
+
+### GET `/api/v1/configuration_models/{id}/diff?other={otherID}`
+- Readable by any authenticated user. Returns the decoded MOF text of two model versions so the client can render a side-by-side diff.
+- `other` is required and must be another configuration-model id.
+- Response: `{ "id": <n>, "name": "...", "other_id": <n>, "other_name": "...", "left": "<mof text>", "right": "<mof text>" }`.
+
+### GET `/api/v1/configuration_models/{id}/download`
+- Readable by any authenticated user. Downloads the stored MOF as a binary attachment, `Content-Type: application/octet-stream`, `Content-Disposition: attachment; filename="<name>.mof"`.
+- `404` when the model does not exist.
+
+### POST `/api/v1/configuration_models/{id}/revert`
+- **Admin only.** Restore an earlier version of a configuration as the active one. The currently active version is versioned and the target version is promoted to active; linked nodes are marked `needs_recompile=1`/`state=pending_apply`.
+- Response: `{ "status": "reverted", "id": <n>, "name": "<base>" }`, or `{ "status": "already_active", "name": "<base>" }` when the target is already active.
+- The change is audited (action `revert`).
 
 ### PUT `/api/v1/configuration_models/{id}`
 - Update a model (admin only).
@@ -450,6 +598,12 @@ Groups DSC report errors by a normalized fingerprint so repeated occurrences of 
 - Body: `{ "status": "known|resolved|open", "note": "..." }`.
 - `status` is required; `note` is optional.
 - Returns `204 No Content`. The change is audited (action `error_group.<status>`).
+- `404` when the fingerprint is unknown.
+
+### PUT `/api/v1/error_groups/{fingerprint}/archive`
+- **Admin only.** Archive or unarchive an error group so it can be hidden from default views.
+- Body: `{ "archived": <bool> }`.
+- Returns `204 No Content`. The change is audited (action `error_group.archive` / `error_group.unarchive`).
 - `404` when the fingerprint is unknown.
 
 ---

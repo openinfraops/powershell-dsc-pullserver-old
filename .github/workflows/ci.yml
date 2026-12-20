@@ -52,6 +52,27 @@ jobs:
           fi
           echo "All tracked .go files are gofmt-clean."
 
+      # Fails the job when a route registered in internal/routes/web_routes.go is
+      # not documented in doc/APIv1.md. Every registered /api/v1 endpoint must be
+      # discoverable in the public API reference; adding an endpoint without
+      # documenting it (or renaming one without updating the doc) trips this
+      # check. Extract the route path from the mux.Handle registration (PCRE \K)
+      # and verify each appears verbatim in the doc.
+      - name: Every registered /api/v1 route is documented
+        shell: bash
+        run: |
+          set -euo pipefail
+          ROUTES=$(grep -oP 'mux\.Handle\("[A-Z]+ \K/api/v1[^"]+' internal/routes/web_routes.go | sort -u)
+          DOC=$(grep -oP '/api/v1[A-Za-z0-9_/{}.\-:]+' doc/APIv1.md | sort -u)
+          MISSING=$(comm -23 <(echo "$ROUTES") <(echo "$DOC"))
+          if [ -n "$MISSING" ]; then
+            echo "::error::The following /api/v1 routes are registered but not documented in doc/APIv1.md:"
+            echo "$MISSING"
+            echo "Add each route (with its auth requirements and payload) to doc/APIv1.md."
+            exit 1
+          fi
+          echo "All registered /api/v1 routes are documented in doc/APIv1.md."
+
       # Fails the job when any production handler reaches for the process-wide
       # db.Shared() pool. Since OPT6/F24 every API/DSC/Web handler receives its
       # *sql.DB pool (or a store) via the constructor at route registration, so
