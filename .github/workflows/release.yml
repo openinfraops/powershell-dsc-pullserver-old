@@ -121,11 +121,10 @@ jobs:
         run: |
           mkdir release
           copy DSC-Admin-Console.exe release\
-          xcopy db release\db /E /I
-          xcopy web release\web /E /I
-          xcopy templates release\templates /E /I
+          xcopy internal\assets\web release\web /E /I
+          xcopy internal\assets\templates release\templates /E /I
           xcopy scripts release\scripts /E /I
-          xcopy monitoring release\monitoring /E /I
+          xcopy contrib\zabbix release\monitoring /E /I
 
       - name: Zip Admin Console
         run: |
@@ -264,7 +263,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          body_path: doc/release_${{ github.ref_name }}.md
+          body_path: doc/releases/release_${{ github.ref_name }}.md
           draft: false
           prerelease: false
           fail_on_unmatched_files: true
