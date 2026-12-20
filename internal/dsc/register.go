@@ -11,7 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/utils"
+	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	utils "github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
 	"net/http"
