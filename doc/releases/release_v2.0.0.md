@@ -48,7 +48,14 @@ changing them will need a new major version:
 - the **node-context file** handed to the configuration compiler (it may be
   extended for incremental compilation, but existing fields stay);
 - the **database schema** — migrations are append-only and forward-only; a
-  database newer than the binary is refused.
+  database newer than the binary is refused;
+- the **tags/rings classification contract** — who may classify (admin-only
+  writes), the resolution order (forced assignment → first matching rule →
+  quarantine → orphan), the matching priority (`position` → rule `priority` →
+  rule `id`), the case-insensitive tag matching and the empty-rule-value
+  semantics are frozen for 2.x; later behaviour is additive-only (a new optional
+  setting, off or neutral by default), never a re-interpretation of an existing
+  rule.
 
 ## API changes
 
@@ -151,7 +158,7 @@ The schema is now defined once — an ordered migration set with an embedded
 SQLite and SQL Server variant (`internal/store/migrations/0001_initial.*`,
 `0002_v2_0_0.*`). On start-up the server applies pending migrations inside a
 transaction, refuses a modified migration (checksum) and refuses a database
-newer than the binary. The manual SQL Server path is `server --migrate`.
+newer than the binary. The manual SQL Server path is `go-dsc-pull migrate`.
 All 2.0.0 schema changes live in `0002_v2_0_0`.
 
 ### Documentation and assets (FN4)
@@ -165,8 +172,24 @@ All 2.0.0 schema changes live in `0002_v2_0_0`.
 
 ## Upgrade notes
 
+The default of a setting differs between a **fresh 2.0.0 install** and an
+**upgrade** of an existing database:
+
+| Setting | Fresh install | Upgrade |
+|---|---|---|
+| `quarantine_enabled` | `1` (on) | `0` (off, until an admin opts in) |
+| `registration_validation_mode` | `strict` | `lax` (until switched) |
+| `saml_allow_mutable_nameid` | `0` (off) | `1` (on) if an existing SAML binding uses `emailAddress`/`unspecified`/empty NameID |
+| `group_deployment_enabled` (master switch) | `0` (off) | `0` (off) |
+| Gate defaults (per ring) | `gate_enabled=true`, `promotion_mode=automatic`, `promotion_percent=100`, `failure_tolerance_percent=10`, `empty_dependency=block` | same |
+| `observation_minutes` | `0` (no observation window) | `0` |
+
+**Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
+or later. To upgrade from an older version, first upgrade to the most recent
+v1.16.x release, then to 2.0.0.
+
 1. Back up the database (all three SQLite files if you use WAL).
-2. Run the migrations — automatic on start-up, or `server --migrate` for SQL
+2. Run the migrations — automatic on start-up, or `go-dsc-pull migrate` for SQL
    Server.
 3. Review your `group_rules` (name-only rules are now inert `both` rules) and
    decide whether to enable `group_deployment_enabled` and
