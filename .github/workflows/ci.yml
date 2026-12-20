@@ -73,6 +73,18 @@ jobs:
           fi
           echo "No handler references db.Shared()."
 
+      # Fails the job when any named Go function spans more than 120 lines
+      # (OPT7/F23). Self-contained Go AST check (cmd/funlencheck), so it does not
+      # need golangci-lint. The committed funlen.allowlist documents, with a
+      # reason, the functions that are explicitly out of the F23 splitting scope
+      # (schema-ensure and big DataTable/CSV handlers). Keep the allow-list
+      # minimal and shrink it to empty as those functions are split.
+      - name: Check function length (funlen, 120 lines)
+        shell: bash
+        run: |
+          set -euo pipefail
+          go run ./cmd/funlencheck .
+
       # Fail the job when the release version markers drift apart. build/version.json
       # is the single source of truth for the app/tag version. Since FN3 the schema
       # is a single ordered migration set (numbered, with a SQLite and SQL Server
