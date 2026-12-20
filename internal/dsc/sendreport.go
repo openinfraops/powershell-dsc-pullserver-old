@@ -192,7 +192,7 @@ func (f *sendReportFlow) writeReportRow() {
 		f.txFailed = true
 	default:
 		slog.Info(fmt.Sprintf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType))
-		insRes, err := f.tx.Exec(`INSERT INTO reports (
+		id, err := store.InsertReturningIDTx(f.tx, `INSERT INTO reports (
 			agent_id, job_id, report_format_version, operation_type, refresh_mode, status, start_time, end_time, reboot_requested, errors, status_data, additional_data, mof_applied, raw_json, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			agentId,
@@ -214,7 +214,7 @@ func (f *sendReportFlow) writeReportRow() {
 		if err != nil {
 			slog.Error(fmt.Sprintf("[SENDREPORT] Error inserting report in database: %v", err))
 			f.txFailed = true
-		} else if id, e := insRes.LastInsertId(); e == nil {
+		} else {
 			f.reportId = id
 		}
 	}

@@ -377,12 +377,11 @@ func CreateUserHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		isActive := req.IsActive == "1" || req.IsActive == "true"
-		res, err := db.Exec("INSERT INTO users (first_name, last_name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, ?)", req.FirstName, req.LastName, req.Email, string(hash), req.Role, isActive)
+		id, err := store.InsertReturningID(db, "INSERT INTO users (first_name, last_name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, ?)", req.FirstName, req.LastName, req.Email, string(hash), req.Role, isActive)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
-		id, _ := res.LastInsertId()
 		// Audit: user creation is a documented audited event. Record the actor,
 		// the created account and non-secret details — never the password/hash.
 		actorEmail := currentUserEmail(r, db)

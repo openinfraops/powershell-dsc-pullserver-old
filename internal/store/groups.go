@@ -36,11 +36,9 @@ const QuarantineGroupID int64 = -1
 
 // CreateGroup inserts a group and returns its id.
 func CreateGroup(database *sql.DB, name, description string, position int) (int64, error) {
-	res, err := database.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES (?, ?, ?)`, name, description, position)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
+	return InsertReturningID(database,
+		`INSERT INTO deployment_groups (name, description, position) VALUES (?, ?, ?)`,
+		name, description, position)
 }
 
 // UpdateGroup updates a group's name, description and position.
@@ -193,12 +191,9 @@ func CreateGroupRule(database *sql.DB, groupID int64, matchOn, namePattern, tagK
 	if err := validateRuleMatchOn(matchOn, tagKey); err != nil {
 		return 0, err
 	}
-	res, err := database.Exec(`INSERT INTO group_rules (group_id, match_on, name_pattern, tag_key, tag_value, priority, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	return InsertReturningID(database,
+		`INSERT INTO group_rules (group_id, match_on, name_pattern, tag_key, tag_value, priority, enabled) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		groupID, matchOn, namePattern, tagKey, tagValue, priority, enabled)
-	if err != nil {
-		return 0, err
-	}
-	return res.LastInsertId()
 }
 
 // UpdateGroupRule updates a membership rule.

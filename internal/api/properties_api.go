@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 	"strconv"
 )
@@ -38,12 +39,11 @@ func PropertiesCreateHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
 			return
 		}
-		res, err := dbConn.Exec("INSERT INTO properties (name, description, priority) VALUES (?, ?, ?)", p.Name, p.Description, p.Priority)
+		id, err := store.InsertReturningID(dbConn, "INSERT INTO properties (name, description, priority) VALUES (?, ?, ?)", p.Name, p.Description, p.Priority)
 		if err != nil {
 			http.Error(w, err.Error(), 400)
 			return
 		}
-		id, _ := res.LastInsertId()
 		p.ID = int(id)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(p)

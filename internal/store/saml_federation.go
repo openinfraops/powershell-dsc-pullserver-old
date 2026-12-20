@@ -57,12 +57,8 @@ func GetSamlUserByFederation(db *sql.DB, issuer, subject string) (int, bool, err
 func CreateSamlUser(db *sql.DB, issuer, subject, subjectFormat, email, firstName, lastName, role string) (int64, error) {
 	// last_logon_date is bound as a parameter (computed in Go as UTC) so nothing
 	// dynamic is concatenated into the SQL, removing the SQL-injection surface.
-	result, err := db.Exec("INSERT INTO users (first_name, last_name, email, password_hash, is_active, last_logon_date, source, role, saml_issuer, saml_subject, saml_subject_format) VALUES (?, ?, ?, '', 1, ?, 'saml', ?, ?, ?, ?)",
+	return InsertReturningID(db, "INSERT INTO users (first_name, last_name, email, password_hash, is_active, last_logon_date, source, role, saml_issuer, saml_subject, saml_subject_format) VALUES (?, ?, ?, '', 1, ?, 'saml', ?, ?, ?, ?)",
 		firstName, lastName, email, NowValue(currentDriver()), role, issuer, subject, subjectFormat)
-	if err != nil {
-		return 0, err
-	}
-	return result.LastInsertId()
 }
 
 // MigratableSamlAccount describes a SAML account that is eligible for the
