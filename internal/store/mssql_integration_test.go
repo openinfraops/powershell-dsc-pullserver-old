@@ -106,12 +106,16 @@ func connectWithRetry(dsn string, timeout time.Duration) (*sql.DB, error) {
 	database.SetMaxOpenConns(1)
 	deadline := time.Now().Add(timeout)
 	for {
-		if err := database.Ping(); err == nil {
+		pingErr := database.Ping()
+		if pingErr == nil {
 			return database, nil
 		}
 		if time.Now().After(deadline) {
 			database.Close()
-			return nil, fmt.Errorf("mssql not reachable within %s: %w", timeout, err)
+			// Use the actual Ping error (not the sql.Open error, which is nil here
+			// and would be printed as "%!w(<nil>)"); the real reason a login/TCP
+			// attempt failed (e.g. 18456) is what an operator needs to see.
+			return nil, fmt.Errorf("mssql not reachable within %s: %w", timeout, pingErr)
 		}
 		time.Sleep(2 * time.Second)
 	}

@@ -130,6 +130,19 @@ func buildLegacyUpgradeDB(t *testing.T) *sql.DB {
 	return conn
 }
 
+// buildLegacyCollisionDB builds a pre-2.0 database seeded with two agent rows
+// whose agent_id values differ only by case. The 0002 preflight must refuse this
+// (a case-insensitive unique index cannot be created over a database that holds
+// both), leaving the database untouched.
+func buildLegacyCollisionDB(t *testing.T) *sql.DB {
+	t.Helper()
+	conn := openTestSQLite(t)
+	applyLegacySchema(t, conn)
+	mustExecUpgrade(t, conn, `INSERT INTO agents (agent_id, node_name, state) VALUES ('AGENT-A', 'node-a', 'ready')`)
+	mustExecUpgrade(t, conn, `INSERT INTO agents (agent_id, node_name, state) VALUES ('agent-a', 'node-a2', 'ready')`)
+	return conn
+}
+
 func mustExecUpgrade(t *testing.T, db *sql.DB, query string, args ...interface{}) {
 	t.Helper()
 	if _, err := db.Exec(query, args...); err != nil {
@@ -251,6 +264,35 @@ func TestUpgrade_PreservesDataAndDefaults(t *testing.T) {
 	}
 	if got := countTableRows(t, db, "modules"); got != 1 {
 		t.Fatalf("modules rows = %d, want 1", got)
+	}
+}
+
+// TestUpgrade_RefusesAgentIDCaseCollision verifies the F32 matrix contract for
+// the 0002 preflight collision case: a legacy database holding two agent_id
+// values differing only by case is refused with an explicit message, the
+// database is left untouched (both rows intact, no canonicalisation) and the
+// case-insensitive unique index is NOT created.
+func TestUpgrade_RefusesAgentIDCaseCollision(t *testing.T) {
+	db := buildLegacyCollisionDB(t)
+	err := Migrate(db, "sqlite")
+	if err == nil {
+		t.Fatalf("expected a collision refusal, got nil")
+	}
+	if !strings.Contains(err.Error(), "refusing") {
+		t.Fatalf("error must mention refusing: %v", err)
+	}
+
+	// Both rows preserved; no canonicalisation happened.
+	if got := countTableRows(t, db, "agents"); got != 2 {
+		t.Fatalf("agents rows = %d, want 2 (untouched on refusal)", got)
+	}
+	// The case-insensitive unique index must not have been created.
+	var idx int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='idx_agents_agent_id_nocase'`).Scan(&idx); err != nil {
+		t.Fatalf("query index: %v", err)
+	}
+	if idx != 0 {
+		t.Fatalf("unique index idx_agents_agent_id_nocase must not be created on a refused migration")
 	}
 }
 
