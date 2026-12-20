@@ -5,14 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ptr returns a pointer to a string (utility)
@@ -67,7 +68,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 		var err error
 
 		// Insert agent (ignore if already exists), compatible SQLite/MSSQL
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		if driver == "sqlite" {
 			_, err = database.Exec(`INSERT OR IGNORE INTO agents (agent_id, node_name, last_communication, state) VALUES (?, ?, ?, ?)`, tempAgentId, req.NodeName, "0000-00-01 00:00:00", "waiting_for_registration")
 		} else if driver == "mssql" {
@@ -91,16 +92,16 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 			if tag.Key == "" || tag.Value == "" {
 				continue
 			}
-			if err := db.SetAgentTag(database, global.AppConfig.Database.Driver, tempAgentId, tag.Key, tag.Value); err != nil {
+			if err := db.SetAgentTag(database, config.Current.Database.Driver, tempAgentId, tag.Key, tag.Value); err != nil {
 				_ = logs.WriteLogFile(fmt.Sprintf("ERROR [API][PRE-ENROLL] Error applying tag %s=%s: %v", tag.Key, tag.Value, err))
 			}
 		}
 
 		// Audit pre-enroll (actor + source IP) and list the tags that were
 		// applied at enrollment, with emphasis on the environment tag.
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 		var tagSummary []string
 		for _, tag := range req.Tags {
 			if tag.Key == "" || tag.Value == "" {

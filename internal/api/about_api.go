@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -40,7 +40,7 @@ func AboutAPIHandler(db *sql.DB) http.HandlerFunc {
 			response.DBVersion = dbVersion.String
 		}
 
-		releaseCheckEnabled := global.AppConfig != nil && global.AppConfig.DSCPullServer.EnableReleaseCheck
+		releaseCheckEnabled := config.Current != nil && config.Current.DSCPullServer.EnableReleaseCheck
 		response.ReleaseCheckEnabled = releaseCheckEnabled
 		if releaseCheckEnabled {
 			if storedState, storedErr := internaldb.GetReleaseCheckState(db); storedErr == nil {

@@ -3,13 +3,14 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentsFlow carries the request context for the agents list handler so each
@@ -43,8 +44,8 @@ func (f *agentsFlow) handleStats() {
 	}
 
 	// Certificate counters (expired / expiring within X days), driver-aware.
-	isMSSQL := isMSSQLDriver(global.AppConfig.Database.Driver)
-	expr := certNotAfterExpr(global.AppConfig.Database.Driver)
+	isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
+	expr := certNotAfterExpr(config.Current.Database.Driver)
 	nowExpr := "julianday('now')"
 	if isMSSQL {
 		nowExpr = "GETUTCDATE()"
@@ -301,7 +302,7 @@ func DeleteNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		deletedBy := currentUserEmail(r, dbConn)
 
-		if err := db.SoftDeleteAgent(dbConn, global.AppConfig.Database.Driver, agentId, deletedBy); err != nil {
+		if err := db.SoftDeleteAgent(dbConn, config.Current.Database.Driver, agentId, deletedBy); err != nil {
 			log.Printf("[API][DB] Failed to trash agent %s: %v", agentId, err)
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -311,7 +312,7 @@ func DeleteNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		// (Any recompilation will be triggered again after restoration.)
 
 		// Audit trash operation
-		_ = db.InsertAudit(dbConn, global.AppConfig.Database.Driver, deletedBy, "trash", "agent", "Moved agent to trash: "+agentId, "")
+		_ = db.InsertAudit(dbConn, config.Current.Database.Driver, deletedBy, "trash", "agent", "Moved agent to trash: "+agentId, "")
 		w.WriteHeader(http.StatusOK)
 	}
 }
@@ -337,7 +338,7 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		if err := db.RestoreAgent(dbConn, global.AppConfig.Database.Driver, agentId); err != nil {
+		if err := db.RestoreAgent(dbConn, config.Current.Database.Driver, agentId); err != nil {
 			log.Printf("[API][DB] Failed to restore agent %s: %v", agentId, err)
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -349,7 +350,7 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		TriggerNodeRecompileAsync(dbConn, agentId, nodeName)
 
 		deletedBy := currentUserEmail(r, dbConn)
-		_ = db.InsertAudit(dbConn, global.AppConfig.Database.Driver, deletedBy, "restore", "agent", "Restored agent from trash: "+agentId, "")
+		_ = db.InsertAudit(dbConn, config.Current.Database.Driver, deletedBy, "restore", "agent", "Restored agent from trash: "+agentId, "")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "restored", "agent_id": agentId})
 	}
@@ -379,7 +380,7 @@ func PurgeNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		purged, err := db.PurgeAgent(dbConn, global.AppConfig.Database.Driver, agentId)
+		purged, err := db.PurgeAgent(dbConn, config.Current.Database.Driver, agentId)
 		if err != nil {
 			log.Printf("[API][DB] Failed to purge agent %s: %v", agentId, err)
 			http.Error(w, "DB purge error", http.StatusInternalServerError)
@@ -392,7 +393,7 @@ func PurgeNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		actor := currentUserEmail(r, dbConn)
 		// Purges are destructive and bypass retention: audit them distinctly.
-		_ = db.InsertAudit(dbConn, global.AppConfig.Database.Driver, actor, "purge", "agent", "Force-purged node (bypasses retention): "+agentId, "")
+		_ = db.InsertAudit(dbConn, config.Current.Database.Driver, actor, "purge", "agent", "Force-purged node (bypasses retention): "+agentId, "")
 		w.WriteHeader(http.StatusOK)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "purged", "agent_id": agentId})
 	}

@@ -2,13 +2,13 @@ package api
 
 import (
 	"encoding/csv"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
 // TestNeutralCSVFormula verifies the formula-injection neutralizer: a cell
@@ -51,7 +51,7 @@ func parseCSVBody(t *testing.T, body string) [][]string {
 func TestExportAgentsCSV_NeutralizesNodeName(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	token := testutil.SeedAPIToken(t, database, "admin")
 
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES (?, ?, ?)`,
@@ -150,7 +150,7 @@ func TestExportReportsCSV_NeutralizesReportFields(t *testing.T) {
 func TestExportAgentsCSV_NonAdminForbidden(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	token := testutil.SeedAPIToken(t, database, "user")
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/export", nil)

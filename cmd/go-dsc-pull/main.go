@@ -21,7 +21,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/assets"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
@@ -181,7 +180,7 @@ func loadRunConfig() *config.AppConfig {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] Failed to load global config: %v", err))
 		os.Exit(1)
 	}
-	global.AppConfig = appCfg
+	config.Current = appCfg
 	// OPT4/F25 â€” honor the configured log level (debug/info/warn/error). The
 	// default is info, so the hot per-poll debug lines stay quiet unless an
 	// operator opts in via log_level=debug.
@@ -192,7 +191,7 @@ func loadRunConfig() *config.AppConfig {
 // validateRunDriver rejects any unsupported database driver before a database is
 // opened (OPT3/F22: fail fast, not at connection time).
 func validateRunDriver() {
-	if err := db.ValidateDatabaseDriver(global.AppConfig.Database.Driver); err != nil {
+	if err := db.ValidateDatabaseDriver(config.Current.Database.Driver); err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] %v", err))
 		os.Exit(1)
 	}
@@ -203,7 +202,7 @@ func validateRunDriver() {
 // A missing/invalid key is not fatal here; it only becomes fatal when a
 // repository credential actually needs protection.
 func deriveRunCredKey() ([]byte, error) {
-	credKey, credKeyErr := cryptosecret.DeriveKey(global.AppConfig.DSCPullServer.CredentialEncryptionKey)
+	credKey, credKeyErr := cryptosecret.DeriveKey(config.Current.DSCPullServer.CredentialEncryptionKey)
 	if credKeyErr == nil {
 		db.SetCredentialEncryptionKey(credKey)
 	}
@@ -217,7 +216,7 @@ func applyRunSecurity() {
 	// Fail-closed: some configuration combinations are refused at startup
 	// (non-zero exit) rather than starting with protection that is not in
 	// reality active. They are handled before the simple warnings.
-	if fatal := auth.FatalSecurityErrors(global.AppConfig); len(fatal) > 0 {
+	if fatal := auth.FatalSecurityErrors(config.Current); len(fatal) > 0 {
 		for _, f := range fatal {
 			logs.WriteLogFile(f)
 		}
@@ -225,16 +224,16 @@ func applyRunSecurity() {
 	}
 	// A missing JWT secret would make web/API authentication non-functional
 	// (on-the-fly 500 errors). We warn at boot time.
-	if auth.ResolveJWTSecret(global.AppConfig) == "" {
+	if auth.ResolveJWTSecret(config.Current) == "" {
 		logs.WriteLogFile("WARN [SECURITY] shared_secret is not set (neither web_ui.shared_secret nor dsc_pullserver.shared_secret). Web/API authentication will fail until a value is configured.")
 	}
 	// An empty registration key prevents any DSC node from enrolling.
-	if strings.TrimSpace(global.AppConfig.DSCPullServer.RegistrationKey) == "" {
+	if strings.TrimSpace(config.Current.DSCPullServer.RegistrationKey) == "" {
 		logs.WriteLogFile("WARN [SECURITY] dsc_pullserver.registrationKey is empty. DSC nodes will not be able to register.")
 	}
 	// Secrets present but too weak (placeholders, too short, low character
 	// diversity): we warn at boot time.
-	for _, w := range auth.SecurityWarnings(global.AppConfig) {
+	for _, w := range auth.SecurityWarnings(config.Current) {
 		logs.WriteLogFile(w)
 	}
 }
@@ -242,7 +241,7 @@ func applyRunSecurity() {
 // initRunSaml initializes the SAML Service Provider middleware if SAML is
 // enabled. A mis-configuration is fatal.
 func initRunSaml() http.Handler {
-	samlMiddleware, err := auth.InitSamlMiddleware(global.AppConfig)
+	samlMiddleware, err := auth.InitSamlMiddleware(config.Current)
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [SAML] %v", err))
 		os.Exit(1)
@@ -257,14 +256,14 @@ func initRunSaml() http.Handler {
 func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.ConfigurationRepoSettings) {
 	// Automatic database initialization (CREATE IF NOT EXISTS)
 	dbCfg := &config.DBConfig{
-		Driver:                 global.AppConfig.Database.Driver,
-		Server:                 global.AppConfig.Database.Server,
-		Port:                   global.AppConfig.Database.Port,
-		User:                   global.AppConfig.Database.User,
-		Password:               global.AppConfig.Database.Password,
-		Database:               global.AppConfig.Database.Database,
-		UseEncryption:          global.AppConfig.Database.UseEncryption,
-		TrustServerCertificate: global.AppConfig.Database.TrustServerCertificate,
+		Driver:                 config.Current.Database.Driver,
+		Server:                 config.Current.Database.Server,
+		Port:                   config.Current.Database.Port,
+		User:                   config.Current.Database.User,
+		Password:               config.Current.Database.Password,
+		Database:               config.Current.Database.Database,
+		UseEncryption:          config.Current.Database.UseEncryption,
+		TrustServerCertificate: config.Current.Database.TrustServerCertificate,
 	}
 	dbPath := dbCfg.Database
 	if dbCfg.Driver == "sqlite" && !filepath.IsAbs(dbPath) {
@@ -287,7 +286,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	// Fail-closed: a legacy repository credential from config.json requires a
 	// key to be stored encrypted. Without one we refuse to start rather than
 	// write it in plaintext into the database.
-	if global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword != "" && credKeyErr != nil {
+	if config.Current.DSCPullServer.LegacyConfigurationRepoPassword != "" && credKeyErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] dsc_pullserver.credential_encryption_key is required because a configuration repository password is configured (legacy config). Generate a key with scripts/Generate-CredentialEncryptionKey.ps1 and set it in config.json: %v", credKeyErr))
 		os.Exit(1)
 	}
@@ -295,26 +294,26 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	// change store their certificate_thumbprint in uppercase. Lowercase them so
 	// the index-friendly, LOWER()-free lookup matches existing nodes (SQLite is
 	// case-sensitive; MSSQL is a harmless no-op given its CI collation).
-	if normalized, normErr := db.NormalizeCertificateThumbprints(dbConn, global.AppConfig.Database.Driver); normErr != nil {
+	if normalized, normErr := db.NormalizeCertificateThumbprints(dbConn, config.Current.Database.Driver); normErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] Failed to normalize certificate thumbprints: %v", normErr))
 	} else if normalized > 0 {
 		logs.WriteLogFile(fmt.Sprintf("INFO [INITDB] Normalized %d certificate thumbprint(s) to lowercase", normalized))
 	}
-	if cancelledRuns, cancelErr := db.CancelRunningSchedulerTasks(dbConn, global.AppConfig.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
+	if cancelledRuns, cancelErr := db.CancelRunningSchedulerTasks(dbConn, config.Current.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to cancel stale running tasks on startup: %v", cancelErr))
 	} else if cancelledRuns > 0 {
 		logs.WriteLogFile(fmt.Sprintf("INFO [SCHEDULER] Cancelled %d stale running task execution(s) on startup", cancelledRuns))
 	}
-	repoSettings, err := db.InitializeConfigurationRepoSettings(dbConn, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
-		Enabled:              global.AppConfig.DSCPullServer.LegacyConfigurationRepoEnabled,
-		URL:                  global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL,
-		Branch:               global.AppConfig.DSCPullServer.LegacyConfigurationRepoBranch,
-		Directory:            global.AppConfig.DSCPullServer.LegacyConfigurationRepoDirectory,
-		CompilerScript:       global.AppConfig.DSCPullServer.LegacyConfigurationCompilerScript,
-		PowerShellExecutable: global.AppConfig.DSCPullServer.LegacyConfigurationPowerShellExecutable,
-		RepositoryUsername:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoUsername,
-		RepositoryPassword:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword,
-		SyncIntervalMins:     global.AppConfig.DSCPullServer.LegacyConfigurationRepoSyncIntervalMins,
+	repoSettings, err := db.InitializeConfigurationRepoSettings(dbConn, config.Current.Database.Driver, db.ConfigurationRepoSettings{
+		Enabled:              config.Current.DSCPullServer.LegacyConfigurationRepoEnabled,
+		URL:                  config.Current.DSCPullServer.LegacyConfigurationRepoURL,
+		Branch:               config.Current.DSCPullServer.LegacyConfigurationRepoBranch,
+		Directory:            config.Current.DSCPullServer.LegacyConfigurationRepoDirectory,
+		CompilerScript:       config.Current.DSCPullServer.LegacyConfigurationCompilerScript,
+		PowerShellExecutable: config.Current.DSCPullServer.LegacyConfigurationPowerShellExecutable,
+		RepositoryUsername:   config.Current.DSCPullServer.LegacyConfigurationRepoUsername,
+		RepositoryPassword:   config.Current.DSCPullServer.LegacyConfigurationRepoPassword,
+		SyncIntervalMins:     config.Current.DSCPullServer.LegacyConfigurationRepoSyncIntervalMins,
 	})
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Failed to load database settings: %v", err))
@@ -322,7 +321,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	}
 	// Apply the same transport boundary to legacy-imported settings: a
 	// non-HTTPS repository URL must not be synchronized.
-	if legacyURL := global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL; legacyURL != "" {
+	if legacyURL := config.Current.DSCPullServer.LegacyConfigurationRepoURL; legacyURL != "" {
 		if legacyErr := service.ValidateConfigurationRepoURL(legacyURL); legacyErr != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Rejecting legacy repository URL: %v", legacyErr))
 		}
@@ -334,7 +333,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	// credential that cannot be decrypted (missing or mismatched key, e.g. a
 	// rotation not yet applied) aborts startup instead of silently running
 	// with a credential we cannot manage.
-	if migErr := db.EncryptConfigurationRepoSecret(dbConn, global.AppConfig.Database.Driver, credKey); migErr != nil {
+	if migErr := db.EncryptConfigurationRepoSecret(dbConn, config.Current.Database.Driver, credKey); migErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] %v", migErr))
 		os.Exit(1)
 	}
@@ -344,15 +343,15 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 // startRunScheduledTasks registers then starts the scheduled tasks via the
 // registry.
 func startRunScheduledTasks(ctx context.Context, dbConn *sql.DB, repoSettings db.ConfigurationRepoSettings) {
-	driver := global.AppConfig.Database.Driver
+	driver := config.Current.Database.Driver
 	service.StartScheduledTasks(ctx, dbConn, driver, app.NewSchedulerRecorder(dbConn, driver), app.BuildScheduledTasks(dbConn, repoSettings))
 }
 
 // logRunSamlState emits the SAML activation state at boot.
 func logRunSamlState() {
-	if global.AppConfig.SAML.Enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [SAML] SAML Authentication activated (EntityID: %s)", global.AppConfig.SAML.EntityID))
-		if global.AppConfig.SAML.LaxMode {
+	if config.Current.SAML.Enabled {
+		logs.WriteLogFile(fmt.Sprintf("INFO [SAML] SAML Authentication activated (EntityID: %s)", config.Current.SAML.EntityID))
+		if config.Current.SAML.LaxMode {
 			logs.WriteLogFile("WARN [SAML][LAX] saml.lax_mode is ENABLED: legacy SAML accounts not yet bound to a stable identity will be auto-bound to the subject of the current assertion at login (audited). This re-opens the low-privilege email-reassignment vector for the switched accounts. Prefer the explicit, audited migrate-saml-account transition; disable lax_mode (default) unless you need the automatic switch.")
 		}
 	} else {
@@ -379,7 +378,7 @@ func warnRunNoUsers(dbConn *sql.DB) {
 // web_ui.ui_dir overlay) and hands the templates filesystem to the page renderer
 // and the web subtree to the static handler + cache-busting indexer.
 func setupRunWebAssets() fs.FS {
-	assetFS, overrideActive := assets.Overlay(global.AppConfig.WebUI.UIPath)
+	assetFS, overrideActive := assets.Overlay(config.Current.WebUI.UIPath)
 	templatesFS, err := fs.Sub(assetFS, "templates")
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [WEB] embedded templates missing: %v", err))
@@ -427,7 +426,7 @@ func buildRunHandlers(dbConn *sql.DB, samlMiddleware http.Handler, webFS fs.FS) 
 				// Thumbprint verification if client certificate validation is enabled
 				// We do NOT perform this check for the DSC registration route (PUT /PSDSCPullServer.svc/{node})
 				isRegister := r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/PSDSCPullServer.svc/") && len(strings.Split(r.URL.Path, "/")) == 3
-				if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() && !isRegister {
+				if config.Current.DSCPullServer.ClientCertValidationEnabled() && !isRegister {
 					// Checks the presence of the thumbprint in the database (thumbprints
 					// are stored in lowercase, the comparison stays index-friendly).
 					registered, err := db.IsCertificateThumbprintRegistered(dbConn, sha1sumLower)
@@ -456,7 +455,7 @@ func buildRunHandlers(dbConn *sql.DB, samlMiddleware http.Handler, webFS fs.FS) 
 	// to dsc-pull-server-ui.log.
 	// Security headers (nosniff, X-Frame-Options, minimal CSP, HSTS when
 	// the client-facing scheme is HTTPS). See internal/platform/middleware.
-	securityHeaders := middleware.SecurityHeaders(global.AppConfig.WebUI.TrustedProxies)
+	securityHeaders := middleware.SecurityHeaders(config.Current.WebUI.TrustedProxies)
 
 	dscHandler := securityHeaders(logs.LoggingMiddleware(monitor.StatusCodeMiddleware(dscCertLogMiddleware(dscMux)), logs.CategoryDSC))
 
@@ -488,28 +487,28 @@ func startRunServers(ctx context.Context, dscHandler, webHandler http.Handler) e
 	// the service layer to finalize the shutdown without killing requests.
 
 	// DSC server (MS-DSCPM endpoints)
-	dscReadHeader, dscRead, dscWrite, dscIdle := httpServerTimeouts(global.AppConfig.DSCPullServer)
+	dscReadHeader, dscRead, dscWrite, dscIdle := httpServerTimeouts(config.Current.DSCPullServer)
 	dscServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", global.AppConfig.DSCPullServer.Port),
+		Addr:              fmt.Sprintf(":%d", config.Current.DSCPullServer.Port),
 		Handler:           dscHandler,
 		ReadHeaderTimeout: dscReadHeader,
 		ReadTimeout:       dscRead,
 		WriteTimeout:      dscWrite,
 		IdleTimeout:       dscIdle,
 	}
-	if global.AppConfig.DSCPullServer.EnableHTTPS {
-		certFile, keyFile := resolveCertKeyPath(global.AppConfig.DSCPullServer.CertFile, global.AppConfig.DSCPullServer.KeyFile)
+	if config.Current.DSCPullServer.EnableHTTPS {
+		certFile, keyFile := resolveCertKeyPath(config.Current.DSCPullServer.CertFile, config.Current.DSCPullServer.KeyFile)
 		// Bypass CA verification: accept any presented client certificate
 		tlsConfig := &tls.Config{
 			MinVersion: tls.VersionTLS12,
 		}
 		// Checks whether client certificate validation is enabled.
-		if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() {
+		if config.Current.DSCPullServer.ClientCertValidationEnabled() {
 			// Always require a client certificate: the thumbprint middleware
 			// (node enrollment) only runs if a certificate is presented.
 			// bypass_ca_validation only conditions the CA chain validation,
 			// not the requirement of a certificate.
-			if global.AppConfig.DSCPullServer.BypassCAValidation {
+			if config.Current.DSCPullServer.BypassCAValidation {
 				// No CA/signature validation: only the certificate thumbprint
 				// (node enrollment) matters. DSC model with potentially
 				// self-signed certificates.
@@ -524,14 +523,14 @@ func startRunServers(ctx context.Context, dscHandler, webHandler http.Handler) e
 		}
 		dscServer.TLSConfig = tlsConfig
 		go func() {
-			logs.WriteLogFile(fmt.Sprintf("INFO [DSC Core Server] DSC Server (HTTPS) on :%d ...", global.AppConfig.DSCPullServer.Port))
+			logs.WriteLogFile(fmt.Sprintf("INFO [DSC Core Server] DSC Server (HTTPS) on :%d ...", config.Current.DSCPullServer.Port))
 			if err := dscServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC Core Server] Error starting HTTPS server: %v", err))
 				srvErr <- err
 			}
 		}()
 	} else {
-		logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] DSC Server is listening in HTTP (no TLS) on :%d ...", global.AppConfig.DSCPullServer.Port))
+		logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] DSC Server is listening in HTTP (no TLS) on :%d ...", config.Current.DSCPullServer.Port))
 		go func() {
 			if err := dscServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUi] Error starting HTTP server: %v", err))
@@ -541,26 +540,26 @@ func startRunServers(ctx context.Context, dscHandler, webHandler http.Handler) e
 	}
 
 	// WebUI / API server
-	webReadHeader, webRead, webWrite, webIdle := httpServerTimeouts(global.AppConfig.WebUI)
+	webReadHeader, webRead, webWrite, webIdle := httpServerTimeouts(config.Current.WebUI)
 	webServer := &http.Server{
-		Addr:              fmt.Sprintf(":%d", global.AppConfig.WebUI.Port),
+		Addr:              fmt.Sprintf(":%d", config.Current.WebUI.Port),
 		Handler:           webHandler,
 		ReadHeaderTimeout: webReadHeader,
 		ReadTimeout:       webRead,
 		WriteTimeout:      webWrite,
 		IdleTimeout:       webIdle,
 	}
-	if global.AppConfig.WebUI.EnableHTTPS {
-		certFile, keyFile := resolveCertKeyPath(global.AppConfig.WebUI.CertFile, global.AppConfig.WebUI.KeyFile)
+	if config.Current.WebUI.EnableHTTPS {
+		certFile, keyFile := resolveCertKeyPath(config.Current.WebUI.CertFile, config.Current.WebUI.KeyFile)
 		go func() {
-			logs.WriteLogFile(fmt.Sprintf("INFO [DSC WebUI] UI/API (HTTPS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
+			logs.WriteLogFile(fmt.Sprintf("INFO [DSC WebUI] UI/API (HTTPS) on :%d ... (UI on /web/)", config.Current.WebUI.Port))
 			if err := webServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUI] Error starting HTTPS server: %v", err))
 				srvErr <- err
 			}
 		}()
 	} else {
-		logs.WriteLogFile(fmt.Sprintf("WARN [DSC WebUI] UI/API is listening in HTTP (no TLS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
+		logs.WriteLogFile(fmt.Sprintf("WARN [DSC WebUI] UI/API is listening in HTTP (no TLS) on :%d ... (UI on /web/)", config.Current.WebUI.Port))
 		logs.WriteLogFile("WARN [SECURITY] The Web UI / API is served over plain HTTP. Credentials and JWT tokens transit unencrypted. Use HTTPS (enable_https: true) in production.")
 		go func() {
 			if err := webServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {

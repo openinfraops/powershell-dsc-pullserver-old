@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 )
 
@@ -83,7 +83,7 @@ func ListConfigurationModelsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 			orderDir = "desc"
 		}
 
-		isMSSQL := isMSSQLDriver(global.AppConfig.Database.Driver)
+		isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
 
 		// Common WHERE clauses: only the latest version of each config.
 		where := " WHERE original_name = name"

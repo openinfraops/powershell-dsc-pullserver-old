@@ -4,16 +4,17 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"log"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
@@ -242,7 +243,7 @@ func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.
 	// deployment explicitly opted out of mTLS identity), so the endpoint would
 	// accept an unsolicited rotation without any identity check — an attacker who
 	// can reach the endpoint could replace a node's certificate. Fail closed.
-	if global.AppConfig == nil || !global.AppConfig.DSCPullServer.ClientCertValidationEnabled() {
+	if config.Current == nil || !config.Current.DSCPullServer.ClientCertValidationEnabled() {
 		msg := fmt.Sprintf("[CERTROTATION] Refusing node-initiated certificate rotation for agentId=%q: client-certificate validation is disabled (enable_client_cert_validation=false), the node identity cannot be established", agentId)
 		_ = logs.WriteLogFile(msg)
 		http.Error(w, "Forbidden: certificate rotation requires client-certificate validation", http.StatusForbidden)
@@ -354,8 +355,8 @@ func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.
 	// established (mTLS validation enabled + binding checked above), so the
 	// before/after thumbprints and the source IP are trustworthy. Best-effort: a
 	// failure to write the audit never breaks the already-completed rotation.
-	driver := global.AppConfig.Database.Driver
-	ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+	driver := config.Current.Database.Driver
+	ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 	_ = db.InsertAuditBeforeAfter(database, driver, api.NodeActor(agentId), "agent.certificate_rotation", "agent",
 		fmt.Sprintf("Node-initiated certificate rotation for agent_id=%s: certificate thumbprint changed %s -> %s", agentId, oldThumb, thumbprint),
 		oldThumb, thumbprint, ip)

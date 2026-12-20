@@ -3,8 +3,6 @@ package logs
 import (
 	"bufio"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
 	"os"
 	"path/filepath"
@@ -13,6 +11,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 const (
@@ -126,7 +127,7 @@ func errorLogPath() (string, error) {
 // addition to the combined log. Enabled by default; can be disabled via
 // dsc_pull_server.disable_category_logs=true.
 func categoryLogsEnabled() bool {
-	cfg := global.AppConfig
+	cfg := config.Current
 	if cfg == nil {
 		return true
 	}
@@ -411,7 +412,7 @@ func logRotationConfig() (enabled bool, maxSizeBytes int64, maxBackups int, maxA
 	maxBackups = defaultMaxLogBackups
 	maxAgeDays = defaultMaxLogAgeDays
 
-	if cfg := global.AppConfig; cfg != nil {
+	if cfg := config.Current; cfg != nil {
 		legacyDefaults := !cfg.DSCPullServer.EnableLogRotation && cfg.DSCPullServer.LogRotateMaxSizeMB == 0 && cfg.DSCPullServer.LogRotateMaxBackups == 0 && cfg.DSCPullServer.LogRotateMaxAgeDays == 0
 		if !legacyDefaults {
 			enabled = cfg.DSCPullServer.EnableLogRotation

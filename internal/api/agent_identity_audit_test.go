@@ -8,12 +8,10 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 )
 
 // testutil.SetupIdentityAuditDB creates an in-memory DB with the agents and audit tables,
-// and configures global.AppConfig for the sqlite driver (required by InsertAudit).
+// and configures config.Current for the sqlite driver (required by InsertAudit).
 func setupIdentityAuditDB(t *testing.T) *sql.DB {
 	t.Helper()
 	database := testutil.SetupAgentsDB(t)
@@ -33,9 +31,9 @@ func setupIdentityAuditDB(t *testing.T) *sql.DB {
 	)`); err != nil {
 		t.Fatalf("create audit table: %v", err)
 	}
-	oldAppConfig := global.AppConfig
-	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
-	t.Cleanup(func() { global.AppConfig = oldAppConfig })
+	oldAppConfig := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+	t.Cleanup(func() { config.Current = oldAppConfig })
 	return database
 }
 

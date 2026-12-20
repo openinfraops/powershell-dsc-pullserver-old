@@ -3,15 +3,15 @@ package api
 import (
 	"context"
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	_ "modernc.org/sqlite"
 )
 
 // setupAgentConfigsTestDB creates an in-memory SQLite DB with the tables the
@@ -45,7 +45,7 @@ func setupAgentConfigsTestDB(t *testing.T) *sql.DB {
 		}
 	}
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	return database
 }
 

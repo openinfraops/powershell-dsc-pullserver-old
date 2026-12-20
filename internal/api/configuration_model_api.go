@@ -4,18 +4,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	jwt "github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io/ioutil"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+
+	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // POST /api/v1/configuration_models
@@ -91,7 +92,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		if uploadedBy == "" {
 			if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 {
 				tokenStr := authHeader[7:]
-				secretValue := auth.ResolveJWTSecret(global.AppConfig)
+				secretValue := auth.ResolveJWTSecret(config.Current)
 				if secretValue == "" {
 					w.WriteHeader(http.StatusInternalServerError)
 					w.Write([]byte("Missing shared_secret"))
@@ -128,7 +129,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		// Audit creation
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		_ = db.InsertAudit(dbConn, driverName, uploadedBy, "create", "configuration_model", "Created configuration: "+name, "")
 
 		// Update the status of the agents linked to this configuration. Pre-enrolled
@@ -338,7 +339,7 @@ func DeleteConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		// Audit deletion
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		// Get the user
 		user := currentUserEmail(r, dbConn)
 		_ = db.InsertAudit(dbConn, driverName, user, "delete", "configuration_model", "Deleted configuration: "+configName, "")
@@ -360,7 +361,7 @@ func GetConfigurationModelDetailHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Get the current config by name
 		// MSSQL: uses TOP 1, SQLite: uses LIMIT 1
 		query := ""
-		if strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "mssql") {
+		if strings.Contains(strings.ToLower(config.Current.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(config.Current.Database.Driver), "mssql") {
 			query = `SELECT TOP 1 id, name, original_name, previous_id, upload_date, uploaded_by, mof_file, last_usage FROM configuration_model WHERE name = ? ORDER BY upload_date DESC`
 		} else {
 			query = `SELECT id, name, original_name, previous_id, upload_date, uploaded_by, mof_file, last_usage FROM configuration_model WHERE name = ? ORDER BY upload_date DESC LIMIT 1`

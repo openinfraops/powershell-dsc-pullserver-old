@@ -6,7 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
@@ -25,8 +25,8 @@ type AuditStore struct {
 // configured driver (or to the sqlite-compatible path when no configuration is
 // loaded, which is the case in unit tests whose schema is sqlite).
 func NewAuditStore(dbConn *sql.DB, driver string) *AuditStore {
-	if driver == "" && global.AppConfig != nil {
-		driver = global.AppConfig.Database.Driver
+	if driver == "" && config.Current != nil {
+		driver = config.Current.Database.Driver
 	}
 	return &AuditStore{db: dbConn, driver: driver}
 }

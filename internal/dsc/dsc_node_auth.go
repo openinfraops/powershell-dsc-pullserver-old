@@ -16,9 +16,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // clientCertThumbprint returns the SHA-1 thumbprint (lowercase hex) of the first
@@ -168,7 +168,7 @@ func verifyNodeCertBinding(r *http.Request, dbConn *sql.DB, agentId string) (boo
 		}
 	}
 
-	if global.AppConfig == nil || !global.AppConfig.DSCPullServer.ClientCertValidationEnabled() {
+	if config.Current == nil || !config.Current.DSCPullServer.ClientCertValidationEnabled() {
 		return true, ""
 	}
 	presented := clientCertThumbprint(r)
@@ -237,8 +237,8 @@ func agentIsSoftDeleted(dbConn *sql.DB, agentId string) (bool, error) {
 // blocks the request (which is already being rejected).
 func notifySoftDeletedAgentContact(dbConn *sql.DB, agentId string) error {
 	driver := ""
-	if global.AppConfig != nil {
-		driver = global.AppConfig.Database.Driver
+	if config.Current != nil {
+		driver = config.Current.Database.Driver
 	}
 	details := fmt.Sprintf("soft-deleted agent attempted communication: agent_id=%s", agentId)
 	return db.InsertOrBumpSecurityNotification(dbConn, driver, "agent.deleted.communication", agentId, "", "medium", details, time.Now().UTC())

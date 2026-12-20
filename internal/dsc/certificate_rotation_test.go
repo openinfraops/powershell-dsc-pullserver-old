@@ -17,7 +17,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -135,13 +134,13 @@ func setupDscSettingsDB(database *sql.DB, enabled bool) error {
 func injectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 	t.Helper()
 	oldShared := db.Shared()
-	oldAppConfig := global.AppConfig
+	oldAppConfig := config.Current
 	t.Cleanup(func() {
 		db.SetShared(oldShared)
-		global.AppConfig = oldAppConfig
+		config.Current = oldAppConfig
 	})
 	db.SetShared(database)
-	global.AppConfig = &config.AppConfig{
+	config.Current = &config.AppConfig{
 		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(enableCertValidation)},
 	}
 }

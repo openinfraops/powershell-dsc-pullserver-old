@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // bulkAgentReq is the common body of bulk operations on nodes.
@@ -119,7 +119,7 @@ func BulkAgentsTrashHandler(s *db.NodeStore) http.HandlerFunc {
 		}
 
 		deletedBy := currentUserEmail(r, s.DB())
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 
 		processed, failed := 0, 0
 		errs := []string{}
@@ -156,7 +156,7 @@ func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
 		}
 
 		deletedBy := currentUserEmail(r, s.DB())
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 
 		processed, failed := 0, 0
 		errs := []string{}
@@ -200,7 +200,7 @@ func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
 			return
 		}
 
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		// SEC2/F31 — a bulk tag that would make ANY node match rules of two rings is
 		// refused (409) unless the operator confirms the overlap.
 		overlapping := []string{}
@@ -246,12 +246,12 @@ func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
 			_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
 				"tag.set", "agent",
 				fmt.Sprintf("Bulk set tag %s=%s on %d agent(s): %s", req.Key, req.Value, processed, strings.Join(changes, ", ")),
-				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+				auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 			if req.ConfirmOverlap && len(overlapping) > 0 {
 				_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
 					"tag.overlap.confirm", "agent",
 					fmt.Sprintf("Admin confirmed an overlapping bulk tag %s=%s on %d agent(s)", req.Key, req.Value, len(overlapping)),
-					auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+					auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 			}
 		}
 		writeBulkResult(w, processed, failed, errs)

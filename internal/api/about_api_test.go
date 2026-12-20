@@ -11,8 +11,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	_ "modernc.org/sqlite"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 )
 
 // newAboutTestDB creates an in-memory SQLite DB with the single dsc_infra_info
@@ -48,9 +46,9 @@ func newAboutTestDB(t *testing.T) *sql.DB {
 
 func setReleaseCheckEnabled(t *testing.T, enabled bool) {
 	t.Helper()
-	old := global.AppConfig
-	global.AppConfig = &config.AppConfig{DSCPullServer: config.HTTPConfig{EnableReleaseCheck: enabled}}
-	t.Cleanup(func() { global.AppConfig = old })
+	old := config.Current
+	config.Current = &config.AppConfig{DSCPullServer: config.HTTPConfig{EnableReleaseCheck: enabled}}
+	t.Cleanup(func() { config.Current = old })
 }
 
 // TestAboutAPIHandler_ReleaseCheckDisabled locks in that, when the scheduled

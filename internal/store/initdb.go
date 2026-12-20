@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
@@ -123,8 +122,8 @@ func InitDB(cfg *config.DBConfig) {
 	// migrate the drift-detection settings from config.json into the database.
 	// Values already present in the database are left untouched, so this runs
 	// exactly once per deployment and never overrides an operator's DB choice.
-	if origDBVersion != "" && versionIsOlder(origDBVersion, buildinfo.Version) && global.AppConfig != nil {
-		if err := ImportDriftSettingsFromConfig(database, cfg.Driver, global.AppConfig.DSCPullServer); err != nil {
+	if origDBVersion != "" && versionIsOlder(origDBVersion, buildinfo.Version) && config.Current != nil {
+		if err := ImportDriftSettingsFromConfig(database, cfg.Driver, config.Current.DSCPullServer); err != nil {
 			logs.WriteLogFile("ERROR [INITDB] Failed to migrate drift settings: " + err.Error())
 			os.Exit(1)
 		}

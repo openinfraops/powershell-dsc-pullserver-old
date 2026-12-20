@@ -8,7 +8,6 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -24,7 +23,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		switch r.Method {
 		case http.MethodGet:
-			cfg := global.AppConfig
+			cfg := config.Current
 			if cfg == nil {
 				w.WriteHeader(http.StatusInternalServerError)
 				json.NewEncoder(w).Encode(map[string]string{"error": "Failed to load config"})
@@ -56,7 +55,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			// metadata cannot be fetched, we return an error and leave the running
 			// configuration (routes + middleware + file) untouched — we never report
 			// success for a change that did not take effect.
-			candidate := *global.AppConfig
+			candidate := *config.Current
 			candidate.SAML = newSAML
 			newMw, newIssuer, err := auth.BuildSamlMiddleware(&candidate)
 			if err != nil {
@@ -92,7 +91,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 				return
 			}
 			// Update the in-memory global config (hot reload)
-			global.AppConfig.SAML = newSAML
+			config.Current.SAML = newSAML
 
 			// Atomically replace the live SAML middleware and IdP issuer so the
 			// change takes effect immediately (disabling SAML removes the live
@@ -101,7 +100,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			auth.InstallSamlMiddleware(newMw, newIssuer)
 
 			// Audit the SAML config modification (opens a temporary DB connection)
-			driverName := global.AppConfig.Database.Driver
+			driverName := config.Current.Database.Driver
 			user := currentUserEmail(r, dbConn)
 			_ = internaldb.InsertAudit(dbConn, driverName, user, "update", "saml_config", "Updated SAML configuration", "")
 

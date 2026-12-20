@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
@@ -84,27 +83,27 @@ func schedulerNextRunFromConfig(dbConn *sql.DB, taskName string) *time.Time {
 	now := time.Now().UTC()
 	switch taskName {
 	case schedulerTaskReportCleanup:
-		if !global.AppConfig.DSCPullServer.EnableReportAutoCleanup {
+		if !config.Current.DSCPullServer.EnableReportAutoCleanup {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.ReportCleanupIntervalMins
+		mins := config.Current.DSCPullServer.ReportCleanupIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskReleaseCheck:
-		if !global.AppConfig.DSCPullServer.EnableReleaseCheck {
+		if !config.Current.DSCPullServer.EnableReleaseCheck {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.ReleaseCheckIntervalMins
+		mins := config.Current.DSCPullServer.ReleaseCheckIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskLogCleanup:
-		if !global.AppConfig.DSCPullServer.EnableLogRotation {
+		if !config.Current.DSCPullServer.EnableLogRotation {
 			return nil
 		}
 		n := now.Add(time.Hour)
@@ -121,40 +120,40 @@ func schedulerNextRunFromConfig(dbConn *sql.DB, taskName string) *time.Time {
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskAgentPurge:
-		if !global.AppConfig.DSCPullServer.EnableAgentPurge {
+		if !config.Current.DSCPullServer.EnableAgentPurge {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.AgentPurgeIntervalMins
+		mins := config.Current.DSCPullServer.AgentPurgeIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskConfigurationVersionCleanup:
-		if !global.AppConfig.DSCPullServer.EnableConfigurationVersionCleanup {
+		if !config.Current.DSCPullServer.EnableConfigurationVersionCleanup {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.ConfigurationVersionCleanupIntervalMins
+		mins := config.Current.DSCPullServer.ConfigurationVersionCleanupIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskEphemeralNodeCleanup:
-		if !global.AppConfig.DSCPullServer.EnableEphemeralNodeCleanup {
+		if !config.Current.DSCPullServer.EnableEphemeralNodeCleanup {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.EphemeralNodeCleanupIntervalMins
+		mins := config.Current.DSCPullServer.EphemeralNodeCleanupIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
 		n := now.Add(time.Duration(mins) * time.Minute)
 		return &n
 	case schedulerTaskIndexMaintenance:
-		if !global.AppConfig.DSCPullServer.EnableIndexMaintenance {
+		if !config.Current.DSCPullServer.EnableIndexMaintenance {
 			return nil
 		}
-		mins := global.AppConfig.DSCPullServer.IndexMaintenanceIntervalMins
+		mins := config.Current.DSCPullServer.IndexMaintenanceIntervalMins
 		if mins <= 0 {
 			mins = 1440
 		}
@@ -168,7 +167,7 @@ func schedulerNextRunFromConfig(dbConn *sql.DB, taskName string) *time.Time {
 		if err != nil {
 			return nil
 		}
-		driftCfg := db.ResolveDriftConfig(settings, global.AppConfig.DSCPullServer)
+		driftCfg := db.ResolveDriftConfig(settings, config.Current.DSCPullServer)
 		if !driftCfg.Enabled {
 			return nil
 		}
@@ -228,28 +227,28 @@ func resolveConfigPath() (string, error) {
 func schedulerEnabledFromConfig(dbConn *sql.DB, taskName string) bool {
 	switch taskName {
 	case schedulerTaskReportCleanup:
-		return global.AppConfig.DSCPullServer.EnableReportAutoCleanup
+		return config.Current.DSCPullServer.EnableReportAutoCleanup
 	case schedulerTaskReleaseCheck:
-		return global.AppConfig.DSCPullServer.EnableReleaseCheck
+		return config.Current.DSCPullServer.EnableReleaseCheck
 	case schedulerTaskLogCleanup:
-		return global.AppConfig.DSCPullServer.EnableLogRotation
+		return config.Current.DSCPullServer.EnableLogRotation
 	case schedulerTaskConfigurationRepoSync:
 		settings, err := db.GetConfigurationRepoSettings(dbConn)
 		return err == nil && settings.Enabled
 	case schedulerTaskAgentPurge:
-		return global.AppConfig.DSCPullServer.EnableAgentPurge
+		return config.Current.DSCPullServer.EnableAgentPurge
 	case schedulerTaskConfigurationVersionCleanup:
-		return global.AppConfig.DSCPullServer.EnableConfigurationVersionCleanup
+		return config.Current.DSCPullServer.EnableConfigurationVersionCleanup
 	case schedulerTaskEphemeralNodeCleanup:
-		return global.AppConfig.DSCPullServer.EnableEphemeralNodeCleanup
+		return config.Current.DSCPullServer.EnableEphemeralNodeCleanup
 	case schedulerTaskIndexMaintenance:
-		return global.AppConfig.DSCPullServer.EnableIndexMaintenance
+		return config.Current.DSCPullServer.EnableIndexMaintenance
 	case schedulerTaskDriftDetection:
 		settings, err := db.GetDscSettings(dbConn)
 		if err != nil {
 			return false
 		}
-		return db.ResolveDriftConfig(settings, global.AppConfig.DSCPullServer).Enabled
+		return db.ResolveDriftConfig(settings, config.Current.DSCPullServer).Enabled
 	default:
 		return true
 	}
@@ -273,7 +272,7 @@ type schedulerConfigFlow struct {
 
 // handleGet writes the current scheduler configuration.
 func (f *schedulerConfigFlow) handleGet() {
-	cfg := global.AppConfig
+	cfg := config.Current
 	if cfg == nil {
 		f.w.WriteHeader(http.StatusInternalServerError)
 		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to load config"})
@@ -532,7 +531,7 @@ func (f *schedulerConfigFlow) saveRepoSettings(req *SchedulerConfigDTO) bool {
 			saveRepoPassword = existing.RepositoryPassword
 		}
 	}
-	if err := db.SaveConfigurationRepoSettings(database, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
+	if err := db.SaveConfigurationRepoSettings(database, config.Current.Database.Driver, db.ConfigurationRepoSettings{
 		Enabled:                   req.EnableConfigurationRepoSync,
 		URL:                       req.ConfigurationRepoURL,
 		Branch:                    req.ConfigurationRepoBranch,
@@ -553,33 +552,33 @@ func (f *schedulerConfigFlow) saveRepoSettings(req *SchedulerConfigDTO) bool {
 
 // hotReload refreshes the in-memory config for immediate API visibility.
 func (f *schedulerConfigFlow) hotReload(req *SchedulerConfigDTO) {
-	global.AppConfig.DSCPullServer.EnableReportAutoCleanup = req.EnableReportAutoCleanup
-	global.AppConfig.DSCPullServer.ReportRetentionDays = req.ReportRetentionDays
-	global.AppConfig.DSCPullServer.ReportCleanupIntervalMins = req.ReportCleanupIntervalMins
-	global.AppConfig.DSCPullServer.EnableReleaseCheck = req.EnableReleaseCheck
-	global.AppConfig.DSCPullServer.ReleaseCheckIntervalMins = req.ReleaseCheckIntervalMins
-	global.AppConfig.DSCPullServer.EnableLogRotation = req.EnableLogRotation
-	global.AppConfig.DSCPullServer.LogRotateMaxSizeMB = req.LogRotateMaxSizeMB
-	global.AppConfig.DSCPullServer.LogRotateMaxBackups = req.LogRotateMaxBackups
-	global.AppConfig.DSCPullServer.LogRotateMaxAgeDays = req.LogRotateMaxAgeDays
-	global.AppConfig.DSCPullServer.EnableAgentPurge = req.EnableAgentPurge
-	global.AppConfig.DSCPullServer.AgentPurgeRetentionDays = req.AgentPurgeRetentionDays
-	global.AppConfig.DSCPullServer.AgentPurgeIntervalMins = req.AgentPurgeIntervalMins
-	global.AppConfig.DSCPullServer.EnableConfigurationVersionCleanup = req.EnableConfigurationVersionCleanup
-	global.AppConfig.DSCPullServer.ConfigurationVersionMaxKeep = req.ConfigurationVersionMaxKeep
-	global.AppConfig.DSCPullServer.ConfigurationVersionCleanupIntervalMins = req.ConfigurationVersionCleanupIntervalMins
-	global.AppConfig.DSCPullServer.EnableEphemeralNodeCleanup = req.EnableEphemeralNodeCleanup
-	global.AppConfig.DSCPullServer.EphemeralNodeInactiveDays = req.EphemeralNodeInactiveDays
-	global.AppConfig.DSCPullServer.EphemeralNodeCleanupIntervalMins = req.EphemeralNodeCleanupIntervalMins
-	global.AppConfig.DSCPullServer.EnableIndexMaintenance = req.EnableIndexMaintenance
-	global.AppConfig.DSCPullServer.IndexMaintenanceIntervalMins = req.IndexMaintenanceIntervalMins
-	global.AppConfig.DSCPullServer.IndexMaintenanceVacuum = req.IndexMaintenanceVacuum
+	config.Current.DSCPullServer.EnableReportAutoCleanup = req.EnableReportAutoCleanup
+	config.Current.DSCPullServer.ReportRetentionDays = req.ReportRetentionDays
+	config.Current.DSCPullServer.ReportCleanupIntervalMins = req.ReportCleanupIntervalMins
+	config.Current.DSCPullServer.EnableReleaseCheck = req.EnableReleaseCheck
+	config.Current.DSCPullServer.ReleaseCheckIntervalMins = req.ReleaseCheckIntervalMins
+	config.Current.DSCPullServer.EnableLogRotation = req.EnableLogRotation
+	config.Current.DSCPullServer.LogRotateMaxSizeMB = req.LogRotateMaxSizeMB
+	config.Current.DSCPullServer.LogRotateMaxBackups = req.LogRotateMaxBackups
+	config.Current.DSCPullServer.LogRotateMaxAgeDays = req.LogRotateMaxAgeDays
+	config.Current.DSCPullServer.EnableAgentPurge = req.EnableAgentPurge
+	config.Current.DSCPullServer.AgentPurgeRetentionDays = req.AgentPurgeRetentionDays
+	config.Current.DSCPullServer.AgentPurgeIntervalMins = req.AgentPurgeIntervalMins
+	config.Current.DSCPullServer.EnableConfigurationVersionCleanup = req.EnableConfigurationVersionCleanup
+	config.Current.DSCPullServer.ConfigurationVersionMaxKeep = req.ConfigurationVersionMaxKeep
+	config.Current.DSCPullServer.ConfigurationVersionCleanupIntervalMins = req.ConfigurationVersionCleanupIntervalMins
+	config.Current.DSCPullServer.EnableEphemeralNodeCleanup = req.EnableEphemeralNodeCleanup
+	config.Current.DSCPullServer.EphemeralNodeInactiveDays = req.EphemeralNodeInactiveDays
+	config.Current.DSCPullServer.EphemeralNodeCleanupIntervalMins = req.EphemeralNodeCleanupIntervalMins
+	config.Current.DSCPullServer.EnableIndexMaintenance = req.EnableIndexMaintenance
+	config.Current.DSCPullServer.IndexMaintenanceIntervalMins = req.IndexMaintenanceIntervalMins
+	config.Current.DSCPullServer.IndexMaintenanceVacuum = req.IndexMaintenanceVacuum
 }
 
 // auditUpdate records the scheduler config update.
 func (f *schedulerConfigFlow) auditUpdate(req *SchedulerConfigDTO) {
 	auditDB := f.db
-	driverName := global.AppConfig.Database.Driver
+	driverName := config.Current.Database.Driver
 	details := fmt.Sprintf(
 		"Updated scheduler config: report_cleanup(enable=%t, retention_days=%d, interval_mins=%d), release_check(enable=%t, interval_mins=%d), log_rotation(enable=%t, max_size_mb=%d, max_backups=%d, max_age_days=%d), configuration_repo_sync(enable=%t, interval_mins=%d, username=%q), agent_purge(enable=%t, retention_days=%d, interval_mins=%d), configuration_version_cleanup(enable=%t, max_keep=%d, interval_mins=%d), ephemeral_node_cleanup(enable=%t, inactive_days=%d, interval_mins=%d), index_maintenance(enable=%t, interval_mins=%d, vacuum=%t)",
 		req.EnableReportAutoCleanup,
@@ -638,7 +637,7 @@ func SchedulerRunCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		database := dbConn
 
-		retentionDays := global.AppConfig.DSCPullServer.ReportRetentionDays
+		retentionDays := config.Current.DSCPullServer.ReportRetentionDays
 		if retentionDays <= 0 {
 			http.Error(w, "Invalid report retention configuration", http.StatusBadRequest)
 			return
@@ -646,19 +645,19 @@ func SchedulerRunCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskReportCleanup)
-		_ = db.BeginSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskReportCleanup, schedulerDisplayName(schedulerTaskReportCleanup), "manual", startedAt, nextRun)
+		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, schedulerDisplayName(schedulerTaskReportCleanup), "manual", startedAt, nextRun)
 
-		deleted, err := db.CleanupOldReports(database, global.AppConfig.Database.Driver, retentionDays)
+		deleted, err := db.CleanupOldReports(database, config.Current.Database.Driver, retentionDays)
 		if err != nil {
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReportCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskReportCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReportCleanup, err.Error()), r.RemoteAddr)
+			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile("INFO [REPORT CLEANUP] Manual cleanup triggered from admin")
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskReportCleanup, deleted), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskReportCleanup, "success", fmt.Sprintf("Deleted %d old report(s)", deleted), time.Now().UTC(), nextRun)
+		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskReportCleanup, deleted), r.RemoteAddr)
+		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "success", fmt.Sprintf("Deleted %d old report(s)", deleted), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"deleted": deleted})
 	}
@@ -673,7 +672,7 @@ func SchedulerRunAgentPurgeAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		retentionDays := global.AppConfig.DSCPullServer.AgentPurgeRetentionDays
+		retentionDays := config.Current.DSCPullServer.AgentPurgeRetentionDays
 		if retentionDays <= 0 {
 			http.Error(w, "Invalid agent purge retention configuration", http.StatusBadRequest)
 			return
@@ -683,19 +682,19 @@ func SchedulerRunAgentPurgeAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskAgentPurge)
-		_ = db.BeginSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskAgentPurge, schedulerDisplayName(schedulerTaskAgentPurge), "manual", startedAt, nextRun)
+		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, schedulerDisplayName(schedulerTaskAgentPurge), "manual", startedAt, nextRun)
 
-		purged, err := db.PurgeDeletedAgents(database, global.AppConfig.Database.Driver, retentionDays)
+		purged, err := db.PurgeDeletedAgents(database, config.Current.Database.Driver, retentionDays)
 		if err != nil {
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskAgentPurge, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskAgentPurge, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskAgentPurge, err.Error()), r.RemoteAddr)
+			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Agent purge failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [AGENT PURGE] Manual purge triggered from admin, purged=%d", purged))
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, purged=%d", schedulerTaskAgentPurge, purged), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskAgentPurge, "success", fmt.Sprintf("Purged %d trashed agent(s)", purged), time.Now().UTC(), nextRun)
+		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, purged=%d", schedulerTaskAgentPurge, purged), r.RemoteAddr)
+		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "success", fmt.Sprintf("Purged %d trashed agent(s)", purged), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"purged": purged})
 	}
@@ -710,7 +709,7 @@ func SchedulerRunEphemeralNodeCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc
 			return
 		}
 
-		inactiveDays := global.AppConfig.DSCPullServer.EphemeralNodeInactiveDays
+		inactiveDays := config.Current.DSCPullServer.EphemeralNodeInactiveDays
 		if inactiveDays <= 0 {
 			http.Error(w, "Invalid ephemeral node inactivity configuration", http.StatusBadRequest)
 			return
@@ -720,19 +719,19 @@ func SchedulerRunEphemeralNodeCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskEphemeralNodeCleanup)
-		_ = db.BeginSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskEphemeralNodeCleanup, schedulerDisplayName(schedulerTaskEphemeralNodeCleanup), "manual", startedAt, nextRun)
+		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, schedulerDisplayName(schedulerTaskEphemeralNodeCleanup), "manual", startedAt, nextRun)
 
-		trashed, err := db.TrashInactiveEphemeralNodes(database, global.AppConfig.Database.Driver, inactiveDays)
+		trashed, err := db.TrashInactiveEphemeralNodes(database, config.Current.Database.Driver, inactiveDays)
 		if err != nil {
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskEphemeralNodeCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskEphemeralNodeCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskEphemeralNodeCleanup, err.Error()), r.RemoteAddr)
+			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Ephemeral node cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [EPHEMERAL NODE CLEANUP] Manual cleanup triggered from admin, trashed=%d", trashed))
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, trashed=%d", schedulerTaskEphemeralNodeCleanup, trashed), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskEphemeralNodeCleanup, "success", fmt.Sprintf("Trashed %d inactive ephemeral node(s)", trashed), time.Now().UTC(), nextRun)
+		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, trashed=%d", schedulerTaskEphemeralNodeCleanup, trashed), r.RemoteAddr)
+		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "success", fmt.Sprintf("Trashed %d inactive ephemeral node(s)", trashed), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"trashed": trashed})
 	}
@@ -747,7 +746,7 @@ func SchedulerRunConfigurationVersionCleanupAPIHandler(dbConn *sql.DB) http.Hand
 			return
 		}
 
-		maxKeep := global.AppConfig.DSCPullServer.ConfigurationVersionMaxKeep
+		maxKeep := config.Current.DSCPullServer.ConfigurationVersionMaxKeep
 		if maxKeep < 1 {
 			http.Error(w, "Invalid configuration version retention configuration", http.StatusBadRequest)
 			return
@@ -757,19 +756,19 @@ func SchedulerRunConfigurationVersionCleanupAPIHandler(dbConn *sql.DB) http.Hand
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskConfigurationVersionCleanup)
-		_ = db.BeginSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskConfigurationVersionCleanup, schedulerDisplayName(schedulerTaskConfigurationVersionCleanup), "manual", startedAt, nextRun)
+		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, schedulerDisplayName(schedulerTaskConfigurationVersionCleanup), "manual", startedAt, nextRun)
 
 		pruned, err := db.PruneOldConfigurationVersions(database, maxKeep)
 		if err != nil {
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationVersionCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskConfigurationVersionCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationVersionCleanup, err.Error()), r.RemoteAddr)
+			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Configuration version cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [CONFIG VERSION CLEANUP] Manual cleanup triggered from admin, pruned=%d", pruned))
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, pruned=%d", schedulerTaskConfigurationVersionCleanup, pruned), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, global.AppConfig.Database.Driver, schedulerTaskConfigurationVersionCleanup, "success", fmt.Sprintf("Pruned %d configuration version(s)", pruned), time.Now().UTC(), nextRun)
+		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, pruned=%d", schedulerTaskConfigurationVersionCleanup, pruned), r.RemoteAddr)
+		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "success", fmt.Sprintf("Pruned %d configuration version(s)", pruned), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"pruned": pruned})
 	}
@@ -786,8 +785,8 @@ func SchedulerRunIndexMaintenanceAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		database := dbConn
-		driver := global.AppConfig.Database.Driver
-		vacuum := global.AppConfig.DSCPullServer.IndexMaintenanceVacuum
+		driver := config.Current.Database.Driver
+		vacuum := config.Current.DSCPullServer.IndexMaintenanceVacuum
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskIndexMaintenance)
@@ -843,8 +842,8 @@ func SchedulerRunReleaseCheckAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		result, err := service.CheckLatestRelease(buildinfo.Version)
 		driverName := "sqlite"
-		if global.AppConfig != nil && global.AppConfig.Database.Driver != "" {
-			driverName = global.AppConfig.Database.Driver
+		if config.Current != nil && config.Current.Database.Driver != "" {
+			driverName = config.Current.Database.Driver
 		}
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(dbConn, schedulerTaskReleaseCheck)
@@ -910,9 +909,9 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskConfigurationRepoSync)
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		_ = db.BeginSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, schedulerDisplayName(schedulerTaskConfigurationRepoSync), "manual", startedAt, nextRun)
-		config := service.ConfigurationRepoConfig{URL: repoSettings.URL, Branch: repoSettings.Branch, Directory: repoSettings.Directory, CompilerScript: repoSettings.CompilerScript, PowerShellExecutable: repoSettings.PowerShellExecutable, RepositoryUsername: repoSettings.RepositoryUsername, RepositoryPassword: repoSettings.RepositoryPassword, SecretCertificateFile: global.SecretCertFile(), SecretCertificateThumbprint: global.SecretCertThumbprint()}
+		config := service.ConfigurationRepoConfig{URL: repoSettings.URL, Branch: repoSettings.Branch, Directory: repoSettings.Directory, CompilerScript: repoSettings.CompilerScript, PowerShellExecutable: repoSettings.PowerShellExecutable, RepositoryUsername: repoSettings.RepositoryUsername, RepositoryPassword: repoSettings.RepositoryPassword, SecretCertificateFile: config.SecretCertFile(), SecretCertificateThumbprint: config.SecretCertThumbprint()}
 		contexts, nodeAgentIDs, err := db.ListNodeCompilationContextsWithAgentIDs(database)
 		if err != nil {
 			http.Error(w, "Failed to load node compilation contexts", http.StatusInternalServerError)
@@ -950,7 +949,7 @@ func SchedulerRunLogCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(dbConn, schedulerTaskLogCleanup)
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		database := dbConn
 		{
 			_ = db.BeginSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, schedulerDisplayName(schedulerTaskLogCleanup), "manual", startedAt, nextRun)
@@ -986,7 +985,7 @@ func SchedulerTasksAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		database := dbConn
 
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		for _, taskKey := range []string{
 			schedulerTaskReportCleanup,
 			schedulerTaskReleaseCheck,
@@ -1050,7 +1049,7 @@ func SchedulerTaskHistoryAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			offset = parsed
 		}
 
-		historyWithProbe, err := db.ListSchedulerTaskRunsPage(database, global.AppConfig.Database.Driver, taskName, offset, limit+1)
+		historyWithProbe, err := db.ListSchedulerTaskRunsPage(database, config.Current.Database.Driver, taskName, offset, limit+1)
 		if err != nil {
 			http.Error(w, "Failed to load history", http.StatusInternalServerError)
 			return

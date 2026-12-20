@@ -4,16 +4,16 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	_ "modernc.org/sqlite"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	_ "modernc.org/sqlite"
 )
 
 // setupTagTestDB creates an in-memory SQLite DB with the tables needed by the
@@ -56,7 +56,7 @@ func setupTagTestDB(t *testing.T) *sql.DB {
 func tagTestAppConfig(t *testing.T, database *sql.DB) {
 	t.Helper()
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 }
 
 func seedAgentTag(t *testing.T, database *sql.DB, agentID, key, value string) {

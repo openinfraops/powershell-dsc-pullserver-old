@@ -12,7 +12,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -99,8 +98,8 @@ func setupMonitoringDB(t *testing.T) *sql.DB {
 
 func setMetricsToken(t *testing.T, token string) {
 	t.Helper()
-	global.AppConfig = &config.AppConfig{WebUI: config.HTTPConfig{MetricsToken: token}}
-	t.Cleanup(func() { global.AppConfig = nil })
+	config.Current = &config.AppConfig{WebUI: config.HTTPConfig{MetricsToken: token}}
+	t.Cleanup(func() { config.Current = nil })
 }
 
 func TestHealthHandler(t *testing.T) {

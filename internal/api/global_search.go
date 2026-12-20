@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
@@ -67,7 +67,7 @@ func GlobalSearchHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		database := dbConn
 
-		isMSSQL := isMSSQLDriver(global.AppConfig.Database.Driver)
+		isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
 		// LIMIT is not valid in T-SQL (MSSQL): we use OFFSET/FETCH.
 		limitClause := "LIMIT ?"
 		if isMSSQL {

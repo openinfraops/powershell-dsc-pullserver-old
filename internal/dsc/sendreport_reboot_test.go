@@ -10,7 +10,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -88,13 +87,13 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 		"loop", "LN", 1, 1)
 
 	oldShared := db.Shared()
-	oldAppConfig := global.AppConfig
+	oldAppConfig := config.Current
 	defer func() {
 		db.SetShared(oldShared)
-		global.AppConfig = oldAppConfig
+		config.Current = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	// ?reboot_pending=true -> pending + loop (both have reboot_pending=1).
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?reboot_pending=true", nil)
@@ -138,13 +137,13 @@ func TestGetAgents_RebootStats(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, quarantined) VALUES (?, ?, ?)`, "q1", "QN", 1)
 
 	oldShared := db.Shared()
-	oldAppConfig := global.AppConfig
+	oldAppConfig := config.Current
 	defer func() {
 		db.SetShared(oldShared)
-		global.AppConfig = oldAppConfig
+		config.Current = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?stats", nil)
 	rec := httptest.NewRecorder()

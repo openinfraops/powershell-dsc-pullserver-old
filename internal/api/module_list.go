@@ -5,10 +5,11 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"log"
 	"net/http"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 func GetModuleVersionHandler(dbConn *sql.DB) http.HandlerFunc {
@@ -28,7 +29,7 @@ func GetModuleVersionHandler(dbConn *sql.DB) http.HandlerFunc {
 		var version string
 		var found bool
 		query := ""
-		if strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "mssql") {
+		if strings.Contains(strings.ToLower(config.Current.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(config.Current.Database.Driver), "mssql") {
 			query = "SELECT TOP 1 version FROM modules WHERE name = ? ORDER BY version DESC"
 		} else {
 			query = "SELECT version FROM modules WHERE name = ? ORDER BY version DESC LIMIT 1"

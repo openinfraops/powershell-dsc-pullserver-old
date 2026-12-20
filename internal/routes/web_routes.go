@@ -2,18 +2,19 @@ package routes
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/middleware"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 	"io/fs"
 	"mime"
 	"net/http"
 	"path"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/middleware"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 )
 
 // init registers the MIME types for the webfont file extensions that Go does
@@ -378,8 +379,8 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	// Per-domain stores (OPT6/F24), built here and injected into the handlers so
 	// they hold no sql.DB handle and never reach for the process-wide pool.
 	driver := ""
-	if global.AppConfig != nil {
-		driver = global.AppConfig.Database.Driver
+	if config.Current != nil {
+		driver = config.Current.Database.Driver
 	}
 	nodeStore := db.NewNodeStore(dbConn, driver)
 	tagStore := db.NewTagStore(dbConn, driver)

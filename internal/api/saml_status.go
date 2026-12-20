@@ -2,13 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"net/http"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // SAMLStatusHandler returns whether SAML is enabled
 func SAMLStatusHandler(w http.ResponseWriter, r *http.Request) {
-	cfg := global.AppConfig
+	cfg := config.Current
 	if cfg == nil {
 		w.WriteHeader(http.StatusInternalServerError)
 		json.NewEncoder(w).Encode(map[string]bool{"enabled": false})

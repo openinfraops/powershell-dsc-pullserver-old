@@ -6,15 +6,16 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io"
 	"io/ioutil"
 	"log"
 	"net/http"
 	"path/filepath"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // Helper: extract module name/version from .psd1
@@ -126,7 +127,7 @@ func (f *moduleUploadFlow) handleZip() bool {
 	if err == nil {
 		user := currentUserEmail(f.r, f.db)
 		// Try to load driver name for audit
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		if driverName != "" {
 			// Insert audit log (uses the same InsertAudit path as the .nupkg case,
 			// so the entry matches the real `audit` table schema).
@@ -278,7 +279,7 @@ func (f *moduleUploadFlow) processNupkg() {
 	// Audit log for nupkg upload
 	user := currentUserEmail(f.r, f.db)
 	// Try to load driver name for audit
-	driverName := global.AppConfig.Database.Driver
+	driverName := config.Current.Database.Driver
 	if driverName != "" {
 		_ = internaldb.InsertAudit(f.db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (nupkg)", name, version), "")
 	}

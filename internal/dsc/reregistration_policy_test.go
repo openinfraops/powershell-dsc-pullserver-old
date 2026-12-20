@@ -18,7 +18,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	_ "modernc.org/sqlite"
@@ -26,7 +25,7 @@ import (
 
 // testutil.SetupReregDB creates an in-memory SQLite DB with the agents (including
 // persistent and reregistration_window_until), dsc_settings and audit tables, and
-// configures global.AppConfig (sqlite driver + DSC registration key).
+// configures config.Current (sqlite driver + DSC registration key).
 func setupReregDB(t *testing.T) *sql.DB {
 	t.Helper()
 	database, err := sql.Open("sqlite", testutil.UniqueMemoryDSN(t))
@@ -119,13 +118,13 @@ func setupReregDB(t *testing.T) *sql.DB {
 		t.Fatalf("seed dsc_settings: %v", err)
 	}
 
-	old := global.AppConfig
-	global.AppConfig = &config.AppConfig{
+	old := config.Current
+	config.Current = &config.AppConfig{
 		Database:      config.DBConfig{Driver: "sqlite"},
 		DSCPullServer: config.HTTPConfig{RegistrationKey: "test-registration-key", EnableClientCertValidation: config.Ptr(false)},
 		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
-	t.Cleanup(func() { global.AppConfig = old })
+	t.Cleanup(func() { config.Current = old })
 	db.SetShared(database)
 	return database
 }

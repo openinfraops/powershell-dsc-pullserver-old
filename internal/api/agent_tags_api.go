@@ -3,12 +3,13 @@ package api
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"io"
 	"net/http"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentTagsListHandler lists all key/value tags of an agent. The store is
@@ -76,14 +77,14 @@ func AgentTagsSetHandler(s *db.TagStore) http.HandlerFunc {
 		// F1 — every tag writer applies the same effects: refresh membership, mark
 		// the config stale, and recompile a node that just left quarantine.
 		applyTagChangeEffects(s, agentId, beforeQuarantined)
-		_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"tag.set", "agent",
 			fmt.Sprintf("Set tag %s=%s on agent %s (previous: %s)", req.Key, req.Value, agentId, prev),
-			prev, req.Value, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			prev, req.Value, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		if req.ConfirmOverlap {
 			auditTagOverlapConfirm(r, database, agentId, req.Key, req.Value)
 		}
-		detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies), "tag.set", before)
+		detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, config.Current.WebUI.TrustedProxies), "tag.set", before)
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -134,11 +135,11 @@ func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).
 			applyTagChangeEffects(s, agentId, beforeQuarantined)
-			_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+			_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 				"tag.delete", "agent",
 				fmt.Sprintf("Delete tag %s=%s on agent %s (previous: %s)", key, value, agentId, prev),
-				prev, "(removed)", auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-			detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies), "tag.delete", before)
+				prev, "(removed)", auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
+			detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, config.Current.WebUI.TrustedProxies), "tag.delete", before)
 		} else {
 			prev := allTagsForAudit(database, agentId)
 			before, _ := s.ResolveAgentGroup(agentId)
@@ -150,11 +151,11 @@ func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).
 			applyTagChangeEffects(s, agentId, beforeQuarantined)
-			_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+			_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 				"tag.delete", "agent",
 				fmt.Sprintf("Delete all tags on agent %s (previous: %s)", agentId, prev),
-				prev, "(removed)", auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-			detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies), "tag.delete", before)
+				prev, "(removed)", auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
+			detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, config.Current.WebUI.TrustedProxies), "tag.delete", before)
 		}
 		w.WriteHeader(http.StatusNoContent)
 	}

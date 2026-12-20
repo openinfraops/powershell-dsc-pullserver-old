@@ -3,17 +3,18 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"golang.org/x/crypto/bcrypt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"golang.org/x/crypto/bcrypt"
 )
 
 // callerUserID resolves the numeric identifier of the current user from the
@@ -169,7 +170,7 @@ func RevokeUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 		}
 		// Bind the revocation timestamp as a parameter; NowValue keeps the
 		// driver's historical on-disk format.
-		_, err := db.Exec("UPDATE user_api_tokens SET is_active=0, revoked_at=? WHERE id=?", internaldb.NowValue(global.AppConfig.Database.Driver), tokenId)
+		_, err := db.Exec("UPDATE user_api_tokens SET is_active=0, revoked_at=? WHERE id=?", internaldb.NowValue(config.Current.Database.Driver), tokenId)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -206,8 +207,8 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		}
 		// Brute-force protection: blocks the IP if too many failures within the window.
 		// Only honors X-Forwarded-For behind a configured proxy (trusted_proxies).
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
-		driverName := global.AppConfig.Database.Driver
+		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
+		driverName := config.Current.Database.Driver
 		if !limiter.LoginAllowed(ip) {
 			w.Header().Set("Retry-After", "900")
 			w.Header().Set("X-RateLimit-Limit", "5")
@@ -259,7 +260,7 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		if err := internaldb.UpdateLastLogon(db, id); err != nil {
 			log.Printf("[LOGIN] Error updating last_logon_date: %v", err)
 		}
-		appCfg := global.AppConfig
+		appCfg := config.Current
 		if appCfg == nil {
 			log.Printf("[REGISTER][CONFIG] Error loading config: %v", err)
 			http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
@@ -374,7 +375,7 @@ func CreateUserHandler(db *sql.DB) http.HandlerFunc {
 		// Audit: user creation is a documented audited event. Record the actor,
 		// the created account and non-secret details — never the password/hash.
 		actorEmail := currentUserEmail(r, db)
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		_ = internaldb.InsertAudit(db, driverName, actorEmail, "create", "user", "Created user: "+req.Email+" (role: "+req.Role+")", r.RemoteAddr)
 		u := schema.User{
 			ID:        id,
@@ -406,7 +407,7 @@ func UpdateUserHandler(db *sql.DB) http.HandlerFunc {
 		// Audit: user update is a documented audited event. Record the actor,
 		// the target account and non-secret details — never the password/hash.
 		actorEmail := currentUserEmail(r, db)
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		_ = internaldb.InsertAudit(db, driverName, actorEmail, "update", "user", "Updated user: "+id+" ("+u.Email+") (role: "+u.Role+")", r.RemoteAddr)
 		json.NewEncoder(w).Encode(u)
 	}
@@ -431,7 +432,7 @@ func DeleteUserHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		// Audit suppression
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		_ = internaldb.InsertAudit(db, driverName, actorEmail, "delete", "user", "Deleted user: "+id+" ("+deletedEmail+")", "")
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -461,7 +462,7 @@ func SetUserActiveHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		// Audit activation/deactivation
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		action := "deactivate"
 		if isActive == 1 {
 			action = "activate"
@@ -504,7 +505,7 @@ func ChangeUserPasswordHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		// Audit password change
-		driverName := global.AppConfig.Database.Driver
+		driverName := config.Current.Database.Driver
 		_ = internaldb.InsertAudit(db, driverName, actorEmail, "update", "user", "Changed password for user: "+targetEmail+" (id="+id+")", "")
 		w.WriteHeader(http.StatusNoContent)
 	}

@@ -9,8 +9,8 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DscSettingsDTO is the JSON body exchanged with the admin API /api/v1/dsc/settings.
@@ -280,7 +280,7 @@ func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current db.Dsc
 // pause/refresh-batch, then encodes the echoed request.
 func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current db.DscSettings, regexVal, nonPersistRegexVal *string, enabling bool) {
 	database := f.db
-	driver := global.AppConfig.Database.Driver
+	driver := config.Current.Database.Driver
 	if err := db.SaveDscSettings(database, driver, db.DscSettings{
 		CertificateRotationEnabled:  req.CertificateRotationEnabled,
 		CertificateRenewalDays:      req.CertificateRenewalDays,
@@ -316,10 +316,10 @@ func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current db.DscSettings, r
 	}
 	_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.enable", "dsc_settings",
 		fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
-		auth.ClientIP(f.r, global.AppConfig.WebUI.TrustedProxies))
+		auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	if !req.QuarantineEnabled && current.QuarantineEnabled {
 		_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.disable", "dsc_settings",
-			"Quarantine switch disabled", auth.ClientIP(f.r, global.AppConfig.WebUI.TrustedProxies))
+			"Quarantine switch disabled", auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// SEC4/F15 â€” a change to the mutable-NameID escape hatch is audited as a
 	// settings update (admin only, enforced at the routing level). Turning it
@@ -327,7 +327,7 @@ func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current db.DscSettings, r
 	if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
 		_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "settings.update", "dsc_settings",
 			fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
-			auth.ClientIP(f.r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// Partie B.2: persist the global pause and the membership refresh batch
 	// directly (they are NOT part of the DscSettings struct/column list, so
@@ -432,8 +432,8 @@ func PersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		if !req.DryRun && applied > 0 {
 			actor := currentUserEmail(r, database)
-			ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
+			ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
 				fmt.Sprintf("Applied persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -505,8 +505,8 @@ func NonPersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		if !req.DryRun && applied > 0 {
 			actor := currentUserEmail(r, database)
-			ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
+			ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
+			_ = db.InsertAudit(database, config.Current.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
 				fmt.Sprintf("Applied non-persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
 		}
 		w.Header().Set("Content-Type", "application/json")

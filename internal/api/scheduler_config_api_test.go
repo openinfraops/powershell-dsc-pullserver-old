@@ -13,7 +13,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -61,15 +60,15 @@ func schedulerConfigDB(t *testing.T) *sql.DB {
 	testutil.MustExec(t, database, `INSERT INTO configuration_repo_settings (id, repository_password) VALUES (1, ?)`, "orig-secret")
 
 	oldShared := db.Shared()
-	oldCfg := global.AppConfig
+	oldCfg := config.Current
 	t.Cleanup(func() {
 		db.SetShared(oldShared)
-		global.AppConfig = oldCfg
+		config.Current = oldCfg
 		db.SetCredentialEncryptionKey(nil)
 	})
 	db.SetShared(database)
 	db.SetCredentialEncryptionKey(testCredKey(t))
-	global.AppConfig = &config.AppConfig{
+	config.Current = &config.AppConfig{
 		Database:      config.DBConfig{Driver: "sqlite"},
 		DSCPullServer: config.HTTPConfig{},
 	}

@@ -13,7 +13,6 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -52,8 +51,8 @@ func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 	db.SetShared(database)
 	t.Cleanup(func() { db.SetShared(prevShared) })
 
-	prevCfg := global.AppConfig
-	global.AppConfig = &config.AppConfig{
+	prevCfg := config.Current
+	config.Current = &config.AppConfig{
 		Database: config.DBConfig{Driver: "sqlite"},
 		DSCPullServer: config.HTTPConfig{
 			EnableReportAutoCleanup:           true,
@@ -65,7 +64,7 @@ func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 			EnableIndexMaintenance:            false,
 		},
 	}
-	t.Cleanup(func() { global.AppConfig = prevCfg })
+	t.Cleanup(func() { config.Current = prevCfg })
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/scheduler/tasks", nil)
 	rec := httptest.NewRecorder()

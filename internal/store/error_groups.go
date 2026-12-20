@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
@@ -26,10 +26,10 @@ const (
 // queries must use "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY" (or "SELECT TOP n")
 // instead.
 func isMSSQL() bool {
-	if global.AppConfig == nil {
+	if config.Current == nil {
 		return false
 	}
-	d := strings.ToLower(global.AppConfig.Database.Driver)
+	d := strings.ToLower(config.Current.Database.Driver)
 	return strings.Contains(d, "mssql") || strings.Contains(d, "sqlserver")
 }
 

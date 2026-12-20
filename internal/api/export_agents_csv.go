@@ -9,7 +9,7 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // ExportAgentsCSVHandler exports the agents (nodes) list as a CSV file.
@@ -64,7 +64,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 		if r.URL.Query().Get("stale") == "true" {
 			staleDays, _ := strconv.Atoi(r.URL.Query().Get("stale_days"))
 			cutoff := staleCutoff(staleDays)
-			if isMSSQLDriver(global.AppConfig.Database.Driver) {
+			if isMSSQLDriver(config.Current.Database.Driver) {
 				q += " AND (last_communication IS NULL OR last_communication < ?)"
 				args = append(args, cutoff)
 			} else {
@@ -76,7 +76,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 		// "At-risk certificates" filter: expired or expiring within X days.
 		if r.URL.Query().Get("cert_at_risk") == "true" {
 			days, _ := strconv.Atoi(r.URL.Query().Get("cert_expiring_days"))
-			clause, cutoff := certAtRiskClause(global.AppConfig.Database.Driver, days)
+			clause, cutoff := certAtRiskClause(config.Current.Database.Driver, days)
 			q += clause
 			args = append(args, cutoff)
 		}

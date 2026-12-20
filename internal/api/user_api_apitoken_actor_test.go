@@ -14,8 +14,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	_ "modernc.org/sqlite"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 )
 
 // newUserActorTestDB creates an in-memory SQLite DB with a `users` table that
@@ -63,9 +61,9 @@ func newUserActorTestDB(t *testing.T) *sql.DB {
 // user-management handlers to resolve the audit driver.
 func setUserActorAppConfig(t *testing.T) {
 	t.Helper()
-	old := global.AppConfig
-	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
-	t.Cleanup(func() { global.AppConfig = old })
+	old := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+	t.Cleanup(func() { config.Current = old })
 }
 
 // seedUserRow inserts a user and returns its id.

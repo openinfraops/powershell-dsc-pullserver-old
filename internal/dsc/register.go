@@ -5,18 +5,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	utils "github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
 	"net/http"
 	"regexp"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	utils "github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // shouldCompileOnEnrollment reports whether a freshly-enrolled node should be
@@ -76,7 +77,7 @@ func (f *registerFlow) readRequest() bool {
 		return false
 	}
 	// Load the config to get the registration key
-	registrationKeyPlain := global.AppConfig.DSCPullServer.RegistrationKey
+	registrationKeyPlain := config.Current.DSCPullServer.RegistrationKey
 	if registrationKeyPlain == "" {
 		logs.WriteLogFile(fmt.Sprintf("[REGISTER][CONFIG] registrationKey missing in config file, server stopped."))
 		http.Error(f.w, "Server configuration error: registrationKey missing", http.StatusInternalServerError)
@@ -551,8 +552,8 @@ func (f *registerFlow) auditAndRespond() {
 // RegisterHandler handles the initial registration (POST /PSDSCPullServer.svc/Nodes)
 func RegisterHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f := &registerFlow{w: w, r: r, database: dbConn, driver: global.AppConfig.Database.Driver}
-		f.ip = auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+		f := &registerFlow{w: w, r: r, database: dbConn, driver: config.Current.Database.Driver}
+		f.ip = auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 		if !f.readRequest() {
 			return
 		}

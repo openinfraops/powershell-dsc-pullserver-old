@@ -10,9 +10,9 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // errorGroupResponse is the JSON payload for a single error group, enriched with
@@ -88,8 +88,8 @@ func errorDetectionParams() db.ErrorDetectionParams {
 		DeploymentWindow: 60 * time.Minute,
 		GracePeriod:      5 * time.Minute,
 	}
-	if global.AppConfig != nil {
-		c := global.AppConfig.DSCPullServer
+	if config.Current != nil {
+		c := config.Current.DSCPullServer
 		if c.ErrorSpikeMinNodes > 0 {
 			p.SpikeMinNodes = c.ErrorSpikeMinNodes
 		}
@@ -257,7 +257,7 @@ func ErrorGroupUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		action := "error_group." + req.Status
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -295,7 +295,7 @@ func ErrorGroupArchiveHandler(dbConn *sql.DB) http.HandlerFunc {
 		if !req.Archived {
 			action = "error_group.unarchive"
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

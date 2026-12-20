@@ -8,7 +8,8 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // maxActiveAPITokensPerUser bounds the number of active API tokens a single
@@ -43,8 +44,8 @@ func StoreAPIToken(db *sql.DB, userId int64, plainToken, label string) error {
 	// The creation timestamp is bound as a parameter (never concatenated);
 	// NowValue keeps the driver's historical on-disk format.
 	driver := "sqlite"
-	if global.AppConfig != nil && global.AppConfig.Database.Driver != "" {
-		driver = global.AppConfig.Database.Driver
+	if config.Current != nil && config.Current.Database.Driver != "" {
+		driver = config.Current.Database.Driver
 	}
 	sha := sha256Hex(plainToken)
 	_, err := db.Exec(`INSERT INTO user_api_tokens (user_id, token_sha256, label, is_active, created_at) VALUES (?, ?, ?, 1, ?)`,

@@ -12,7 +12,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -374,9 +373,9 @@ func (f *samlLoginFlow) issueSession() bool {
 // SAMLLoginHandler handles SAML login, user mapping, and JWT issuance
 func SAMLLoginHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		appCfg := global.AppConfig
+		appCfg := config.Current
 		if appCfg == nil {
-			log.Printf("[REGISTER][CONFIG] Error loading config: global.AppConfig is nil")
+			log.Printf("[REGISTER][CONFIG] Error loading config: config.Current is nil")
 			http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 			return
 		}

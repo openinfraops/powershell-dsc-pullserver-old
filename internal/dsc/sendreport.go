@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
@@ -106,15 +105,15 @@ func (f *sendReportFlow) readRequest() bool {
 // defaults when a knob is not configured (NULL).
 func (f *sendReportFlow) initRuntime() {
 	f.now = time.Now().UTC()
-	if global.AppConfig != nil {
-		f.thr = global.AppConfig.DSCPullServer.RebootLoopThreshold
-		f.win = global.AppConfig.DSCPullServer.RebootLoopWindowMins
+	if config.Current != nil {
+		f.thr = config.Current.DSCPullServer.RebootLoopThreshold
+		f.win = config.Current.DSCPullServer.RebootLoopWindowMins
 	}
 	var driftCfg db.DriftConfig
 	if settings, err := db.GetDscSettings(f.db); err == nil {
 		cfg := config.HTTPConfig{}
-		if global.AppConfig != nil {
-			cfg = global.AppConfig.DSCPullServer
+		if config.Current != nil {
+			cfg = config.Current.DSCPullServer
 		}
 		driftCfg = db.ResolveDriftConfig(settings, cfg)
 	}
@@ -209,7 +208,7 @@ func (f *sendReportFlow) writeReportRow() {
 			string(f.additionalDataJson),
 			f.mofApplied,
 			string(f.reportBody),
-			db.NowValue(global.AppConfig.Database.Driver),
+			db.NowValue(config.Current.Database.Driver),
 		)
 		if err != nil {
 			log.Printf("[SENDREPORT] Error inserting report in database: %v", err)
@@ -225,7 +224,7 @@ func (f *sendReportFlow) writeReportRow() {
 // bound via NowValue (driver-aware format) rather than a DB-local
 // CURRENT_TIMESTAMP.
 func (f *sendReportFlow) touchAgentHeartbeat() {
-	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), f.agentId)
+	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), f.agentId)
 	if err != nil {
 		log.Printf("[SENDREPORT] Error updating last_communication: %v", err)
 		f.txFailed = true
@@ -254,7 +253,7 @@ func (f *sendReportFlow) applyNodeState() {
 		// downstream ring opens.
 		if !f.txFailed && db.RolloutEnabled(f.db) {
 			if checksum := db.ReportChecksum(f.report.StatusData); checksum != "" {
-				if err := db.SetAgentAppliedConfigTx(f.tx, global.AppConfig.Database.Driver, f.agentId, db.AgentConfigName(f.db, f.agentId), checksum); err != nil {
+				if err := db.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, db.AgentConfigName(f.db, f.agentId), checksum); err != nil {
 					log.Printf("[SENDREPORT] Error recording applied config for rollout: %v", err)
 					f.txFailed = true
 				}
@@ -332,9 +331,9 @@ func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
 func applyErrorGroups(tx *sql.Tx, agentId string, report schema.DscReport, now time.Time, reportId int64, driftCfg db.DriftConfig) error {
 	var rules []schema.CategoryRule
 	dailyLimit := 0
-	if global.AppConfig != nil {
-		rules = global.AppConfig.DSCPullServer.ErrorCategories
-		dailyLimit = global.AppConfig.DSCPullServer.ErrorFingerprintDailyLimit
+	if config.Current != nil {
+		rules = config.Current.DSCPullServer.ErrorCategories
+		dailyLimit = config.Current.DSCPullServer.ErrorFingerprintDailyLimit
 	}
 	if err := db.ApplyErrorGroupsTx(tx, db.ErrorGroupWriteInput{
 		AgentID:    agentId,

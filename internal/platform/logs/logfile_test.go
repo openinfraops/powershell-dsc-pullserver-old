@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 )
 
 func TestClassifyMessage(t *testing.T) {
@@ -88,9 +87,9 @@ func TestCategoryLogPathDistinct(t *testing.T) {
 }
 
 func TestWriteLogFileWritesCategoryFile(t *testing.T) {
-	prev := global.AppConfig
-	global.AppConfig = &config.AppConfig{}
-	t.Cleanup(func() { global.AppConfig = prev })
+	prev := config.Current
+	config.Current = &config.AppConfig{}
+	t.Cleanup(func() { config.Current = prev })
 
 	const msg = "INFO [HTTP] GET /web/ 200"
 	if err := WriteLogFile(msg); err != nil {
@@ -128,9 +127,9 @@ func TestWriteLogFileWritesCategoryFile(t *testing.T) {
 // to the dsc category, and not to the UI one (regression: the generic "[HTTP]"
 // marker misclassified it as UI).
 func TestWriteLogFileCategoryRoutesDSC(t *testing.T) {
-	prev := global.AppConfig
-	global.AppConfig = &config.AppConfig{}
-	t.Cleanup(func() { global.AppConfig = prev })
+	prev := config.Current
+	config.Current = &config.AppConfig{}
+	t.Cleanup(func() { config.Current = prev })
 
 	const msg = "INFO [HTTP] POST /PSDSCPullServer.svc/Nodes(AgentId='946D6360-05A4-11F1-872F-005056B8707A')/SendReport 10.2.36.168:58687 200"
 	if err := WriteLogFileCategory(msg, CategoryDSC); err != nil {
@@ -197,9 +196,9 @@ func TestIsErrorLevelMessage(t *testing.T) {
 // TestWriteLogFileWritesErrorFile checks that an error-level message is mirrored
 // to dsc-pull-server-error.log.
 func TestWriteLogFileWritesErrorFile(t *testing.T) {
-	prev := global.AppConfig
-	global.AppConfig = &config.AppConfig{}
-	t.Cleanup(func() { global.AppConfig = prev })
+	prev := config.Current
+	config.Current = &config.AppConfig{}
+	t.Cleanup(func() { config.Current = prev })
 
 	const msg = "[API][DB] Failed to trash agent 09B8DF8D: scan error"
 	if err := WriteLogFile(msg); err != nil {
@@ -223,9 +222,9 @@ func TestWriteLogFileWritesErrorFile(t *testing.T) {
 // handlers for console-only messages) is routed into the error log via
 // RedirectStdLog.
 func TestStdLogRedirectRoutesErrors(t *testing.T) {
-	prev := global.AppConfig
-	global.AppConfig = &config.AppConfig{}
-	t.Cleanup(func() { global.AppConfig = prev })
+	prev := config.Current
+	config.Current = &config.AppConfig{}
+	t.Cleanup(func() { config.Current = prev })
 
 	// Save the original output/flags so other tests are unaffected.
 	origOut := log.Writer()

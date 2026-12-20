@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -33,7 +33,7 @@ func setupF31DB(t *testing.T) (*sql.DB, string) {
 		}
 	}
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	token := testutil.SeedAPIToken(t, database, "admin")
 	return database, token
 }

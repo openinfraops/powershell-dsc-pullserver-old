@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
@@ -903,8 +903,8 @@ func bumpConfigRevisionTx(tx *sql.Tx) (int64, error) {
 // interval is used, giving a 2-minute bound.
 func rolloutGateStaleBound() time.Duration {
 	intervalMin := 1
-	if global.AppConfig != nil && global.AppConfig.DSCPullServer.RolloutMonitorIntervalMins > 0 {
-		intervalMin = global.AppConfig.DSCPullServer.RolloutMonitorIntervalMins
+	if config.Current != nil && config.Current.DSCPullServer.RolloutMonitorIntervalMins > 0 {
+		intervalMin = config.Current.DSCPullServer.RolloutMonitorIntervalMins
 	}
 	bound := time.Duration(intervalMin) * 2 * time.Minute
 	const hardMax = 120 * time.Minute
@@ -1040,8 +1040,8 @@ func pullOrphanGate(database *sql.DB) (GateDecision, error) {
 // at promotion_percent).
 func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateDecision, error) {
 	driver := ""
-	if global.AppConfig != nil {
-		driver = global.AppConfig.Database.Driver
+	if config.Current != nil {
+		driver = config.Current.Database.Driver
 	}
 	return evaluateGroupGateMemo(database, driver, groupID, groupName, map[int64]GateDecision{})
 }

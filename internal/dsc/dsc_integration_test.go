@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"log"
 	"net/http"
 	"net/http/httptest"
@@ -20,10 +19,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 const (
@@ -86,13 +87,13 @@ func setupDSCIntegrationDB(t *testing.T) *sql.DB {
 
 // injectDSCShared completes testutil.InjectShared with the fields required by the
 // registration handler: the SQL driver (to pick the SQLite INSERT branch) and the
-// registration key. The cleanup (restoring db.Shared and global.AppConfig) is
+// registration key. The cleanup (restoring db.Shared and config.Current) is
 // handled by testutil.InjectShared in t.Cleanup.
 func injectDSCShared(t *testing.T, database *sql.DB, driver, registrationKey string, enableCertValidation bool) {
 	t.Helper()
 	testutil.InjectShared(t, database, enableCertValidation)
-	global.AppConfig.Database.Driver = driver
-	global.AppConfig.DSCPullServer.RegistrationKey = registrationKey
+	config.Current.Database.Driver = driver
+	config.Current.DSCPullServer.RegistrationKey = registrationKey
 }
 
 // thumbprintOf computes the SHA-1 thumbprint (lowercase hex) of a client cert,

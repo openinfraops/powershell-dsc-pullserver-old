@@ -6,14 +6,15 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"encoding/hex"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupSoftDeleteTestDB wires an in-memory SQLite DB with the agents table and
@@ -26,7 +27,7 @@ func setupSoftDeleteTestDB(t *testing.T, enableCertValidation bool) *sql.DB {
 		t.Fatalf("ensure security notifications schema: %v", err)
 	}
 	testutil.InjectShared(t, database, enableCertValidation)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	return database
 }
 

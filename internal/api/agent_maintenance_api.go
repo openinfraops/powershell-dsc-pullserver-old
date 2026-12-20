@@ -8,9 +8,9 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // SetAgentMaintenanceHandler enters or exits maintenance for a node.
@@ -64,7 +64,7 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 		var prevReason, prevSince *string
 		_ = database.QueryRow(`SELECT maintenance, maintenance_reason, maintenance_since FROM agents WHERE agent_id = ?`, agentId).Scan(&wasMaintenance, &prevReason, &prevSince)
 
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		if err := db.SetAgentMaintenance(database, driver, agentId, req.Maintenance, req.Reason); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][MAINTENANCE] Error setting maintenance on %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
@@ -72,7 +72,7 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 		action := "agent.maintenance.enter"
 		if !req.Maintenance {
 			action = "agent.maintenance.exit"

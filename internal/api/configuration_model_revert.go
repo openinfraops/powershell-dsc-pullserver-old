@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ConfigurationModelRevertHandler replaces the active configuration with an
@@ -59,7 +59,7 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Identify the current active version (name == base, original_name == base).
 		var activeID int64
 		var lookupErr error
-		if isMSSQLDriver(global.AppConfig.Database.Driver) {
+		if isMSSQLDriver(config.Current.Database.Driver) {
 			lookupErr = dbConn.QueryRow("SELECT TOP 1 id FROM configuration_model WHERE original_name = ? AND name = ? ORDER BY upload_date DESC", base, base).Scan(&activeID)
 		} else {
 			lookupErr = dbConn.QueryRow("SELECT id FROM configuration_model WHERE original_name = ? AND name = ? ORDER BY upload_date DESC LIMIT 1", base, base).Scan(&activeID)
@@ -96,10 +96,10 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 		// 4. Audit (gap #7 of #95): record the active version that was replaced
 		// (before) and the version promoted to active (after).
 		uploadedBy := currentUserEmail(r, dbConn)
-		_ = db.InsertAuditBeforeAfter(dbConn, global.AppConfig.Database.Driver, uploadedBy, "revert", "configuration_model",
+		_ = db.InsertAuditBeforeAfter(dbConn, config.Current.Database.Driver, uploadedBy, "revert", "configuration_model",
 			"Reverted configuration to version: "+base,
 			strconv.FormatInt(activeID, 10), strconv.FormatInt(id, 10),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusOK)

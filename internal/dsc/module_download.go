@@ -3,12 +3,13 @@ package dsc
 import (
 	"database/sql"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"log"
 	"net/http"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -88,10 +89,10 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 		if actor == "" {
 			actor = "node"
 		}
-		if global.AppConfig != nil {
-			_ = internaldb.InsertAudit(db, global.AppConfig.Database.Driver, actor, "module.download", "module",
+		if config.Current != nil {
+			_ = internaldb.InsertAudit(db, config.Current.Database.Driver, actor, "module.download", "module",
 				fmt.Sprintf("Module downloaded: %s v%s (checksum=%s)", name, version, checksum),
-				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+				auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		}
 
 		w.Header().Set("Checksum", dbChecksum)

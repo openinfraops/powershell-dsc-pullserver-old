@@ -8,11 +8,11 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // pullInputs is the per-pull state resolved once by resolvePullInputs (OPT2/F17):
@@ -94,9 +94,9 @@ func resolvePullInputs(w http.ResponseWriter, r *http.Request, database *sql.DB,
 // unchanged.
 func writeFrozenOK(w http.ResponseWriter, database *sql.DB, agentId string, configNames []string, refreshState bool) {
 	if refreshState {
-		_, _ = database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), agentId)
+		_, _ = database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), agentId)
 	} else {
-		_, _ = database.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), agentId)
+		_, _ = database.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), agentId)
 	}
 	details := make([]schema.DscActionDetail, 0, len(configNames))
 	for _, name := range configNames {
@@ -158,7 +158,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 			} else {
 				hash := sha256SumHex(mofBytes)
 				logs.Debugf("[GETDSCACTION-NODE] Config=%s, Hash sent=%s, Hash computed=%s", logs.SanitizeLogMessage(configName), logs.SanitizeLogMessage(cs.Checksum), hash)
-				_, err := database.Exec("UPDATE configuration_model SET last_usage = ? WHERE LOWER(name) = LOWER(?)", db.NowValue(global.AppConfig.Database.Driver), configName)
+				_, err := database.Exec("UPDATE configuration_model SET last_usage = ? WHERE LOWER(name) = LOWER(?)", db.NowValue(config.Current.Database.Driver), configName)
 				logs.Debugf("[GETDSCACTION-NODE] Updating last_usage for configName='%s', err=%v", logs.SanitizeLogMessage(configName), err)
 				// Progressive rollout: record the configuration version we served
 				// to this node (the optimistic "in flight" value).
@@ -182,7 +182,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 		nodeStatus = "OK"
 		// Update the heartbeat unconditionally, but only promote the state to 'OK'
 		// when the node is not already carrying a report-derived outcome.
-		_, err := database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), agentId)
+		_, err := database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), agentId)
 		if err != nil {
 			log.Printf("[GETDSCACTION-NODE] Error updating last_communication state OK: %v", err)
 		}

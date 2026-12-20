@@ -8,10 +8,10 @@ import (
 	"strconv"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -91,10 +91,10 @@ func assertTagOverlapForAgent(w http.ResponseWriter, database *sql.DB, agentID, 
 // auditTagOverlapConfirm writes the SEC2/F31 confirmation audit when an admin
 // deliberately accepted a tag overlap.
 func auditTagOverlapConfirm(r *http.Request, database *sql.DB, agentID, key, value string) {
-	_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+	_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 		"tag.overlap.confirm", "agent",
 		fmt.Sprintf("Admin confirmed an overlapping tag %s=%s on agent %s", key, value, agentID),
-		auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 }
 
 // ---------------------------------------------------------------------------
@@ -196,10 +196,10 @@ func applyGroupChangeWithMovePreview(w http.ResponseWriter, r *http.Request, dat
 		return false
 	}
 	if left > 0 {
-		_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			action, "group",
 			fmt.Sprintf("%s: %d node(s) left a ring, %d entered one", detail, left, entered),
-			strconv.FormatInt(int64(left), 10), strconv.FormatInt(int64(entered), 10), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			strconv.FormatInt(int64(left), 10), strconv.FormatInt(int64(entered), 10), auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 	}
 	return true
 }

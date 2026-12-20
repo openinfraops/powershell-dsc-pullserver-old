@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
@@ -45,10 +45,10 @@ func MetricsHandler(dbConn *sql.DB) http.Handler {
 
 // metricsToken reads the configured metrics token (web_ui.metrics_token).
 func metricsToken() string {
-	if global.AppConfig == nil {
+	if config.Current == nil {
 		return ""
 	}
-	return global.AppConfig.WebUI.MetricsToken
+	return config.Current.WebUI.MetricsToken
 }
 
 // validMetricsToken reports whether the request presents a token accepted by
@@ -430,10 +430,10 @@ func parseDBTimestamp(s *string) (int64, bool) {
 // loadWebTLSCertificate parses the configured web server certificate file and
 // returns the leaf certificate, or (nil, nil) when no certificate is configured.
 func loadWebTLSCertificate() (*x509.Certificate, error) {
-	if global.AppConfig == nil {
+	if config.Current == nil {
 		return nil, nil
 	}
-	certFile := strings.TrimSpace(global.AppConfig.WebUI.CertFile)
+	certFile := strings.TrimSpace(config.Current.WebUI.CertFile)
 	if certFile == "" {
 		return nil, nil
 	}

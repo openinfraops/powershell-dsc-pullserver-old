@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
@@ -73,7 +72,7 @@ func (r SchedulerRecorder) CompleteRun(taskName, status, message string, finishe
 // disabled: they remain registered in scheduler_tasks (the Scheduler page shows
 // them as inactive) but do not run.
 func BuildScheduledTasks(dbConn *sql.DB, repoSettings db.ConfigurationRepoSettings) []service.ScheduledTask {
-	cfg := global.AppConfig.DSCPullServer
+	cfg := config.Current.DSCPullServer
 	return []service.ScheduledTask{
 		reportCleanupTask(cfg),
 		agentPurgeTask(cfg),
@@ -506,8 +505,8 @@ func configurationRepoSyncTask(repoSettings db.ConfigurationRepoSettings) servic
 		PowerShellExecutable:        repoSettings.PowerShellExecutable,
 		RepositoryUsername:          repoSettings.RepositoryUsername,
 		RepositoryPassword:          repoSettings.RepositoryPassword,
-		SecretCertificateFile:       global.SecretCertFile(),
-		SecretCertificateThumbprint: global.SecretCertThumbprint(),
+		SecretCertificateFile:       config.SecretCertFile(),
+		SecretCertificateThumbprint: config.SecretCertThumbprint(),
 	}
 	if repoSettings.Enabled {
 		logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Enabled: interval=%d minute(s)", interval/time.Minute))

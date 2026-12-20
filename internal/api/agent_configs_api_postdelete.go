@@ -4,10 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentConfigsAPIHandlerPostDelete handles POST (add) and DELETE (remove) on /api/v1/agents/{id}/configs. The pool is injected at route registration (OPT6/F24).
@@ -35,9 +36,9 @@ func AgentConfigsAPIHandlerPostDelete(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		driver := global.AppConfig.Database.Driver
+		driver := config.Current.Database.Driver
 		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 
 		switch r.Method {
 		case http.MethodPost, http.MethodDelete:

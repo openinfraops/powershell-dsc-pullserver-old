@@ -3,7 +3,7 @@ package db
 import (
 	"database/sql"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
@@ -22,8 +22,8 @@ type NodeStore struct {
 // configured driver (or to the sqlite-compatible path when no configuration is
 // loaded, which is the case in unit tests whose schema is sqlite).
 func NewNodeStore(dbConn *sql.DB, driver string) *NodeStore {
-	if driver == "" && global.AppConfig != nil {
-		driver = global.AppConfig.Database.Driver
+	if driver == "" && config.Current != nil {
+		driver = config.Current.Database.Driver
 	}
 	return &NodeStore{db: dbConn, driver: driver}
 }

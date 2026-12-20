@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -33,9 +33,9 @@ func TestRegisterHandler_CannotSetEnvironmentTag(t *testing.T) {
 		}
 	}
 	testutil.InjectShared(t, database, false)
-	global.AppConfig.Database.Driver = "sqlite"
+	config.Current.Database.Driver = "sqlite"
 	const regKey = "test-registration-key"
-	global.AppConfig.DSCPullServer.RegistrationKey = regKey
+	config.Current.DSCPullServer.RegistrationKey = regKey
 
 	const agentID = "11111111-2222-3333-4444-555555555555"
 	// The body contains a Tags field (environment=prod) that a node could try to

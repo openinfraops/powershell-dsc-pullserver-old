@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 	"strings"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // WebJWTAuthMiddleware protects the web routes by checking the 'token' (JWT) cookie
@@ -35,7 +36,7 @@ func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 			return
 		}
 		// 3. Validates the JWT and extracts the claims
-		appCfg := global.AppConfig
+		appCfg := config.Current
 		if appCfg == nil {
 			http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 			return

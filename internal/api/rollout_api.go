@@ -7,9 +7,9 @@ import (
 	"strconv"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -141,9 +141,9 @@ func RolloutPauseHandler(s *db.RolloutStore) http.HandlerFunc {
 		if !req.Paused {
 			action = "rollout.resume"
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, action, "deployment",
+		_ = db.InsertAudit(database, config.Current.Database.Driver, actor, action, "deployment",
 			fmt.Sprintf("Global rollout pause set to %v", req.Paused),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"paused": req.Paused})
 	}
 }
@@ -344,9 +344,9 @@ func RolloutPolicyHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, "Failed to save policy: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.policy.update", "group", fmt.Sprintf("Updated rollout policy for ring id=%d (mode=%s, promotion=%.0f%%, empty_dependency=%s)", id, policy.PromotionMode, policy.PromotionPercent, policy.EmptyDependency),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"status": "updated"})
 	}
 }
@@ -396,9 +396,9 @@ func RolloutDependencyAddHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.dependency.add", "group", fmt.Sprintf("Ring id=%d now depends on ring id=%d", id, req.DependsOn),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"status": "added"})
 	}
 }
@@ -425,9 +425,9 @@ func RolloutDependencyRemoveHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.dependency.remove", "group", fmt.Sprintf("Ring id=%d no longer depends on ring id=%d", id, depID),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

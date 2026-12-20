@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentDTRow is the row returned to DataTable for the Nodes page (without the
@@ -209,7 +209,7 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 	// "At-risk certificates" filter: expired or expiring within X days.
 	if f.r.URL.Query().Get("cert_at_risk") == "true" {
 		days, _ := strconv.Atoi(f.r.URL.Query().Get("cert_expiring_days"))
-		clause, cutoff := certAtRiskClause(global.AppConfig.Database.Driver, days)
+		clause, cutoff := certAtRiskClause(config.Current.Database.Driver, days)
 		f.where += clause
 		f.args = append(f.args, cutoff)
 	}
@@ -373,7 +373,7 @@ func ListAgentsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		f := &agentsDataTableFlow{w: w, r: r, db: dbConn, isMSSQL: isMSSQLDriver(global.AppConfig.Database.Driver)}
+		f := &agentsDataTableFlow{w: w, r: r, db: dbConn, isMSSQL: isMSSQLDriver(config.Current.Database.Driver)}
 		f.parseParams()
 		if !f.buildFilter() {
 			return

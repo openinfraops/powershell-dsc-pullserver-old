@@ -15,7 +15,6 @@ import (
 	samlsp "github.com/crewjam/saml/samlsp"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
@@ -91,11 +90,11 @@ func newSAMLLoginTestDB(t *testing.T) *sql.DB {
 }
 
 // samlTestConfig configures a minimal SAML mapping and injects it into
-// global.AppConfig so the handler can read it.
+// config.Current so the handler can read it.
 func samlTestConfig(t *testing.T) {
 	t.Helper()
-	old := global.AppConfig
-	global.AppConfig = &config.AppConfig{
+	old := config.Current
+	config.Current = &config.AppConfig{
 		Database: config.DBConfig{Driver: "sqlite"},
 		SAML: config.SAMLConfig{
 			Enabled: true,
@@ -114,7 +113,7 @@ func samlTestConfig(t *testing.T) {
 	}
 	auth.SetSamlIdPIssuer(testSamlIdPIssuer)
 	t.Cleanup(func() {
-		global.AppConfig = old
+		config.Current = old
 		// Do not leak the test IdP issuer into other tests.
 		auth.SetSamlIdPIssuer("")
 	})
@@ -226,7 +225,7 @@ func TestSAMLLogin_EmailIsMutableProfileData(t *testing.T) {
 func TestSAMLLogin_RefusesWhenDisabledAtRuntime(t *testing.T) {
 	samlTestConfig(t)
 	// Simulate the runtime disablement: the live config has SAML disabled.
-	global.AppConfig.SAML.Enabled = false
+	config.Current.SAML.Enabled = false
 	database := newSAMLLoginTestDB(t)
 
 	rr := runSAMLLogin(t, database, "user@example.test", "dsc-user")
@@ -288,7 +287,7 @@ func TestSAMLLogin_DeniesLegacyBindinglessAccount(t *testing.T) {
 // of failing closed. The switch MUST be audited.
 func TestSAMLLogin_LaxModeAutoSwitchesEligibleAccount(t *testing.T) {
 	samlTestConfig(t)
-	global.AppConfig.SAML.LaxMode = true
+	config.Current.SAML.LaxMode = true
 	database := newSAMLLoginTestDB(t)
 
 	if _, err := database.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source) VALUES (?, ?, ?, '', 'user', 'saml')`,
@@ -334,7 +333,7 @@ func TestSAMLLogin_LaxModeAutoSwitchesEligibleAccount(t *testing.T) {
 // same e-mail (that would re-open the mutable-email binding / account takeover).
 func TestSAMLLogin_LaxModeNeverSwitchesStableBoundAccount(t *testing.T) {
 	samlTestConfig(t)
-	global.AppConfig.SAML.LaxMode = true
+	config.Current.SAML.LaxMode = true
 	database := newSAMLLoginTestDB(t)
 
 	// Account A bound to a stable identity.
@@ -623,7 +622,7 @@ func TestSAMLLogin_RejectsTransientNameID(t *testing.T) {
 func TestSAMLLogin_DeniesTransientBoundAccount(t *testing.T) {
 	samlTestConfig(t)
 	// The operator configures a stable identity claim (Azure objectidentifier).
-	global.AppConfig.SAML.UserMapping.Subject = "http://schemas.microsoft.com/identity/claims/objectidentifier"
+	config.Current.SAML.UserMapping.Subject = "http://schemas.microsoft.com/identity/claims/objectidentifier"
 	database := newSAMLLoginTestDB(t)
 
 	// Seed: a SAML account previously bound to a transient NameID.
@@ -681,7 +680,7 @@ func TestSAMLLogin_DeniesTransientBoundAccount(t *testing.T) {
 // stable account is untouched.
 func TestSAMLLogin_SubjectClaimDoesNotHijackStableBoundAccount(t *testing.T) {
 	samlTestConfig(t)
-	global.AppConfig.SAML.UserMapping.Subject = "http://schemas.microsoft.com/identity/claims/objectidentifier"
+	config.Current.SAML.UserMapping.Subject = "http://schemas.microsoft.com/identity/claims/objectidentifier"
 	database := newSAMLLoginTestDB(t)
 
 	// Victim account bound to a stable (persistent) identity.

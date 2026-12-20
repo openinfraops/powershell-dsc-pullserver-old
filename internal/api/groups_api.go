@@ -8,10 +8,10 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -122,9 +122,9 @@ func GroupSyncHandler(s *db.GroupStore) http.HandlerFunc {
 			// the node re-pulls on its next cycle regardless).
 			TriggerNodeRecompileAsync(s.DB(), m.AgentID, m.NodeName)
 		}
-		_ = db.InsertAudit(s.DB(), global.AppConfig.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.sync", "group", fmt.Sprintf("Requested configuration refresh for %d member nodes of group id=%d", len(members), id),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"synced": len(members)})
 	}
 }
@@ -158,9 +158,9 @@ func GroupCreateHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(s.DB(), global.AppConfig.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.create", "group", fmt.Sprintf("Created group %s (id=%d)", req.Name, id),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"id": id})
 	}
 }
@@ -217,9 +217,9 @@ func GroupUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 		if !applied {
 			return
 		}
-		_ = db.InsertAudit(s.DB(), global.AppConfig.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.update", "group", fmt.Sprintf("Updated group %s (id=%d)", req.Name, id),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -252,9 +252,9 @@ func GroupDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(s.DB(), global.AppConfig.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.delete", "group", fmt.Sprintf("Deleted group %s (id=%d)", g.Name, id),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -375,9 +375,9 @@ func GroupRuleCreateHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.create", "group", fmt.Sprintf("Created rule id=%d for group id=%d", ruleID, id),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		resp := map[string]interface{}{"id": ruleID}
 		warnEmptyRule(s, r, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Enabled, resp)
 		writeJSON(w, resp)
@@ -447,9 +447,9 @@ func GroupRuleUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 		if !applied {
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.update", "group", fmt.Sprintf("Updated rule id=%d", ruleID),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		warnEmptyRule(s, r, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Enabled, nil)
 		w.WriteHeader(http.StatusNoContent)
 	}
@@ -474,9 +474,9 @@ func GroupRuleDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.delete", "group", fmt.Sprintf("Deleted rule id=%d", ruleID),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -536,7 +536,7 @@ func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
 		}
 
 		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 		before, _ := s.ResolveAgentGroup(agentID)
 
 		if req.GroupID == nil || *req.GroupID == 0 {
@@ -545,7 +545,7 @@ func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor,
+			_ = db.InsertAudit(database, config.Current.Database.Driver, actor,
 				"group.force.clear", "agent", fmt.Sprintf("Cleared forced group on agent %s", agentID), ip)
 		} else {
 			// R3 — forcing a node into a ring (out of quarantine / out of the auto
@@ -564,7 +564,7 @@ func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor,
+			_ = db.InsertAudit(database, config.Current.Database.Driver, actor,
 				"group.force.set", "agent", fmt.Sprintf("Forced agent %s into group id=%d (%s)", agentID, *req.GroupID, req.Reason), ip)
 		}
 		// Capture a group move (in/out of a group) following the force change.

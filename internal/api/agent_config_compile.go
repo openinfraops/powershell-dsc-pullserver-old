@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // compileNodeConfig compiles a node's configuration from the configuration
@@ -48,8 +48,8 @@ func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
 		PowerShellExecutable:        repoSettings.PowerShellExecutable,
 		RepositoryUsername:          repoSettings.RepositoryUsername,
 		RepositoryPassword:          repoSettings.RepositoryPassword,
-		SecretCertificateFile:       global.SecretCertFile(),
-		SecretCertificateThumbprint: global.SecretCertThumbprint(),
+		SecretCertificateFile:       config.SecretCertFile(),
+		SecretCertificateThumbprint: config.SecretCertThumbprint(),
 	}
 	// Node's CURRENT certificate (DER base64) used to encrypt the MOF
 	// credentials. Empty if unavailable/stale (the compiler will then inject

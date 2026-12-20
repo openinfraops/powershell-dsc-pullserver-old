@@ -3,10 +3,11 @@ package auth
 import (
 	"database/sql"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -59,7 +60,7 @@ func IsAdmin(r *http.Request, dbConn *sql.DB) bool {
 		}
 	}
 
-	appCfg := global.AppConfig
+	appCfg := config.Current
 	if appCfg == nil {
 		return false
 	}
