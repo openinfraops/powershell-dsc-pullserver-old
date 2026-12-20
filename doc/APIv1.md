@@ -271,6 +271,57 @@ are readable by **any authenticated user**; every mutating endpoint is
 
 ---
 
+## Groups (deployment rings)
+
+Deployment groups (rings) are created and managed here. Every endpoint in this
+section is **admin only**. For the full operator guide (membership, gates,
+quarantine, dependencies, matching priority) see
+[dscpull/rollout.md](dscpull/rollout.md).
+
+### `GET` / `POST` `/api/v1/groups`
+- `GET`: list all groups, ordered by `position`.
+- `POST`: create a group. Body: `{ "name": string, "position": int|null }`. The
+  name must be unique; an empty/duplicate name is rejected with `400`.
+
+### `GET` / `PUT` / `DELETE` `/api/v1/groups/{id}`
+- `GET`: read a group and its policy.
+- `PUT`: update the group (`name`, `position`).
+- `DELETE`: delete the group. A group with nodes or rules is refused.
+
+### `GET` / `POST` `/api/v1/groups/{id}/rules` — `PUT` / `DELETE` `/api/v1/groups/rules/{ruleId}`
+Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
+`tag_value`, `name_pattern`, `priority` and `enabled`. `match_on=name` is refused
+(a node declares its own name, so a name alone is not trustable).
+
+### `GET` `/api/v1/groups/{id}/members`
+- The active members of a group (id, name, last communication).
+
+### `GET` `/api/v1/groups/orphaned` — `GET` `/api/v1/groups/orphaned/members`
+- The built-in **Orphaned** ring (id `0`) and its members: a node that is tagged
+  but matches no rule, served last.
+
+### `POST` `/api/v1/groups/{id}/sync`
+- Recomputes the group's membership, marks each member for recompilation and
+  starts the compilation in the background.
+
+### `GET` `/api/v1/groups/overlaps`  (new in 2.0.0)
+- Lists rings whose matching priority can overlap, flagging a ring whose winner is
+  upstream of another matched ring (`group_overlap.high`). This surfaces when two
+  rules match the same node; the node lands in the ring with the lowest
+  `position`, then the lowest rule `priority`, then the lowest rule `id`.
+
+### `GET` / `PUT` `/api/v1/agents/{id}/group`
+- Read / force a node's group. `PUT` body `{ "group_id": int|null, "reason": string }`
+  — `reason` is mandatory; `group_id: null` returns the node to rule-based
+  membership (audited `group.force.set` / `group.force.clear`).
+
+### `PUT` `/api/v1/rollout/pause`
+- **Admin only.** Global pause. Body `{ "paused": boolean }`. Stops all rings and
+  Orphaned cleanly without opening any gate (audited `rollout.pause` /
+  `rollout.resume`).
+
+---
+
 ## Audit
 
 > For the full description of the audit feature — audited events, stored fields,
