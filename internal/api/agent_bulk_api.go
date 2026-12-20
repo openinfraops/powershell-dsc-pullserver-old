@@ -9,6 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -92,7 +93,7 @@ func BulkAgentsRecompileHandler(s *store.NodeStore) http.HandlerFunc {
 				errs = append(errs, id+": agent not found")
 				continue
 			}
-			TriggerNodeRecompileAsync(s.DB(), id, nodeName)
+			dsc.TriggerNodeRecompileAsync(s.DB(), id, nodeName)
 			processed++
 		}
 		writeBulkResult(w, processed, failed, errs)
@@ -169,7 +170,7 @@ func BulkAgentsRestoreHandler(s *store.NodeStore) http.HandlerFunc {
 			// On return from trash, the configuration must be recalculated.
 			_ = s.MarkAgentNeedsRecompile(id)
 			nodeName, _, _ := s.NodeName(id)
-			TriggerNodeRecompileAsync(s.DB(), id, nodeName)
+			dsc.TriggerNodeRecompileAsync(s.DB(), id, nodeName)
 			_ = store.InsertAudit(s.DB(), driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
 			processed++
 		}
@@ -216,7 +217,7 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 		processed, failed := 0, 0
 		errs := []string{}
 		changes := []string{}
-		released := []recompileTarget{}
+		released := []dsc.RecompileTarget{}
 		for _, id := range req.AgentIDs {
 			prev := tagValuesForAudit(s.DB(), id, req.Key)
 			wasQuarantined := s.IsAgentQuarantined(id)
@@ -232,7 +233,7 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 			refreshAgentAfterTagWrite(s, id)
 			if wasQuarantined && !s.IsAgentQuarantined(id) {
 				nodeName, _, _ := s.NodeName(id)
-				released = append(released, recompileTarget{agentID: id, nodeName: nodeName})
+				released = append(released, dsc.RecompileTarget{AgentID: id, NodeName: nodeName})
 			}
 			changes = append(changes, id+"{"+prev+"->"+req.Value+"}")
 			processed++
@@ -240,7 +241,7 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 		if len(released) > 0 {
 			// Coalesce: one background goroutine compiles every node that left
 			// quarantine, instead of firing one goroutine per node (F1).
-			triggerNodeRecompilesAsync(s.DB(), released)
+			dsc.TriggerNodeRecompilesAsync(s.DB(), released)
 		}
 		if processed > 0 {
 			_ = store.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -348,7 +349,7 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId)
 		var nodeName string
 		_ = dbConn.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName)
-		TriggerNodeRecompileAsync(dbConn, agentId, nodeName)
+		dsc.TriggerNodeRecompileAsync(dbConn, agentId, nodeName)
 
 		deletedBy := currentUserEmail(r, dbConn)
 		_ = store.InsertAudit(dbConn, config.Current.Database.Driver, deletedBy, "restore", "agent", "Restored agent from trash: "+agentId, "")

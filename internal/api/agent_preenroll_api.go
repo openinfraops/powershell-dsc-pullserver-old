@@ -11,6 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
@@ -121,7 +122,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		// Initial compilation: async (the node will only register much later),
 		// the config will be ready before the agent's first pull.
-		TriggerNodeRecompileAsync(database, tempAgentId, req.NodeName)
+		dsc.TriggerNodeRecompileAsync(database, tempAgentId, req.NodeName)
 
 		agent := schema.Agent{
 			AgentId:           tempAgentId,

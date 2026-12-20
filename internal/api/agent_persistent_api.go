@@ -10,6 +10,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -121,7 +122,7 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		var nodeName string
 		_ = database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName)
-		TriggerNodeRecompileAsync(database, agentId, nodeName)
+		dsc.TriggerNodeRecompileAsync(database, agentId, nodeName)
 
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)

@@ -4,15 +4,13 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"strings"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"log/slog"
+	"net/http"
+	"strings"
 )
 
 // ConfigurationContentHandler handles GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent
@@ -111,7 +109,7 @@ func ConfigurationContentHandler(s *store.NodeStore, w http.ResponseWriter, r *h
 	checksum := hex.EncodeToString(hash[:])
 	// Audit the MOF download by the node (gap #3 of #95): record who pulled
 	// what configuration and when.
-	_ = store.InsertAudit(dbConn, config.Current.Database.Driver, api.NodeActor(agentId), "configuration.download", "configuration_model",
+	_ = store.InsertAudit(dbConn, config.Current.Database.Driver, NodeActor(agentId), "configuration.download", "configuration_model",
 		fmt.Sprintf("Configuration (MOF) downloaded by node: config_name=%s checksum=%s", configName, checksum),
 		auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 	// Notify the node, if applicable, that its certificate is within the renewal

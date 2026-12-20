@@ -3,11 +3,9 @@ package dsc
 import (
 	"database/sql"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"log/slog"
 	"net/http"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
@@ -118,7 +116,7 @@ func nodeIDForRequestCert(r *http.Request, database *sql.DB) string {
 	if err := database.QueryRow(`SELECT agent_id FROM agents WHERE certificate_thumbprint = ?`, ct).Scan(&id); err != nil {
 		return ""
 	}
-	return api.NodeActor(id)
+	return NodeActor(id)
 }
 
 // agentIDForRequestCert returns the raw agent_id of the node that presented the

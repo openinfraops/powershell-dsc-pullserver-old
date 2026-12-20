@@ -4,13 +4,11 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"log/slog"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
@@ -352,7 +350,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	// failure to write the audit never breaks the already-completed rotation.
 	driver := config.Current.Database.Driver
 	ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-	_ = store.InsertAuditBeforeAfter(database, driver, api.NodeActor(agentId), "agent.certificate_rotation", "agent",
+	_ = store.InsertAuditBeforeAfter(database, driver, NodeActor(agentId), "agent.certificate_rotation", "agent",
 		fmt.Sprintf("Node-initiated certificate rotation for agent_id=%s: certificate thumbprint changed %s -> %s", agentId, oldThumb, thumbprint),
 		oldThumb, thumbprint, ip)
 

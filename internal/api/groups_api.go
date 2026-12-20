@@ -9,6 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
@@ -120,7 +121,7 @@ func GroupSyncHandler(s *store.GroupStore) http.HandlerFunc {
 			// Trigger the actual compilation in the background (best-effort: the
 			// node may be gone or compilation may be disabled — the flag is kept so
 			// the node re-pulls on its next cycle regardless).
-			TriggerNodeRecompileAsync(s.DB(), m.AgentID, m.NodeName)
+			dsc.TriggerNodeRecompileAsync(s.DB(), m.AgentID, m.NodeName)
 		}
 		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.sync", "group", fmt.Sprintf("Requested configuration refresh for %d member nodes of group id=%d", len(members), id),

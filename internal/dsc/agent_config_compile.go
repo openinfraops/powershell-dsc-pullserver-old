@@ -1,4 +1,4 @@
-package api
+package dsc
 
 import (
 	"database/sql"
@@ -93,18 +93,18 @@ func TriggerNodeRecompileAsync(dbConn *sql.DB, agentId, nodeName string) {
 	}()
 }
 
-// recompileTarget identifies a node whose configuration must be recompiled, used
+// RecompileTarget identifies a node whose configuration must be recompiled, used
 // by bulk operations that release several nodes from quarantine at once (F1).
-type recompileTarget struct {
-	agentID  string
-	nodeName string
+type RecompileTarget struct {
+	AgentID  string
+	NodeName string
 }
 
-// triggerNodeRecompilesAsync recompiles several nodes in a single background
+// TriggerNodeRecompilesAsync recompiles several nodes in a single background
 // goroutine, sequentially, so a bulk tag operation that releases N nodes does not
 // spawn N goroutines (F1). Compilation is already serialized by
 // configurationRepoSyncMu. The pool is injected by the caller (OPT6/F24).
-func triggerNodeRecompilesAsync(dbConn *sql.DB, targets []recompileTarget) {
+func TriggerNodeRecompilesAsync(dbConn *sql.DB, targets []RecompileTarget) {
 	if len(targets) == 0 {
 		return
 	}
@@ -113,14 +113,14 @@ func triggerNodeRecompilesAsync(dbConn *sql.DB, targets []recompileTarget) {
 			return
 		}
 		for _, t := range targets {
-			finish := service.MarkNodeCompileStart(t.nodeName)
-			if err := compileNodeConfig(dbConn, t.agentID, t.nodeName); err != nil {
-				_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", t.nodeName, err))
+			finish := service.MarkNodeCompileStart(t.NodeName)
+			if err := compileNodeConfig(dbConn, t.AgentID, t.NodeName); err != nil {
+				_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", t.NodeName, err))
 				finish()
 				continue
 			}
-			_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.agentID)
-			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", t.nodeName))
+			_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.AgentID)
+			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", t.NodeName))
 			finish()
 		}
 	}()

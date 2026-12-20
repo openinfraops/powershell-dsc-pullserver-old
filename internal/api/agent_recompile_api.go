@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -33,7 +34,7 @@ func AgentRecompileHandler(s *store.NodeStore) http.HandlerFunc {
 			http.Error(w, "Agent not found", http.StatusNotFound)
 			return
 		}
-		TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
+		dsc.TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "recompile_triggered", "agent_id": agentId})
 	}

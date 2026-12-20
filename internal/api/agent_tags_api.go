@@ -8,6 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -196,5 +197,5 @@ func releaseNodeAfterTagChange(s *store.TagStore, agentId string, wasQuarantined
 		return
 	}
 	nodeName, _, _ := s.NodeName(agentId)
-	TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
+	dsc.TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
 }

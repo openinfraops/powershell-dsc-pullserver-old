@@ -1,4 +1,4 @@
-package api
+package dsc
 
 import (
 	"database/sql"
@@ -54,9 +54,9 @@ type ReregDecision struct {
 	OldThumb string
 }
 
-// validReregistrationMode checks that a re-registration policy mode is
+// ValidReregistrationMode checks that a re-registration policy mode is
 // recognized (#87).
-func validReregistrationMode(mode string) bool {
+func ValidReregistrationMode(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "deny", "approval", "proof", "window", "allow":
 		return true
@@ -64,11 +64,11 @@ func validReregistrationMode(mode string) bool {
 	return false
 }
 
-// validRegistrationValidationMode checks that a registration validation mode is
+// ValidRegistrationValidationMode checks that a registration validation mode is
 // recognized: "lax" (accept a malformed AgentId / empty NodeName but audit) or
 // "strict" (reject with 400). Normalizes case/whitespace like the re-registration
 // mode.
-func validRegistrationValidationMode(mode string) bool {
+func ValidRegistrationValidationMode(mode string) bool {
 	switch strings.ToLower(strings.TrimSpace(mode)) {
 	case "lax", "strict":
 		return true
@@ -141,9 +141,9 @@ func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newT
 		mode = ephemeralReregistrationModeDefault
 	}
 	if settings, sErr := store.GetDscSettings(database); sErr == nil {
-		if persistent && validReregistrationMode(settings.ReregistrationMode) {
+		if persistent && ValidReregistrationMode(settings.ReregistrationMode) {
 			mode = settings.ReregistrationMode
-		} else if !persistent && validReregistrationMode(settings.EphemeralReregistrationMode) {
+		} else if !persistent && ValidReregistrationMode(settings.EphemeralReregistrationMode) {
 			mode = settings.EphemeralReregistrationMode
 		}
 	}

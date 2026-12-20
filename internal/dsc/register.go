@@ -5,18 +5,16 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"regexp"
-	"strings"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"log/slog"
+	"net/http"
+	"regexp"
+	"strings"
 )
 
 // shouldCompileOnEnrollment reports whether a freshly-enrolled node should be
@@ -61,7 +59,7 @@ type registerFlow struct {
 	defaultPersistent      bool
 	nameRegex              *regexp.Regexp
 	nonPersistentNameRegex *regexp.Regexp
-	dec                    api.ReregDecision
+	dec                    ReregDecision
 	mergeTargetID          string
 	agentOK                bool
 }
@@ -220,7 +218,7 @@ func (f *registerFlow) resolveRegistration() bool {
 	// Before overwriting the identity (upsert / TEMP migration), we log identity
 	// overwrites and name collisions: old/new thumbprint, IP, registration
 	// policy, actor. The old thumbprint is read in its pre-modification state.
-	api.DetectAndAuditIdentityChange(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.registrationType, f.ip, f.isNewNode, f.tempAgentId)
+	DetectAndAuditIdentityChange(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.registrationType, f.ip, f.isNewNode, f.tempAgentId)
 	return true
 }
 
@@ -242,7 +240,7 @@ func (f *registerFlow) validateRegistration() bool {
 		// SEC2/F5: a strict rejection is audited so an operator can see why a
 		// node was refused (unsafe name / malformed GUID / empty name).
 		if f.database != nil {
-			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register_validation", "agent", msg, f.ip)
+			_ = store.InsertAudit(f.database, f.driver, NodeActor(f.agentId), "agent.register_validation", "agent", msg, f.ip)
 		}
 		http.Error(f.w, "Bad request: "+msg, http.StatusBadRequest)
 		return false
@@ -271,8 +269,8 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 	// For an ephemeral node re-registering under the same node_name with a new
 	// agent_id (LCM state loss), the policy is applied to the existing ephemeral
 	// row (the merge target): see mergeTargetID below.
-	dec := api.ApplyReregistrationPolicy(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.ip, f.isNewNode, f.tempAgentId, f.registrationType)
-	if dec.Action == api.ReregReject {
+	dec := ApplyReregistrationPolicy(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.ip, f.isNewNode, f.tempAgentId, f.registrationType)
+	if dec.Action == ReregReject {
 		logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Rejected re-registration of node agent_id=%s node_name=%s (mode=%s)", f.agentId, f.nodeName, dec.Mode))
 		http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 		return false
@@ -298,8 +296,8 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 	if mergeTargetID != "" {
 		// The policy applies to the existing ephemeral row, not to the new
 		// agent_id (which is unknown: verdict not_applicable).
-		dec = api.ApplyReregistrationPolicy(f.database, f.driver, mergeTargetID, f.nodeName, f.thumbprint, f.ip, false, "", f.registrationType)
-		if dec.Action == api.ReregReject {
+		dec = ApplyReregistrationPolicy(f.database, f.driver, mergeTargetID, f.nodeName, f.thumbprint, f.ip, false, "", f.registrationType)
+		if dec.Action == ReregReject {
 			logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Rejected merged re-registration of ephemeral node agent_id=%s node_name=%s (mode=%s)", mergeTargetID, f.nodeName, dec.Mode))
 			http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 			return false
@@ -341,8 +339,8 @@ func (f *registerFlow) createOrUpdateNode() {
 		} else {
 			agentOK = true
 			// Explicit audit of the identity merge.
-			api.AuditAgentIdentityMerge(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.thumbprint, f.ip)
-			if f.dec.Action == api.ReregPending {
+			AuditAgentIdentityMerge(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.thumbprint, f.ip)
+			if f.dec.Action == ReregPending {
 				// Approval mode (#87) applied to the ephemeral target.
 				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
 					logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting pending_reregistration state: %v", stateErr))
@@ -359,7 +357,7 @@ func (f *registerFlow) createOrUpdateNode() {
 			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error upserting agent: %v", err))
 		} else {
 			agentOK = true
-			if f.dec.Action == api.ReregPending {
+			if f.dec.Action == ReregPending {
 				// Approval mode (#87): the re-registered persistent node moves to
 				// awaiting approval. The configuration is no longer served until an
 				// admin validates the re-registration.
@@ -519,7 +517,7 @@ func (f *registerFlow) linkConfigurations() {
 // should compile on enrollment. It does not write a response.
 func (f *registerFlow) maybeRecompile() {
 	if f.agentOK && f.isNewNode && f.tempAgentId == "" && shouldCompileOnEnrollment(f.database, f.agentId) {
-		api.TriggerNodeRecompileAsync(f.database, f.agentId, f.nodeName)
+		TriggerNodeRecompileAsync(f.database, f.agentId, f.nodeName)
 	}
 }
 
@@ -529,14 +527,14 @@ func (f *registerFlow) auditAndRespond() {
 	// Audit the actual enrollment / re-registration (gap #2 of #95): the node
 	// actions are otherwise only recorded as log lines. The identity
 	// overwrite/collision/merge and re-registration policy events are audited
-	// separately by api.DetectAndAuditIdentityChange.
+	// separately by DetectAndAuditIdentityChange.
 	if f.agentOK {
 		if f.isNewNode {
-			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
+			_ = store.InsertAudit(f.database, f.driver, NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node enrollment: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType), f.ip)
 			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node enrolled: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType))
 		} else {
-			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
+			_ = store.InsertAudit(f.database, f.driver, NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node re-registration (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint), f.ip)
 			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node re-registered (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint))
 		}
@@ -753,7 +751,7 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 		if database == nil {
 			return false, ""
 		}
-		actor := api.NodeActor(agentId)
+		actor := NodeActor(agentId)
 		if agentId != "" && !isValidGUID(agentId) {
 			details := fmt.Sprintf("AgentId is not a valid GUID (accepted, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
 			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)

@@ -10,6 +10,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -169,16 +170,16 @@ func (f *dscSettingsFlow) validatePut(req *DscSettingsDTO) (regexVal, nonPersist
 		return nil, nil, false
 	}
 	// The re-registration policy only accepts known modes.
-	if !validReregistrationMode(req.ReregistrationMode) {
+	if !dsc.ValidReregistrationMode(req.ReregistrationMode) {
 		http.Error(f.w, "reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
 		return nil, nil, false
 	}
-	if !validReregistrationMode(req.EphemeralReregistrationMode) {
+	if !dsc.ValidReregistrationMode(req.EphemeralReregistrationMode) {
 		http.Error(f.w, "ephemeral_reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
 		return nil, nil, false
 	}
 	// The registration validation mode only accepts lax or strict.
-	if !validRegistrationValidationMode(req.RegistrationValidationMode) {
+	if !dsc.ValidRegistrationValidationMode(req.RegistrationValidationMode) {
 		http.Error(f.w, "registration_validation_mode must be one of lax, strict", http.StatusBadRequest)
 		return nil, nil, false
 	}

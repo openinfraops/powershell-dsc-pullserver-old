@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -63,7 +64,7 @@ func staleDBTime() string {
 // name produces no overwrite or collision audit.
 func TestDetectIdentityChange_NoCollision(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-new", "node-free", "AAA", "Initial", "10.0.0.1", true, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-new", "node-free", "AAA", "Initial", "10.0.0.1", true, "")
 	if n := testutil.CountAuditRows(t, database, "agent.overwrite"); n != 0 {
 		t.Fatalf("expected 0 overwrite audits, got %d", n)
 	}
@@ -78,7 +79,7 @@ func TestDetectIdentityChange_NoCollision(t *testing.T) {
 func TestDetectIdentityChange_FingerprintOverwrite(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "agent-1", "node-1", "AAA", nowDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-1", "node-1", "BBB", "Renewal", "10.0.0.1", false, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-1", "node-1", "BBB", "Renewal", "10.0.0.1", false, "")
 
 	if n := testutil.CountAuditRows(t, database, "agent.overwrite"); n != 1 {
 		t.Fatalf("expected 1 overwrite audit, got %d", n)
@@ -100,7 +101,7 @@ func TestDetectIdentityChange_FingerprintOverwrite(t *testing.T) {
 func TestDetectIdentityChange_SameThumbprintNoOverwrite(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "agent-1", "node-1", "AAA", nowDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-1", "node-1", "AAA", "Renewal", "10.0.0.1", false, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-1", "node-1", "AAA", "Renewal", "10.0.0.1", false, "")
 
 	if n := testutil.CountAuditRows(t, database, "agent.overwrite"); n != 0 {
 		t.Fatalf("expected 0 overwrite audits for unchanged thumbprint, got %d", n)
@@ -113,7 +114,7 @@ func TestDetectIdentityChange_SameThumbprintNoOverwrite(t *testing.T) {
 func TestDetectIdentityChange_NameCollisionLive(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "agent-1", "node-x", "AAA", nowDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "")
 
 	if n := testutil.CountAuditRows(t, database, "agent.collision"); n != 1 {
 		t.Fatalf("expected 1 collision audit, got %d", n)
@@ -133,7 +134,7 @@ func TestDetectIdentityChange_NameCollisionLive(t *testing.T) {
 func TestDetectIdentityChange_NameCollisionStale(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "agent-1", "node-x", "AAA", staleDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "")
 
 	if n := testutil.CountAuditRows(t, database, "agent.collision"); n != 0 {
 		t.Fatalf("expected 0 collision audits for stale identity, got %d", n)
@@ -145,7 +146,7 @@ func TestDetectIdentityChange_NameCollisionStale(t *testing.T) {
 func TestDetectIdentityChange_SameIdentityReenroll(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "agent-1", "node-x", "AAA", nowDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "AAA", "Initial", "10.0.0.2", true, "")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "AAA", "Initial", "10.0.0.2", true, "")
 
 	if n := testutil.CountAuditRows(t, database, "agent.collision"); n != 0 {
 		t.Fatalf("expected 0 collision audits for same identity, got %d", n)
@@ -157,7 +158,7 @@ func TestDetectIdentityChange_SameIdentityReenroll(t *testing.T) {
 func TestDetectIdentityChange_TempExcluded(t *testing.T) {
 	database := testutil.SetupIdentityAuditDB(t)
 	seedIdentityAgent(t, database, "TEMP-abc", "node-x", "", nowDBTime())
-	DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "TEMP-abc")
+	dsc.DetectAndAuditIdentityChange(database, "sqlite", "agent-2", "node-x", "BBB", "Initial", "10.0.0.2", true, "TEMP-abc")
 
 	if n := testutil.CountAuditRows(t, database, "agent.collision"); n != 0 {
 		t.Fatalf("expected 0 collision audits for TEMP migration, got %d", n)
