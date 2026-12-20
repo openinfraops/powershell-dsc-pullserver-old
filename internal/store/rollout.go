@@ -550,6 +550,15 @@ func SaveRolloutPolicy(database *sql.DB, driver string, p RolloutPolicy) error {
 		p.PromotionPercent = 100
 	}
 	p.EmptyDependency = normalizeEmptyDependency(p.EmptyDependency)
+	if IsMSSQL(driver) {
+		_, err := database.Exec(`MERGE group_rollout_policy AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET gate_enabled = ?, promotion_mode = ?, promotion_percent = ?, failure_tolerance_percent = ?, observation_minutes = ?, empty_dependency = ?, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, gate_enabled, promotion_mode, promotion_percent, failure_tolerance_percent, observation_minutes, empty_dependency, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?);`,
+			p.GroupID, gateEnabled, p.PromotionMode, p.PromotionPercent, p.FailureTolerancePct, p.ObservationMinutes, p.EmptyDependency, now,
+			p.GroupID, gateEnabled, p.PromotionMode, p.PromotionPercent, p.FailureTolerancePct, p.ObservationMinutes, p.EmptyDependency, now)
+		return err
+	}
 	_, err := database.Exec(`INSERT INTO group_rollout_policy (group_id, gate_enabled, promotion_mode, promotion_percent, failure_tolerance_percent, observation_minutes, empty_dependency, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(group_id) DO UPDATE SET gate_enabled = excluded.gate_enabled, promotion_mode = excluded.promotion_mode, promotion_percent = excluded.promotion_percent, failure_tolerance_percent = excluded.failure_tolerance_percent, observation_minutes = excluded.observation_minutes, empty_dependency = excluded.empty_dependency, updated_at = ?`,
@@ -561,7 +570,7 @@ ON CONFLICT(group_id) DO UPDATE SET gate_enabled = excluded.gate_enabled, promot
 // no row exists yet.
 func GetGroupGate(database *sql.DB, groupID int64) (GroupGate, error) {
 	var g GroupGate
-	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE(percent, 100), COALESCE(applied_members, 0), COALESCE(validated_members, 0), COALESCE(total_members, 0), blocking_group_id, COALESCE(blocking_reason, ''), COALESCE(missing_nodes, ''), COALESCE(forced_version, ''), COALESCE(forced_by, ''), COALESCE(forced_reason, ''), COALESCE(forced_at, ''), COALESCE(frozen_manually, 0), COALESCE(deploying_version, ''), COALESCE(updated_at, '')
+	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE([percent], 100), COALESCE(applied_members, 0), COALESCE(validated_members, 0), COALESCE(total_members, 0), blocking_group_id, COALESCE(blocking_reason, ''), COALESCE(missing_nodes, ''), COALESCE(forced_version, ''), COALESCE(forced_by, ''), COALESCE(forced_reason, ''), COALESCE(forced_at, ''), COALESCE(frozen_manually, 0), COALESCE(deploying_version, ''), COALESCE(updated_at, '')
 		FROM group_gate WHERE group_id = ?`, groupID).Scan(
 		&g.GroupID, &g.State, &g.Version, &g.ConfigRevision, &g.Percent, &g.AppliedMembers, &g.ValidatedMembers, &g.TotalMembers,
 		&g.BlockingGroupID, &g.BlockingReason, &g.MissingNodes, &g.ForcedVersion, &g.ForcedBy, &g.ForcedReason, &g.ForcedAt, &g.FrozenManually, &g.DeployingVersion, &g.UpdatedAt)
@@ -574,9 +583,43 @@ func GetGroupGate(database *sql.DB, groupID int64) (GroupGate, error) {
 	return g, nil
 }
 
+// mssqlNullableTime converts a timestamp string read back through a
+// COALESCE(col, ”) (so a SQL NULL became "") into a value bindable into a SQL
+// Server DATETIME parameter: NULL for empty, a time.Time otherwise. Binding the
+// raw string would make SQL Server implicitly convert nvarchar->datetime under
+// the session DATEFORMAT, which fails with error 242 for a day-of-month > 12.
+func mssqlNullableTime(s string) interface{} {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	if ts, ok := parseDBTimeString(s); ok {
+		return ts.UTC()
+	}
+	return nil
+}
+
 // setGroupGateState upserts the materialized gate row.
 func setGroupGateState(database *sql.DB, driver string, g GroupGate) error {
 	now := NowValue(driver)
+	if IsMSSQL(driver) {
+		// SQL Server: MERGE (no ON CONFLICT), and the reserved [percent] column
+		// must be bracketed. g.ForcedAt is a string read back through
+		// COALESCE(forced_at, ''), so it is converted to a time.Time (or NULL)
+		// before binding into the forced_at DATETIME column (error 242 otherwise).
+		forcedAt := mssqlNullableTime(g.ForcedAt)
+		_, err := database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET state = ?, version = ?, config_revision = ?, [percent] = ?, applied_members = ?, validated_members = ?, total_members = ?, blocking_group_id = ?, blocking_reason = ?, missing_nodes = ?, forced_version = ?, forced_by = ?, forced_reason = ?, forced_at = ?, frozen_manually = ?, deploying_version = ?, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, version, config_revision, [percent], applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+			g.GroupID,
+			g.State, nullIfEmpty(g.Version), g.ConfigRevision, g.Percent, g.AppliedMembers, g.ValidatedMembers, g.TotalMembers,
+			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), now,
+			g.GroupID,
+			g.State, nullIfEmpty(g.Version), g.ConfigRevision, g.Percent, g.AppliedMembers, g.ValidatedMembers, g.TotalMembers,
+			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), now)
+		return err
+	}
 	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, percent, applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.version, config_revision = excluded.config_revision, percent = excluded.percent, applied_members = excluded.applied_members, validated_members = excluded.validated_members, total_members = excluded.total_members, blocking_group_id = excluded.blocking_group_id, blocking_reason = excluded.blocking_reason, missing_nodes = excluded.missing_nodes, forced_version = excluded.forced_version, forced_by = excluded.forced_by, forced_reason = excluded.forced_reason, forced_at = excluded.forced_at, frozen_manually = excluded.frozen_manually, deploying_version = excluded.deploying_version, updated_at = ?`,
@@ -967,7 +1010,7 @@ func readPersistedGate(database *sql.DB, groupID int64, groupName string) (GateD
 	var configRevision int64
 	var blockingGroupID sql.NullInt64
 	rev := currentConfigRevision(database)
-	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE(percent, 100),
+	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE([percent], 100),
 		COALESCE(applied_members, 0), COALESCE(validated_members, 0), COALESCE(total_members, 0),
 		blocking_group_id, COALESCE(blocking_reason, ''), COALESCE(missing_nodes, ''),
 		COALESCE(forced_version, ''), COALESCE(forced_by, ''), COALESCE(forced_reason, ''),
@@ -1355,6 +1398,14 @@ func snapshotDeploymentWindow(database *sql.DB, driver string, groupID int64, ve
 	}
 	// Upsert the deploying_version marker (the row may not exist yet on the first
 	// tick of a version), without disturbing state/percent.
+	if IsMSSQL(driver) {
+		_, err = database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET deploying_version = ?
+WHEN NOT MATCHED THEN INSERT (group_id, deploying_version) VALUES (?, ?);`,
+			groupID, version, groupID, version)
+		return err
+	}
 	_, err = database.Exec(`INSERT INTO group_gate (group_id, deploying_version) VALUES (?, ?)
 ON CONFLICT(group_id) DO UPDATE SET deploying_version = excluded.deploying_version`, groupID, version)
 	return err
@@ -1429,12 +1480,24 @@ func ForceGroupGateOpen(database *sql.DB, driver string, groupID int64, actor, r
 	// until the next publish actually invalidates it.
 	revision := currentConfigRevision(database)
 	now := NowValue(driver)
-	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, forced_version, forced_by, forced_reason, forced_at, frozen_manually, updated_at)
+	if IsMSSQL(driver) {
+		_, err := database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET state = ?, version = ?, config_revision = ?, forced_version = ?, forced_by = ?, forced_reason = ?, forced_at = ?, frozen_manually = 0, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, version, config_revision, forced_version, forced_by, forced_reason, forced_at, frozen_manually, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?);`,
+			groupID, GateStateForcedOpen, version, revision, version, nullIfEmpty(actor), nullIfEmpty(reason), now, now,
+			groupID, GateStateForcedOpen, version, revision, version, nullIfEmpty(actor), nullIfEmpty(reason), now, now)
+		if err != nil {
+			return err
+		}
+	} else {
+		_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, forced_version, forced_by, forced_reason, forced_at, frozen_manually, updated_at)
 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, ?)
 ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.version, config_revision = excluded.config_revision, forced_version = excluded.forced_version, forced_by = excluded.forced_by, forced_reason = excluded.forced_reason, forced_at = excluded.forced_at, frozen_manually = 0, updated_at = ?`,
-		groupID, GateStateForcedOpen, version, revision, version, nullIfEmpty(actor), nullIfEmpty(reason), now, now, now)
-	if err != nil {
-		return err
+			groupID, GateStateForcedOpen, version, revision, version, nullIfEmpty(actor), nullIfEmpty(reason), now, now, now)
+		if err != nil {
+			return err
+		}
 	}
 	_ = RecordGateEvent(database, driver, groupID, GateEventForceOpen, reason, actor, version, 100)
 	_ = InsertAudit(database, driver, actor, "rollout.gate.force", "group",
@@ -1454,11 +1517,22 @@ func FreezeGroupGate(database *sql.DB, driver string, groupID int64, actor, reas
 		return fmt.Errorf("a justification is required to freeze the gate")
 	}
 	now := NowValue(driver)
-	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, frozen_manually, updated_at) VALUES (?, ?, 1, ?)
+	if IsMSSQL(driver) {
+		_, err := database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET state = ?, frozen_manually = 1, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, frozen_manually, updated_at) VALUES (?, ?, 1, ?);`,
+			groupID, GateStateFrozen, now, groupID, GateStateFrozen, now)
+		if err != nil {
+			return err
+		}
+	} else {
+		_, err := database.Exec(`INSERT INTO group_gate (group_id, state, frozen_manually, updated_at) VALUES (?, ?, 1, ?)
 ON CONFLICT(group_id) DO UPDATE SET state = ?, frozen_manually = 1, updated_at = ?`,
-		groupID, GateStateFrozen, now, GateStateFrozen, now)
-	if err != nil {
-		return err
+			groupID, GateStateFrozen, now, GateStateFrozen, now)
+		if err != nil {
+			return err
+		}
 	}
 	_ = RecordGateEvent(database, driver, groupID, GateEventFreeze, reason, actor, "", 0)
 	_ = InsertAudit(database, driver, actor, "rollout.gate.manual_freeze", "group",
@@ -1470,11 +1544,22 @@ ON CONFLICT(group_id) DO UPDATE SET state = ?, frozen_manually = 1, updated_at =
 // evaluation.
 func UnfreezeGroupGate(database *sql.DB, driver string, groupID int64, actor, reason string) error {
 	now := NowValue(driver)
-	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, updated_at) VALUES (?, ?, ?)
+	if IsMSSQL(driver) {
+		_, err := database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET state = ?, forced_version = NULL, forced_by = NULL, forced_reason = NULL, forced_at = NULL, frozen_manually = 0, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, updated_at) VALUES (?, ?, ?);`,
+			groupID, GateStateOpen, now, groupID, GateStateOpen, now)
+		if err != nil {
+			return err
+		}
+	} else {
+		_, err := database.Exec(`INSERT INTO group_gate (group_id, state, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(group_id) DO UPDATE SET state = ?, forced_version = NULL, forced_by = NULL, forced_reason = NULL, forced_at = NULL, frozen_manually = 0, updated_at = ?`,
-		groupID, GateStateOpen, now, GateStateOpen, now)
-	if err != nil {
-		return err
+			groupID, GateStateOpen, now, GateStateOpen, now)
+		if err != nil {
+			return err
+		}
 	}
 	_ = RecordGateEvent(database, driver, groupID, GateEventOpen, reason, actor, "", 0)
 	return nil
@@ -1483,7 +1568,7 @@ ON CONFLICT(group_id) DO UPDATE SET state = ?, forced_version = NULL, forced_by 
 // RecordGateEvent appends a gate event to the append-only history.
 func RecordGateEvent(database *sql.DB, driver string, groupID int64, action, reason, actor, version string, percent float64) error {
 	now := NowValue(driver)
-	_, err := database.Exec(`INSERT INTO group_gate_events (group_id, action, reason, actor, version, percent, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+	_, err := database.Exec(`INSERT INTO group_gate_events (group_id, action, reason, actor, version, [percent], created_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
 		groupID, action, nullIfEmpty(reason), nullIfEmpty(actor), nullIfEmpty(version), percent, now)
 	return err
 }

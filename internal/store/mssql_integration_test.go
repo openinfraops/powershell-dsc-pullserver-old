@@ -718,3 +718,83 @@ func TestMSSQL_DateTimeBinding(t *testing.T) {
 	applyReboot(t, db, "a1", true, "admin", base, 3, 60)
 	assertDBTime(t, db, `SELECT reboot_pending_since FROM agents WHERE agent_id = 'a1'`, base)
 }
+
+// TestMSSQL_RolloutGate drives the progressive-rollout gate write path against a
+// real SQL Server. Before the dialect fix, each of these statements used
+// SQLite-only "ON CONFLICT ... DO UPDATE" (error 156) and/or referenced the
+// reserved [percent] column un-bracketed (error 156), so SaveRolloutPolicy,
+// setGroupGateState, ForceGroupGateOpen, FreezeGroupGate and UnfreezeGroupGate
+// all failed on SQL Server — no gate action worked at all. It also round-trips
+// forced_at through GetGroupGate's COALESCE(forced_at, ”) back into
+// setGroupGateState, which must rebind a time.Time (not the raw string) into the
+// forced_at DATETIME column or it fails with 242.
+func TestMSSQL_RolloutGate(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	// The store's driver-conditional helpers read config.Current (isMSSQL()); no
+	// t.Parallel() in the store tests, so mutating the package variable is safe.
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	// Seed a deployment group. deployment_groups.id is IDENTITY on SQL Server, so
+	// an explicit id cannot be inserted; read the generated value back by name.
+	if _, err := db.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES ('rollout-ring', '', 1)`); err != nil {
+		t.Fatalf("seed deployment_group: %v", err)
+	}
+	var gid int64
+	if err := db.QueryRow(`SELECT id FROM deployment_groups WHERE name = 'rollout-ring'`).Scan(&gid); err != nil {
+		t.Fatalf("read deployment_group id: %v", err)
+	}
+
+	// 1. SaveRolloutPolicy (MERGE upsert).
+	if err := SaveRolloutPolicy(db, "mssql", RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 50, FailureTolerancePct: 10, ObservationMinutes: 30}); err != nil {
+		t.Fatalf("SaveRolloutPolicy: %v", err)
+	}
+
+	// 2. ForceGroupGateOpen (MERGE upsert + RecordGateEvent with [percent]).
+	if err := ForceGroupGateOpen(db, "mssql", gid, "admin@example.com", "expedite ring"); err != nil {
+		t.Fatalf("ForceGroupGateOpen: %v", err)
+	}
+
+	// 3. Read the gate back and write it through setGroupGateState, exactly as the
+	// rollout monitor does (ensureGroupGateRefreshed): the string forced_at must be
+	// rebound as a time.Time into the forced_at DATETIME column.
+	g, err := GetGroupGate(db, gid)
+	if err != nil {
+		t.Fatalf("GetGroupGate: %v", err)
+	}
+	if g.State != GateStateForcedOpen {
+		t.Fatalf("forced gate state = %q, want %q", g.State, GateStateForcedOpen)
+	}
+	if g.ForcedAt == "" {
+		t.Fatalf("forced_at was not persisted: %+v", g)
+	}
+	if err := setGroupGateState(db, "mssql", g); err != nil {
+		t.Fatalf("setGroupGateState (forced_at round-trip): %v", err)
+	}
+
+	// 4. A gate that was never forced has an empty forced_at; the monitor writes it
+	// back through setGroupGateState too, which must bind "" as NULL (not 242).
+	if err := setGroupGateState(db, "mssql", GroupGate{GroupID: gid, State: GateStateOpen, Percent: 100}); err != nil {
+		t.Fatalf("setGroupGateState (empty forced_at): %v", err)
+	}
+
+	// 5. Freeze / Unfreeze (MERGE upserts).
+	if err := FreezeGroupGate(db, "mssql", gid, "admin@example.com", "rollback"); err != nil {
+		t.Fatalf("FreezeGroupGate: %v", err)
+	}
+	if err := UnfreezeGroupGate(db, "mssql", gid, "admin@example.com", "resume"); err != nil {
+		t.Fatalf("UnfreezeGroupGate: %v", err)
+	}
+
+	// 6. Unfreeze must leave the gate open (the force/freeze are cleared).
+	g, err = GetGroupGate(db, gid)
+	if err != nil {
+		t.Fatalf("GetGroupGate (final): %v", err)
+	}
+	if g.State != GateStateOpen {
+		t.Fatalf("final gate state = %q, want %q", g.State, GateStateOpen)
+	}
+}
