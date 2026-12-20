@@ -73,7 +73,7 @@ func TestGroupOverlapsHandler_ListsOverlapHighWhenWinnerUpstream(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO agent_tags (agent_id, tag_key, tag_value) VALUES ('agent-1', 'env', 'prod')`)
 
 	w := httptest.NewRecorder()
-	GroupOverlapsHandler(w, f31AdminReq(t, token, http.MethodGet, "/api/v1/groups/overlaps", ""))
+	GroupOverlapsHandler(db.NewGroupStore(database, ""))(w, f31AdminReq(t, token, http.MethodGet, "/api/v1/groups/overlaps", ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -110,7 +110,7 @@ func TestGroupOverlapsHandler_NoHighWhenWinnerNotUpstream(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO agent_tags (agent_id, tag_key, tag_value) VALUES ('agent-2', 'env', 'prod')`)
 
 	w := httptest.NewRecorder()
-	GroupOverlapsHandler(w, f31AdminReq(t, token, http.MethodGet, "/api/v1/groups/overlaps", ""))
+	GroupOverlapsHandler(db.NewGroupStore(database, ""))(w, f31AdminReq(t, token, http.MethodGet, "/api/v1/groups/overlaps", ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -255,7 +255,7 @@ func TestGroupUpdateHandler_PositionChangePreview(t *testing.T) {
 	w := httptest.NewRecorder()
 	req := f31AdminReq(t, token, http.MethodPut, "/api/v1/groups/2", `{"name":"ring-b","position":0}`)
 	req.SetPathValue("id", "2")
-	GroupUpdateHandler(w, req)
+	GroupUpdateHandler(db.NewGroupStore(database, ""))(w, req)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409 without confirmation, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -274,7 +274,7 @@ func TestGroupUpdateHandler_PositionChangePreview(t *testing.T) {
 	w2 := httptest.NewRecorder()
 	req2 := f31AdminReq(t, token, http.MethodPut, "/api/v1/groups/2", `{"name":"ring-b","position":0,"confirm_change":true}`)
 	req2.SetPathValue("id", "2")
-	GroupUpdateHandler(w2, req2)
+	GroupUpdateHandler(db.NewGroupStore(database, ""))(w2, req2)
 	if w2.Code != http.StatusNoContent {
 		t.Fatalf("expected 204 with confirmation, got %d (body=%s)", w2.Code, w2.Body.String())
 	}

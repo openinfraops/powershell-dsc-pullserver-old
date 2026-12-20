@@ -67,6 +67,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	}
 	nodeStore := db.NewNodeStore(dbConn, driver)
 	tagStore := db.NewTagStore(dbConn, driver)
+	groupStore := db.NewGroupStore(dbConn, driver)
 
 	// Handler for the admin audit page
 	// Admin-only middleware for user management
@@ -127,22 +128,22 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("POST /api/v1/dsc/settings/persistent-rule/apply", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.PersistentRuleApplyHandler))))
 	mux.Handle("POST /api/v1/dsc/settings/non-persistent-rule/apply", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.NonPersistentRuleApplyHandler))))
 	// Deployment groups (rings) — admin only.
-	mux.Handle("GET /api/v1/groups", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupListHandler))))
-	mux.Handle("GET /api/v1/groups/overlaps", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupOverlapsHandler))))
-	mux.Handle("POST /api/v1/groups", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupCreateHandler))))
-	mux.Handle("GET /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupGetHandler))))
-	mux.Handle("POST /api/v1/groups/{id}/sync", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupSyncHandler))))
-	mux.Handle("PUT /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupUpdateHandler))))
-	mux.Handle("DELETE /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupDeleteHandler))))
-	mux.Handle("GET /api/v1/groups/{id}/rules", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupRulesListHandler))))
-	mux.Handle("POST /api/v1/groups/{id}/rules", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupRuleCreateHandler))))
-	mux.Handle("PUT /api/v1/groups/rules/{ruleId}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupRuleUpdateHandler))))
-	mux.Handle("DELETE /api/v1/groups/rules/{ruleId}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupRuleDeleteHandler))))
-	mux.Handle("GET /api/v1/groups/{id}/members", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupMembersListHandler))))
-	mux.Handle("GET /api/v1/groups/orphaned", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.OrphanedGroupGetHandler))))
-	mux.Handle("GET /api/v1/groups/orphaned/members", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.OrphanedMembersListHandler))))
-	mux.Handle("GET /api/v1/agents/{id}/group", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentGroupGetHandler))))
-	mux.Handle("PUT /api/v1/agents/{id}/group", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentGroupSetHandler))))
+	mux.Handle("GET /api/v1/groups", jwtAuthMiddleware(adminOnly(api.GroupListHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/overlaps", jwtAuthMiddleware(adminOnly(api.GroupOverlapsHandler(groupStore))))
+	mux.Handle("POST /api/v1/groups", jwtAuthMiddleware(adminOnly(api.GroupCreateHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(api.GroupGetHandler(groupStore))))
+	mux.Handle("POST /api/v1/groups/{id}/sync", jwtAuthMiddleware(adminOnly(api.GroupSyncHandler(groupStore))))
+	mux.Handle("PUT /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(api.GroupUpdateHandler(groupStore))))
+	mux.Handle("DELETE /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(api.GroupDeleteHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/{id}/rules", jwtAuthMiddleware(adminOnly(api.GroupRulesListHandler(groupStore))))
+	mux.Handle("POST /api/v1/groups/{id}/rules", jwtAuthMiddleware(adminOnly(api.GroupRuleCreateHandler(groupStore))))
+	mux.Handle("PUT /api/v1/groups/rules/{ruleId}", jwtAuthMiddleware(adminOnly(api.GroupRuleUpdateHandler(groupStore))))
+	mux.Handle("DELETE /api/v1/groups/rules/{ruleId}", jwtAuthMiddleware(adminOnly(api.GroupRuleDeleteHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/{id}/members", jwtAuthMiddleware(adminOnly(api.GroupMembersListHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/orphaned", jwtAuthMiddleware(adminOnly(api.OrphanedGroupGetHandler(groupStore))))
+	mux.Handle("GET /api/v1/groups/orphaned/members", jwtAuthMiddleware(adminOnly(api.OrphanedMembersListHandler(groupStore))))
+	mux.Handle("GET /api/v1/agents/{id}/group", jwtAuthMiddleware(adminOnly(api.AgentGroupGetHandler(groupStore))))
+	mux.Handle("PUT /api/v1/agents/{id}/group", jwtAuthMiddleware(adminOnly(api.AgentGroupSetHandler(groupStore))))
 
 	// Progressive rollout (deployment rings / gate): the tracking overview and
 	// gate history are readable by any authenticated user (the screen is shown

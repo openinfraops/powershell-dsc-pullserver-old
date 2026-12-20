@@ -99,7 +99,7 @@ func TestOrphanedGroupGetHandler(t *testing.T) {
 	seedOrphanedGroup(t, database, "a3", "db-02")
 
 	w := httptest.NewRecorder()
-	OrphanedGroupGetHandler(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned", token))
+	OrphanedGroupGetHandler(db.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned", token))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -122,7 +122,7 @@ func TestOrphanedMembersListHandler(t *testing.T) {
 	seedOrphanedGroup(t, database, "a3", "db-02")
 
 	w := httptest.NewRecorder()
-	OrphanedMembersListHandler(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", token))
+	OrphanedMembersListHandler(db.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", token))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -145,7 +145,7 @@ func TestOrphanedMembersListHandler(t *testing.T) {
 	// Non-admin forbidden.
 	nonAdminToken := seedNonAdminToken(t, database)
 	w2 := httptest.NewRecorder()
-	OrphanedMembersListHandler(w2, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", nonAdminToken))
+	OrphanedMembersListHandler(db.NewGroupStore(database, ""))(w2, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", nonAdminToken))
 	if w2.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin, got %d", w2.Code)
 	}
