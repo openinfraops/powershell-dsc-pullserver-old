@@ -15,7 +15,7 @@ func SAMLUserInfoHandler(w http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(w).Encode(map[string]string{"error": "no SAML session"})
 		return
 	}
-	mapping, _ := internal.GetSAMLUserMapping()
+	mapping, _ := config.GetSAMLUserMapping()
 	attrs := map[string]string{}
 	if custom, ok := sess.(interface{ GetAttributes() map[string][]string }); ok {
 		for samlClaim, localField := range mapping {

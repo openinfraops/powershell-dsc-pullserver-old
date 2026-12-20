@@ -2,8 +2,8 @@ package db
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // ConfigurationModel represents a MOF configuration model.

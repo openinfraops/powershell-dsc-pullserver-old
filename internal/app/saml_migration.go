@@ -21,7 +21,7 @@ const samlSubjectFormatClaim = "urn:openinfraops:saml:subject:claim"
 // stable identity), so an administrator can review them before promoting a
 // verified subject. It is read-only and never authorizes a login.
 func RunListSamlMigratable() int {
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		fmt.Printf("Error: failed to load config.json: %v\n", err)
 		return 1
@@ -74,7 +74,7 @@ func RunListSamlMigratable() int {
 // issuer defaults to the value the running server resolves from the IdP metadata
 // when SAML is enabled; otherwise --issuer is required.
 func RunMigrateSamlAccount() int {
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		fmt.Printf("Error: failed to load config.json: %v\n", err)
 		return 1

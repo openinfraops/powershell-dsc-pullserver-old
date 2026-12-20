@@ -16,7 +16,7 @@ import (
 func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		configPath, err := internal.ConfigFilePath("config.json")
+		configPath, err := config.ConfigFilePath("config.json")
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			json.NewEncoder(w).Encode(map[string]string{"error": "Failed to resolve config path"})

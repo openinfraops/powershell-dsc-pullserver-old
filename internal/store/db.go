@@ -78,7 +78,7 @@ func InsertAuditBeforeAfter(db *sql.DB, driverName string, userEmail, action, ta
 func UpdateLastLogon(db *sql.DB, userId interface{}) error {
 
 	// Determines the driver type via LoadAppConfig.
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		log.Printf("[ERROR] Could not load app config: %v", err)
 		return err
@@ -99,7 +99,7 @@ func UpdateLastLogon(db *sql.DB, userId interface{}) error {
 // TouchLastLogon updates last_logon_date without creating an audit entry.
 // Useful for token-based auth where this path may be called frequently.
 func TouchLastLogon(db *sql.DB, userId interface{}) error {
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		log.Printf("[ERROR] Could not load app config: %v", err)
 		return err

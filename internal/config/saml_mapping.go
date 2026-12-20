@@ -1,4 +1,4 @@
-package internal
+package config
 
 // SAMLUserMapping defines the required mapping from SAML claims to local user fields
 // The keys are the expected SAML claim names, the values the local fields

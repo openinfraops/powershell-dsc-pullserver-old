@@ -219,7 +219,7 @@ type SchedulerConfigDTO struct {
 }
 
 func resolveConfigPath() (string, error) {
-	return internal.ConfigFilePath("config.json")
+	return config.ConfigFilePath("config.json")
 }
 
 // schedulerEnabledFromConfig reports whether a scheduled task is enabled under

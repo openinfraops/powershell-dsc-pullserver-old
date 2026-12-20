@@ -62,7 +62,7 @@ func runInitBootstrapAdmin() int {
 		return 1
 	}
 
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		fmt.Printf("Error: failed to load config.json: %v\n", err)
 		return 1

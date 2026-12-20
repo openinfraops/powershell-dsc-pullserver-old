@@ -30,7 +30,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 			}
 
 			if tokenStr != "" {
-				appCfg, err := internal.LoadAppConfig("config.json")
+				appCfg, err := config.LoadAppConfig("config.json")
 				if err != nil {
 					http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 					return

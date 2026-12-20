@@ -109,7 +109,7 @@ func hasSubcommand(args []string, cmd string) bool {
 func runMigrate() int {
 	logs.RedirectStdLog()
 
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] Failed to load config: %v", err))
 		return 1
@@ -176,7 +176,7 @@ func resolveCertKeyPath(certFile, keyFile string) (string, string) {
 // loadRunConfig loads the global configuration (including SAML) and installs it
 // as the process-wide AppConfig (F23: pure extraction, no logic change).
 func loadRunConfig() *schema.AppConfig {
-	appCfg, err := internal.LoadAppConfig("config.json")
+	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] Failed to load global config: %v", err))
 		os.Exit(1)
@@ -646,7 +646,7 @@ func main() {
 	// independent of the working directory (important for a Windows service
 	// started from System32).
 	if cfgPath := configPathFromArgs(os.Args); cfgPath != "" {
-		internal.SetConfigFile(cfgPath)
+		config.SetConfigFile(cfgPath)
 	}
 
 	// CLI mode: local creation of the initial administrator account, with a
