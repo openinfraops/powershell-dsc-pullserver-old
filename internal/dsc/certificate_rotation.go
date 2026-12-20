@@ -208,10 +208,8 @@ func asObject(v interface{}, path ...string) map[string]interface{} {
 // The store is injected at route registration (OPT6/F24): the handler holds no
 // sql.DB handle and runs no SQL of its own.
 func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *http.Request) {
-	rawId := r.PathValue("node")
-	agentId := utils.ExtractAgentId(rawId)
+	agentId := certificateRotationAgentID(w, r)
 	if agentId == "" {
-		http.Error(w, "Bad request: missing AgentId", http.StatusBadRequest)
 		return
 	}
 	database := s.DB()
@@ -219,14 +217,58 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	logs.Infof("[CERTROTATION] Start for agentId=%q (raw=%s)", agentId, rawId)
+	logs.Infof("[CERTROTATION] Start for agentId=%q (raw=%s)", agentId, r.PathValue("node"))
 
+	if !authenticateNode(w, r, database, s, agentId) {
+		return
+	}
+	req, ok := parseRotationRequest(w, r, agentId)
+	if !ok {
+		return
+	}
+	if !validateNewCertificate(w, s, agentId, req) {
+		return
+	}
+	if !persistRotation(w, r, s, agentId, req, database) {
+		return
+	}
+	writeRotationResponse(w)
+}
+
+// certificateRotationAgentID extracts the AgentId from the URL path segment. It
+// writes a 400 and returns "" when the segment carries no AgentId.
+func certificateRotationAgentID(w http.ResponseWriter, r *http.Request) string {
+	agentId := utils.ExtractAgentId(r.PathValue("node"))
+	if agentId == "" {
+		http.Error(w, "Bad request: missing AgentId", http.StatusBadRequest)
+		return ""
+	}
+	return agentId
+}
+
+// rotationRequest is the parsed CertificateInformation of a node-initiated
+// certificate rotation request (§3.12).
+type rotationRequest struct {
+	thumbprint string
+	subject    string
+	issuer     string
+	notbefore  string
+	notafter   string
+	pubKey     string
+	keyAlgo    string
+}
+
+// authenticateNode establishes that the caller is the node it claims to be (the
+// presented client certificate must match the registered node's certificate) and
+// that a node-initiated rotation is authorized in the current configuration. It
+// writes the refusal response and returns false on any failure.
+func authenticateNode(w http.ResponseWriter, r *http.Request, database *sql.DB, s *store.NodeStore, agentId string) bool {
 	// Identity binding: the presented client certificate (the CURRENT one) must
 	// match the node requesting the rotation.
 	if ok, cause := verifyNodeCertBinding(r, database, agentId); !ok {
 		logs.Warnf("[CERTROTATION] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
 		http.Error(w, "Forbidden", http.StatusForbidden)
-		return
+		return false
 	}
 
 	// Refuse a node-initiated rotation when client-certificate validation is
@@ -239,7 +281,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	if config.Current == nil || !config.Current.DSCPullServer.ClientCertValidationEnabled() {
 		logs.Warnf("[CERTROTATION] Refusing node-initiated certificate rotation for agentId=%q: client-certificate validation is disabled (enable_client_cert_validation=false), the node identity cannot be established", agentId)
 		http.Error(w, "Forbidden: certificate rotation requires client-certificate validation", http.StatusForbidden)
-		return
+		return false
 	}
 
 	// The rotation is only accepted if the server signaled the need (header
@@ -252,7 +294,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	if err != nil {
 		logs.Errorf("[CERTROTATION] Error reading rotation flag for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+		return false
 	}
 	if !found {
 		force = 0
@@ -267,17 +309,23 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		// progress", see §3.12).
 		logs.Warnf("[CERTROTATION] Certificate rotation not enabled for agentId=%q: rejecting", agentId)
 		http.Error(w, "Forbidden: certificate rotation is not enabled", http.StatusForbidden)
-		return
+		return false
 	}
+	return true
+}
 
+// parseRotationRequest reads the bounded request body and extracts the new
+// CertificateInformation. It writes the refusal response and returns ok=false on
+// an unreadable body, invalid JSON or a missing CertificateInformation.
+func parseRotationRequest(w http.ResponseWriter, r *http.Request, agentId string) (*rotationRequest, bool) {
 	body, err := readBodyLimited(w, r, maxDSCRequestBody)
 	if err != nil {
-		return
+		return nil, false
 	}
 	var req map[string]interface{}
 	if err := json.Unmarshal(body, &req); err != nil {
 		http.Error(w, "Bad request: invalid JSON", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	// The client (LCM) wraps the new certificate under
 	// "RotationInformation"."CertificateInformation" (the "RotateCertificate
@@ -288,35 +336,92 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		certInfo = asObject(req, "CertificateInformation")
 	}
 	if certInfo == nil {
-		logs.Warnf("[CERTROTATION] Bad request for agentId=%q: CertificateInformation missing (body=%s)", agentId, string(body))
+		// The body is NOT echoed in the log (F25): it can carry certificate/key
+		// material, which must never be written to the log.
+		logs.Warnf("[CERTROTATION] Bad request for agentId=%q: CertificateInformation missing", agentId)
 		http.Error(w, "Bad request: CertificateInformation missing", http.StatusBadRequest)
-		return
+		return nil, false
 	}
 	thumbprint := strings.ToLower(strings.TrimSpace(asString(certInfo["Thumbprint"])))
-	if thumbprint == "" {
-		http.Error(w, "Bad request: CertificateInformation.Thumbprint missing", http.StatusBadRequest)
-		return
-	}
-	subject := asString(certInfo["Subject"])
-	issuer := asString(certInfo["Issuer"])
-	notbefore := asString(certInfo["NotBefore"])
-	notafter := asString(certInfo["NotAfter"])
 	// Public key of the NEW certificate, carried by the "PublicKey" field of the
 	// CertificateInformation (base64, §3.12). The certificate presented at TLS is
 	// the OLD one, so it cannot be extracted from the handshake. If the field is
 	// absent/unreadable, we keep the existing value (COALESCE): the node's next
 	// re-registration will refresh it from the current cert.
 	pubKey, keyAlgo := parsePublicKeyField(asString(certInfo["PublicKey"]))
+	return &rotationRequest{
+		thumbprint: thumbprint,
+		subject:    asString(certInfo["Subject"]),
+		issuer:     asString(certInfo["Issuer"]),
+		notbefore:  asString(certInfo["NotBefore"]),
+		notafter:   asString(certInfo["NotAfter"]),
+		pubKey:     pubKey,
+		keyAlgo:    keyAlgo,
+	}, true
+}
 
+// validateNewCertificate checks the NEW certificate fields before any state is
+// changed: a thumbprint is required, the validity window must be sane (NotBefore
+// <= NotAfter, and NotAfter not already in the past when it can be parsed), and
+// the thumbprint must not already be bound to another node. It writes the refusal
+// response and returns ok=false on invalid input. No certificate/key material is
+// logged (F25).
+func validateNewCertificate(w http.ResponseWriter, s *store.NodeStore, agentId string, req *rotationRequest) bool {
+	if req.thumbprint == "" {
+		http.Error(w, "Bad request: CertificateInformation.Thumbprint missing", http.StatusBadRequest)
+		return false
+	}
+	if !validRotationWindow(req.notbefore, req.notafter) {
+		http.Error(w, "Bad request: invalid certificate validity window", http.StatusBadRequest)
+		return false
+	}
+	inUse, err := s.CertificateThumbprintInUse(agentId, req.thumbprint)
+	if err != nil {
+		logs.Errorf("[CERTROTATION] Error checking thumbprint uniqueness for agentId=%q: %v", agentId, err)
+		http.Error(w, "Internal server error", http.StatusInternalServerError)
+		return false
+	}
+	if inUse {
+		logs.Warnf("[CERTROTATION] Refusing certificate rotation for agentId=%q: thumbprint already bound to another node", agentId)
+		http.Error(w, "Conflict: certificate thumbprint is already bound to another node", http.StatusConflict)
+		return false
+	}
+	return true
+}
+
+// validRotationWindow reports whether the NotBefore/NotAfter pair is sane: when
+// both parse, NotBefore must not be after NotAfter; when NotAfter parses to a
+// definite past instant the certificate is already expired and must be refused. A
+// missing or unparseable date is not proof of invalidity, so it does not reject
+// (the LCM often omits NotBefore).
+func validRotationWindow(notbefore, notafter string) bool {
+	nb, nbErr := parseCertTime(notbefore)
+	na, naErr := parseCertTime(notafter)
+	if nbErr == nil && !nb.IsZero() && naErr == nil && !na.IsZero() && nb.After(na) {
+		return false
+	}
+	if naErr == nil && !na.IsZero() && na.Before(time.Now().UTC()) {
+		return false
+	}
+	return true
+}
+
+// persistRotation applies an accepted rotation: it re-verifies the node still
+// exists, records the new certificate fields (the old one is retired in place by
+// RotateCertificate) and clears the forced-renewal flag, marks the compiled MOF
+// stale, and audits the change. It writes the refusal response and returns
+// ok=false on a database error. Every failure path returns WITHOUT having changed
+// the node's certificate (the old one stays valid).
+func persistRotation(w http.ResponseWriter, r *http.Request, s *store.NodeStore, agentId string, req *rotationRequest, database *sql.DB) bool {
 	// Check that the node exists (404 otherwise).
 	exists, err := s.NodeExists(agentId)
 	if err != nil {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+		return false
 	}
 	if !exists {
 		http.Error(w, "Not found", http.StatusNotFound)
-		return
+		return false
 	}
 
 	// Read the node's CURRENT (old) thumbprint so the audit records the
@@ -326,22 +431,22 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	if err != nil {
 		logs.Errorf("[CERTROTATION] Error reading old thumbprint for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+		return false
 	}
 
 	// Updates the certificate and clears the forced renewal flag: the rotation
 	// succeeded, the node must no longer be solicited "ASAP".
-	if err := s.RotateCertificate(agentId, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo); err != nil {
+	if err := s.RotateCertificate(agentId, req.thumbprint, req.subject, req.issuer, req.notbefore, req.notafter, req.pubKey, req.keyAlgo); err != nil {
 		logs.Errorf("[CERTROTATION] Failed to update certificate for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
+		return false
 	}
-	logs.Infof("[CERTROTATION] Rotated certificate for agentId=%q: new thumbprint=%s", agentId, thumbprint)
+	logs.Infof("[CERTROTATION] Rotated certificate for agentId=%q: new thumbprint=%s", agentId, req.thumbprint)
 
 	// The node's certificate was replaced: the MOF compiled with the previous
 	// certificate (the credentials are encrypted with it) is now stale and must
 	// be marked for recompilation so the new certificate is used.
-	markNodeRecompileOnCertificateReplace(database, agentId, oldThumb, thumbprint)
+	markNodeRecompileOnCertificateReplace(database, agentId, oldThumb, req.thumbprint)
 
 	// Audit the node-initiated rotation (actor node:<agent_id>). The identity is
 	// established (mTLS validation enabled + binding checked above), so the
@@ -350,10 +455,15 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	driver := config.Current.Database.Driver
 	ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 	_ = store.InsertAuditBeforeAfter(database, driver, NodeActor(agentId), "agent.certificate_rotation", "agent",
-		fmt.Sprintf("Node-initiated certificate rotation for agent_id=%s: certificate thumbprint changed %s -> %s", agentId, oldThumb, thumbprint),
-		oldThumb, thumbprint, ip)
+		fmt.Sprintf("Node-initiated certificate rotation for agent_id=%s: certificate thumbprint changed %s -> %s", agentId, oldThumb, req.thumbprint),
+		oldThumb, req.thumbprint, ip)
 
-	// Response: no data (§3.12.5.1.1.2 "Response Body: None"), status 201 Created.
+	return true
+}
+
+// writeRotationResponse emits the §3.12.5.1.1.2 "Response Body: None" response
+// with status 201 Created.
+func writeRotationResponse(w http.ResponseWriter) {
 	w.Header().Set("ProtocolVersion", "2.0")
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusCreated)

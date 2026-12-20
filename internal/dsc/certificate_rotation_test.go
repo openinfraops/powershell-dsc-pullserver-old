@@ -486,3 +486,194 @@ func TestCertificateRotationHandler_AuditsRotation(t *testing.T) {
 		t.Fatalf("expected after_value %q, got %q", newThumb, after)
 	}
 }
+
+// TestValidRotationWindow is the unit guard for validateNewCertificate's
+// validity-window rule: NotBefore must not be after NotAfter, and a NotAfter that
+// is already in the past (expired) is refused. Missing or unparseable dates are
+// not proof of invalidity, so they do not reject.
+func TestValidRotationWindow(t *testing.T) {
+	cases := []struct {
+		name, nb, na string
+		want         bool
+	}{
+		{name: "valid future", nb: "2026-01-01T00:00:00Z", na: "2031-01-01T00:00:00Z", want: true},
+		{name: "notbefore after notafter", nb: "2031-01-01T00:00:00Z", na: "2026-01-01T00:00:00Z", want: false},
+		{name: "expired notafter", nb: "2020-01-01T00:00:00Z", na: "2021-01-01T00:00:00Z", want: false},
+		{name: "both empty", nb: "", na: "", want: true},
+		{name: "only notafter empty", nb: "2026-01-01T00:00:00Z", na: "", want: true},
+		{name: "unparseable dates", nb: "garbage", na: "garbage", want: true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if got := validRotationWindow(c.nb, c.na); got != c.want {
+				t.Errorf("validRotationWindow(%q,%q) = %v, want %v", c.nb, c.na, got, c.want)
+			}
+		})
+	}
+}
+
+// TestCertificateRotationHandler_ExpiredCertificateRefused verifies that a
+// rotation whose new certificate is already expired (NotAfter in the past) is
+// refused with 400 and the node's current certificate is left unchanged.
+func TestCertificateRotationHandler_ExpiredCertificateRefused(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	if err := testutil.SetupDscSettingsDB(database, true); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InjectShared(t, database, true)
+
+	cert := testutil.GenDSCClientCert(t)
+	sum := sha1.Sum(cert.Raw)
+	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		agentID, "NODE", oldThumb, "compliant"); err != nil {
+		t.Fatal(err)
+	}
+
+	const newThumb = "aabbccddeeff00112233445566778899aabbccdd"
+	body := fmt.Sprintf(`{"RotationInformation":{"CertificateInformation":{"Thumbprint":"%s","Subject":"NewSubj","NotBefore":"2020-01-01T00:00:00Z","NotAfter":"2021-01-01T00:00:00Z"}}}`, newThumb)
+	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/Nodes(AgentId='"+agentID+"')/CertificateRotation", strings.NewReader(body))
+	req.SetPathValue("node", "Nodes(AgentId='"+agentID+"')")
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+
+	rec := httptest.NewRecorder()
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for an expired certificate, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var stored string
+	if err := database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != oldThumb {
+		t.Fatalf("expected old thumbprint unchanged %q, got %q", oldThumb, stored)
+	}
+}
+
+// TestCertificateRotationHandler_ThumbprintAlreadyBoundRefused verifies that a
+// rotation adopting a thumbprint already held by ANOTHER node is refused with 409
+// (SEC2: a thumbprint must be unique across nodes) and the current certificate is
+// left unchanged.
+func TestCertificateRotationHandler_ThumbprintAlreadyBoundRefused(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	if err := testutil.SetupDscSettingsDB(database, true); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InjectShared(t, database, true)
+
+	cert := testutil.GenDSCClientCert(t)
+	sum := sha1.Sum(cert.Raw)
+	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		agentID, "NODE", oldThumb, "compliant"); err != nil {
+		t.Fatal(err)
+	}
+	const otherID = "aaaaaaaa-1111-2222-3333-444455556666"
+	const conflictThumb = "aabbccddeeff00112233445566778899aabbccdd"
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		otherID, "OTHER", conflictThumb, "compliant"); err != nil {
+		t.Fatal(err)
+	}
+
+	body := fmt.Sprintf(`{"RotationInformation":{"CertificateInformation":{"Thumbprint":"%s","Subject":"NewSubj","NotBefore":"2026-01-01T00:00:00Z","NotAfter":"2031-01-01T00:00:00Z"}}}`, conflictThumb)
+	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/Nodes(AgentId='"+agentID+"')/CertificateRotation", strings.NewReader(body))
+	req.SetPathValue("node", "Nodes(AgentId='"+agentID+"')")
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+
+	rec := httptest.NewRecorder()
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for a thumbprint already bound to another node, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var stored string
+	if err := database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != oldThumb {
+		t.Fatalf("expected old thumbprint unchanged %q, got %q", oldThumb, stored)
+	}
+}
+
+// TestCertificateRotationHandler_WrongNodeCertRefused verifies the identity
+// binding refusal: a client certificate that does not match the registered node
+// (bad signature / wrong node) yields 403 and the certificate is left unchanged.
+func TestCertificateRotationHandler_WrongNodeCertRefused(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	if err := testutil.SetupDscSettingsDB(database, true); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InjectShared(t, database, true)
+
+	// The registered thumbprint does NOT match the certificate presented at TLS.
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
+	const registeredThumb = "0000000000000000000000000000000000000000"
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		agentID, "NODE", registeredThumb, "compliant"); err != nil {
+		t.Fatal(err)
+	}
+	cert := testutil.GenDSCClientCert(t)
+
+	body := `{"CertificateInformation":{"Thumbprint":"aabbccddeeff00112233445566778899aabbccdd","NotBefore":"2026-01-01T00:00:00Z","NotAfter":"2031-01-01T00:00:00Z"}}`
+	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/Nodes(AgentId='"+agentID+"')/CertificateRotation", strings.NewReader(body))
+	req.SetPathValue("node", "Nodes(AgentId='"+agentID+"')")
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+
+	rec := httptest.NewRecorder()
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for a certificate that does not match the node, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var stored string
+	if err := database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != registeredThumb {
+		t.Fatalf("expected registered thumbprint unchanged %q, got %q", registeredThumb, stored)
+	}
+}
+
+// TestCertificateRotationHandler_DBErrorLeavesOldCertValid verifies the fail-closed
+// persistence rule: a database error on the write step (RotateCertificate) yields
+// 500 and the node's current certificate is left valid (unchanged). The old
+// certificate stays in place until the new one is stored.
+func TestCertificateRotationHandler_DBErrorLeavesOldCertValid(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	if err := testutil.SetupDscSettingsDB(database, true); err != nil {
+		t.Fatal(err)
+	}
+	testutil.InjectShared(t, database, true)
+
+	cert := testutil.GenDSCClientCert(t)
+	sum := sha1.Sum(cert.Raw)
+	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		agentID, "NODE", oldThumb, "compliant"); err != nil {
+		t.Fatal(err)
+	}
+	// Any UPDATE to agents now fails (a real DB error on the persist step).
+	if _, err := database.Exec(`CREATE TRIGGER fail_agents_update BEFORE UPDATE ON agents BEGIN SELECT RAISE(ABORT, 'forced persist failure'); END`); err != nil {
+		t.Fatalf("create trigger: %v", err)
+	}
+
+	const newThumb = "aabbccddeeff00112233445566778899aabbccdd"
+	body := fmt.Sprintf(`{"RotationInformation":{"CertificateInformation":{"Thumbprint":"%s","Subject":"NewSubj","NotBefore":"2026-01-01T00:00:00Z","NotAfter":"2031-01-01T00:00:00Z"}}}`, newThumb)
+	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/Nodes(AgentId='"+agentID+"')/CertificateRotation", strings.NewReader(body))
+	req.SetPathValue("node", "Nodes(AgentId='"+agentID+"')")
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+
+	rec := httptest.NewRecorder()
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500 on a persist DB error, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var stored string
+	if err := database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentID).Scan(&stored); err != nil {
+		t.Fatal(err)
+	}
+	if stored != oldThumb {
+		t.Fatalf("expected old thumbprint unchanged %q, got %q", oldThumb, stored)
+	}
+}

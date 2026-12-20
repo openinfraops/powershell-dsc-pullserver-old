@@ -176,6 +176,17 @@ func (s *NodeStore) NodeThumbprint(agentID string) (string, bool, error) {
 	return thumb, found, err
 }
 
+// CertificateThumbprintInUse reports whether a node DIFFERENT from agentID
+// already holds the given certificate thumbprint. A thumbprint must be unique
+// across nodes: accepting an already-bound thumbprint on a rotation would let one
+// node's identity be claimed by another using the same certificate (SEC2). A real
+// DB error is returned so a serving path can fail closed.
+func (s *NodeStore) CertificateThumbprintInUse(agentID, thumbprint string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM agents WHERE certificate_thumbprint = ? AND agent_id <> ?`, thumbprint, agentID).Scan(&n)
+	return n > 0, err
+}
+
 // RotateCertificate replaces a node's certificate fields and clears the forced
 // renewal flag (the rotation succeeded; the node must no longer be solicited
 // ASAP). The public key and algorithm are kept when the request carried an empty
