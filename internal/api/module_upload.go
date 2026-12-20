@@ -139,24 +139,25 @@ func (f *moduleUploadFlow) handleZip() bool {
 	return false
 }
 
-// processNupkg decompresses the uploaded nupkg/zip, extracts the module name and
-// version from the root .psd1, re-packs the module and stores it. (Removed the
-// temporary zip backup.)
-func (f *moduleUploadFlow) processNupkg() {
+// readNupkgModuleFiles opens the zip archive, iterates its entries (skipping
+// NuGet metadata, rejecting traversal and bounding the decompression), and
+// returns the extracted files plus the root .psd1 name/content. It writes a
+// response and returns ok=false on an invalid entry or archive.
+func (f *moduleUploadFlow) readNupkgModuleFiles() (map[string][]byte, string, string, bool) {
 	log.Printf("[DEBUG] zip.NewReader...")
 	zipReader, err := zip.NewReader(bytes.NewReader(f.nupkgBytes), int64(len(f.nupkgBytes)))
 	if err != nil {
 		f.w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(f.w, "Not a valid zip: %v\n", err)
-		return
+		return nil, "", "", false
 	}
-	var psd1Content string
-	var psd1Name string
 	moduleFiles := make(map[string][]byte)
+	psd1Name := ""
+	psd1Content := ""
 	log.Printf("[DEBUG] Loop zip files...")
 	if len(zipReader.File) > maxModuleZipEntries {
 		http.Error(f.w, "Archive contains too many entries", http.StatusBadRequest)
-		return
+		return nil, "", "", false
 	}
 	var totalDecompressed int64
 	for _, file := range zipReader.File {
@@ -171,28 +172,28 @@ func (f *moduleUploadFlow) processNupkg() {
 		// Reject dangerous entry names (directory traversal).
 		if unsafeZipEntryName(file.Name) {
 			http.Error(f.w, "Archive contains an unsafe entry name", http.StatusBadRequest)
-			return
+			return nil, "", "", false
 		}
 		fileReader, err := file.Open()
 		if err != nil {
 			http.Error(f.w, "Error reading archive entry", http.StatusBadRequest)
-			return
+			return nil, "", "", false
 		}
 		// Bound the decompression of each entry (anti zip-bomb).
 		fileBytes, err := ioutil.ReadAll(io.LimitReader(fileReader, maxModuleZipEntryBytes+1))
 		fileReader.Close()
 		if err != nil {
 			http.Error(f.w, "Error reading archive entry", http.StatusBadRequest)
-			return
+			return nil, "", "", false
 		}
 		if len(fileBytes) > maxModuleZipEntryBytes {
 			http.Error(f.w, "Archive entry too large", http.StatusBadRequest)
-			return
+			return nil, "", "", false
 		}
 		totalDecompressed += int64(len(fileBytes))
 		if totalDecompressed > maxModuleZipTotalBytes {
 			http.Error(f.w, "Archive too large after decompression", http.StatusBadRequest)
-			return
+			return nil, "", "", false
 		}
 		moduleFiles[file.Name] = fileBytes
 		// Look for the .psd1 at the root
@@ -202,9 +203,12 @@ func (f *moduleUploadFlow) processNupkg() {
 			log.Printf("[DEBUG] Found root psd1: %s", psd1Name)
 		}
 	}
-	log.Printf("[DEBUG] ExtractModuleInfo...")
-	name := ""
-	version := ""
+	return moduleFiles, psd1Name, psd1Content, true
+}
+
+// extractModuleInfoFromPsd1 parses the module name and version from the root
+// .psd1 content.
+func extractModuleInfoFromPsd1(psd1Name, psd1Content string) (name, version string) {
 	if psd1Name != "" {
 		name = strings.TrimSuffix(filepath.Base(psd1Name), ".psd1")
 		version = ""
@@ -220,13 +224,26 @@ func (f *moduleUploadFlow) processNupkg() {
 			}
 		}
 	}
+	return name, version
+}
+
+// processNupkg decompresses the uploaded nupkg/zip, extracts the module name and
+// version from the root .psd1, re-packs the module and stores it. (Removed the
+// temporary zip backup.)
+func (f *moduleUploadFlow) processNupkg() {
+	moduleFiles, psd1Name, psd1Content, ok := f.readNupkgModuleFiles()
+	if !ok {
+		return
+	}
+	log.Printf("[DEBUG] ExtractModuleInfo...")
+	name, version := extractModuleInfoFromPsd1(psd1Name, psd1Content)
 	if name == "" || version == "" {
 		http.Error(f.w, "Module info not found in root psd1", http.StatusBadRequest)
 		return
 	}
 	// Check whether the module already exists
 	var count int
-	err = f.db.QueryRow(`SELECT COUNT(*) FROM modules WHERE name = ? AND version = ?`, name, version).Scan(&count)
+	err := f.db.QueryRow(`SELECT COUNT(*) FROM modules WHERE name = ? AND version = ?`, name, version).Scan(&count)
 	if err == nil && count > 0 {
 		http.Error(f.w, "This module and version already exist.", http.StatusConflict)
 		return
