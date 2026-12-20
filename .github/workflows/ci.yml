@@ -52,6 +52,27 @@ jobs:
           fi
           echo "All tracked .go files are gofmt-clean."
 
+      # Fails the job when any production handler reaches for the process-wide
+      # db.Shared() pool. Since OPT6/F24 every API/DSC/Web handler receives its
+      # *sql.DB pool (or a store) via the constructor at route registration, so
+      # no handler should read the global pool. This keeps a naked
+      # `db.Shared()` in a handler from ever sneaking back in. Scope: the three
+      # handler packages (internal/dsc, internal/api, internal/web), excluding
+      # _test.go. The store/testutil packages are out of scope (test support +
+      # the store comments referencing the pattern).
+      - name: Ensure no handler references db.Shared() (OPT6/F24)
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHARED_REFS=$(git grep -n 'db\.Shared()' -- 'internal/dsc/*.go' 'internal/api/*.go' 'internal/web/*.go' | grep -v '_test\.go' || true)
+          if [ -n "$SHARED_REFS" ]; then
+            echo "::error::Handlers must not reach for the process-wide db.Shared() pool (OPT6/F24):"
+            echo "${SHARED_REFS}"
+            echo "Thread the *sql.DB pool in via the handler constructor (dbConn *sql.DB) or an injected store."
+            exit 1
+          fi
+          echo "No handler references db.Shared()."
+
       # Fail the job when the release version markers drift apart. build/version.json
       # is the single source of truth for the app/tag version. Since FN3 the schema
       # is a single ordered migration set (numbered, with a SQLite and SQL Server
