@@ -8,6 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // searchAgentItem is a search result on the nodes side.
@@ -67,7 +68,7 @@ func GlobalSearchHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		database := dbConn
 
-		isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
+		isMSSQL := store.IsMSSQL(config.Current.Database.Driver)
 		// LIMIT is not valid in T-SQL (MSSQL): we use OFFSET/FETCH.
 		limitClause := "LIMIT ?"
 		if isMSSQL {

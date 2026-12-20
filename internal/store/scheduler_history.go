@@ -68,7 +68,7 @@ func UpsertSchedulerTask(db *sql.DB, driver, taskName, displayName string, nextR
 		nextAny = formatTS(*nextRunAt)
 	}
 	now := NowValue(driver)
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		_, err := db.Exec(`
 IF EXISTS (SELECT 1 FROM scheduler_tasks WHERE task_name = ?)
 BEGIN
@@ -100,7 +100,7 @@ func BeginSchedulerTaskRun(db *sql.DB, driver, taskName, displayName, triggerSou
 		nextAny = formatTS(*nextRunAt)
 	}
 	now := NowValue(driver)
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		if _, err := db.Exec(`UPDATE scheduler_tasks SET last_run_at = ?, next_run_at = ?, last_status = 'running', last_message = NULL, updated_at = ? WHERE task_name = ?`, started, nextAny, now, taskName); err != nil {
 			return err
 		}
@@ -121,7 +121,7 @@ func CompleteSchedulerTaskRun(db *sql.DB, driver, taskName, status, message stri
 	if nextRunAt != nil {
 		nextAny = formatTS(*nextRunAt)
 	}
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		if _, err := db.Exec(`
 WITH latest AS (
 	SELECT TOP (1) id FROM scheduler_task_runs WHERE task_name = ? AND status = 'running' ORDER BY started_at DESC
@@ -223,7 +223,7 @@ func ListSchedulerTaskRunsPage(db *sql.DB, driver, taskName string, offset, limi
 		err  error
 	)
 
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		rows, err = db.Query(`
 SELECT task_name, started_at, finished_at, status, message, trigger_source
 FROM scheduler_task_runs
@@ -278,7 +278,7 @@ func CancelRunningSchedulerTasks(db *sql.DB, driver string, cancelledAt time.Tim
 
 	var result sql.Result
 	var err error
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		result, err = db.Exec(`
 UPDATE scheduler_task_runs
 SET finished_at = ?, status = 'cancelled', message = CASE WHEN message IS NULL OR LTRIM(RTRIM(message)) = '' THEN ? ELSE message END
@@ -301,7 +301,7 @@ WHERE status = 'running'
 	}
 
 	if cancelledCount > 0 {
-		if driver == "mssql" || driver == "sqlserver" {
+		if IsMSSQL(driver) {
 			_, err = db.Exec(`
 UPDATE scheduler_tasks
 SET last_status = 'cancelled', last_message = ?, updated_at = ?

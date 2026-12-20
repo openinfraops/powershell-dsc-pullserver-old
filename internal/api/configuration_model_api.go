@@ -361,7 +361,7 @@ func GetConfigurationModelDetailHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Get the current config by name
 		// MSSQL: uses TOP 1, SQLite: uses LIMIT 1
 		query := ""
-		if strings.Contains(strings.ToLower(config.Current.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(config.Current.Database.Driver), "mssql") {
+		if store.IsMSSQL(config.Current.Database.Driver) {
 			query = `SELECT TOP 1 id, name, original_name, previous_id, upload_date, uploaded_by, mof_file, last_usage FROM configuration_model WHERE name = ? ORDER BY upload_date DESC`
 		} else {
 			query = `SELECT id, name, original_name, previous_id, upload_date, uploaded_by, mof_file, last_usage FROM configuration_model WHERE name = ? ORDER BY upload_date DESC LIMIT 1`

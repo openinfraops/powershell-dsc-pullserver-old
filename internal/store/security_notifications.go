@@ -148,7 +148,7 @@ func InsertOrBumpSecurityNotification(database *sql.DB, driver, action, target, 
 // fingerprint, or 0 when there is none.
 func findOpenNotification(database *sql.DB, driver, fingerprint string) (int64, error) {
 	var id int64
-	if isMSSQL() || strings.Contains(strings.ToLower(driver), "mssql") || strings.Contains(strings.ToLower(driver), "sqlserver") {
+	if isMSSQL() || IsMSSQL(driver) {
 		err := database.QueryRow(`SELECT TOP 1 id FROM security_notifications WHERE fingerprint = ? AND status = ? ORDER BY id DESC`,
 			fingerprint, NotificationStatusOpen).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {

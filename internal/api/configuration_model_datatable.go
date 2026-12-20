@@ -10,6 +10,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // configModelDTRow is the row returned to DataTable (without the mof_file BLOB,
@@ -31,12 +32,6 @@ type configModelDTResponse struct {
 	RecordsTotal    int                `json:"recordsTotal"`
 	RecordsFiltered int                `json:"recordsFiltered"`
 	Data            []configModelDTRow `json:"data"`
-}
-
-// isMSSQLDriver determines whether the current DB driver is MSSQL (vs SQLite).
-func isMSSQLDriver(driver string) bool {
-	d := strings.ToLower(driver)
-	return strings.Contains(d, "mssql") || strings.Contains(d, "sqlserver")
 }
 
 // ListConfigurationModelsDataTableHandler implements the DataTables
@@ -83,7 +78,7 @@ func ListConfigurationModelsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 			orderDir = "desc"
 		}
 
-		isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
+		isMSSQL := store.IsMSSQL(config.Current.Database.Driver)
 
 		// Common WHERE clauses: only the latest version of each config.
 		where := " WHERE original_name = name"

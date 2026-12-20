@@ -55,10 +55,21 @@ func (mssqlDialect) Page(sql string, limit, offset int, args []any) (string, []a
 	return sql, args
 }
 
+// IsMSSQL reports whether the given database driver name targets Microsoft SQL
+// Server (T-SQL). Both the legacy "mssql" name and the "sqlserver" name are
+// accepted, and the match is case-insensitive and tolerant of a driver string
+// that embeds the token (e.g. "azuresqlserver"). This is the single canonical
+// predicate for driver-conditional SQL; prefer it over inline
+// `driver == "mssql" || driver == "sqlserver"` or
+// `strings.Contains(..., "mssql")` branches.
+func IsMSSQL(driver string) bool {
+	d := strings.ToLower(strings.TrimSpace(driver))
+	return strings.Contains(d, "mssql") || strings.Contains(d, "sqlserver")
+}
+
 // For returns the Dialect for a database driver name.
 func For(driver string) Dialect {
-	d := strings.ToLower(driver)
-	if d == "mssql" || d == "sqlserver" {
+	if IsMSSQL(driver) {
 		return mssqlDialect{}
 	}
 	return sqliteDialect{}

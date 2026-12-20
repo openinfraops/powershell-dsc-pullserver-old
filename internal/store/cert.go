@@ -38,7 +38,7 @@ func NormalizeCertificateThumbprints(database *sql.DB, driver string) (int64, er
 		result sql.Result
 		err    error
 	)
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		result, err = database.Exec(`UPDATE agents SET certificate_thumbprint = LOWER(certificate_thumbprint) WHERE certificate_thumbprint IS NOT NULL AND certificate_thumbprint <> LOWER(certificate_thumbprint)`)
 	} else {
 		result, err = database.Exec(`UPDATE agents SET certificate_thumbprint = lower(certificate_thumbprint) WHERE certificate_thumbprint IS NOT NULL AND certificate_thumbprint <> lower(certificate_thumbprint)`)

@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"fmt"
-	"strings"
 )
 
 // RunIndexMaintenance optimizes indexes (and, for SQLite, optionally compacts the
@@ -19,13 +18,10 @@ import (
 //     sharing the connection pool with the HTTP server. The vacuum parameter is
 //     ignored.
 func RunIndexMaintenance(database *sql.DB, driver string, vacuum bool) (string, error) {
-	driver = strings.ToLower(driver)
-	switch driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(driver) {
 		return runMSSQLIndexMaintenance(database)
-	default:
-		return runSQLiteIndexMaintenance(database, vacuum)
 	}
+	return runSQLiteIndexMaintenance(database, vacuum)
 }
 
 // runSQLiteIndexMaintenance runs PRAGMA optimize then REINDEX (always) and, if

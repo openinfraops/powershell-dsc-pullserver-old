@@ -1,7 +1,6 @@
 package store
 
 import (
-	"strings"
 	"time"
 )
 
@@ -18,7 +17,7 @@ import (
 //   - MSSQL columns are DATETIME2, so a time.Time is bound directly — identical
 //     to the previous GETUTCDATE().
 func NowValue(driver string) interface{} {
-	if d := strings.ToLower(driver); d == "mssql" || d == "sqlserver" {
+	if IsMSSQL(driver) {
 		return time.Now().UTC()
 	}
 	return time.Now().UTC().Format("2006-01-02 15:04:05")

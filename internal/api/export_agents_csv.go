@@ -11,6 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ExportAgentsCSVHandler exports the agents (nodes) list as a CSV file.
@@ -65,7 +66,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 		if r.URL.Query().Get("stale") == "true" {
 			staleDays, _ := strconv.Atoi(r.URL.Query().Get("stale_days"))
 			cutoff := staleCutoff(staleDays)
-			if isMSSQLDriver(config.Current.Database.Driver) {
+			if store.IsMSSQL(config.Current.Database.Driver) {
 				q += " AND (last_communication IS NULL OR last_communication < ?)"
 				args = append(args, cutoff)
 			} else {

@@ -71,7 +71,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 		driver := config.Current.Database.Driver
 		if driver == "sqlite" {
 			_, err = database.Exec(`INSERT OR IGNORE INTO agents (agent_id, node_name, last_communication, state) VALUES (?, ?, ?, ?)`, tempAgentId, req.NodeName, "0000-00-01 00:00:00", "waiting_for_registration")
-		} else if driver == "mssql" {
+		} else if store.IsMSSQL(driver) {
 			// MSSQL: insert with the minimum valid date
 			_, err = database.Exec(`IF NOT EXISTS (SELECT 1 FROM agents WHERE agent_id = ?) INSERT INTO agents (agent_id, node_name, last_communication, state) VALUES (?, ?, ?, ?)`, tempAgentId, tempAgentId, req.NodeName, "1753-01-01 00:00:00", "waiting_for_registration")
 		} else {

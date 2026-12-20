@@ -19,10 +19,9 @@ func CleanupOldReports(database *sql.DB, driver string, retentionDays int) (int6
 		err    error
 	)
 
-	switch driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(driver) {
 		result, err = database.Exec(`DELETE FROM reports WHERE created_at < DATEADD(day, -?, ?)`, retentionDays, time.Now().UTC())
-	default:
+	} else {
 		modifier := fmt.Sprintf("-%d days", retentionDays)
 		result, err = database.Exec(`DELETE FROM reports WHERE datetime(created_at) < datetime('now', ?)`, modifier)
 	}

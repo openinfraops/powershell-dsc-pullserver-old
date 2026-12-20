@@ -96,7 +96,7 @@ func SaveConfigurationRepoSettings(database *sql.DB, driver string, settings Con
 		return passErr
 	}
 	settings.RepositoryPassword = password
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		_, err := database.Exec(`IF EXISTS (SELECT 1 FROM configuration_repo_settings WHERE id = 1)
 UPDATE configuration_repo_settings SET enabled = ?, repository_url = ?, branch = ?, checkout_directory = ?, compiler_script = ?, powershell_executable = ?, repository_username = ?, repository_password = ?, sync_interval_mins = ?, compile_on_node_registration = ?, legacy_imported = ?, updated_at = ? WHERE id = 1
 ELSE

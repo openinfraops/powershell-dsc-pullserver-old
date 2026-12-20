@@ -129,7 +129,7 @@ func GetDscSettings(database *sql.DB) (DscSettings, error) {
 // (SQLite: ON CONFLICT; MSSQL: IF EXISTS/ELSE).
 func SaveDscSettings(database *sql.DB, driver string, settings DscSettings) error {
 	now := NowValue(driver)
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		_, err := database.Exec(`IF EXISTS (SELECT 1 FROM dsc_settings WHERE id = 1)
 UPDATE dsc_settings SET certificate_rotation_enabled = ?, certificate_renewal_days = ?, reregistration_mode = ?, ephemeral_reregistration_mode = ?, default_persistent = ?, persistent_name_regex = ?, non_persistent_name_regex = ?, drift_enabled = ?, drift_detection_interval_mins = ?, drift_transition_threshold = ?, drift_period_hours = ?, drift_alert_repeat_minutes = ?, drift_max_resources_per_report = ?, legacy_imported = ?, registration_validation_mode = ?, group_deployment_enabled = ?, updated_at = ? WHERE id = 1
 ELSE

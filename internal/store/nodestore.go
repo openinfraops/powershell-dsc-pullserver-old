@@ -39,10 +39,9 @@ func (s *NodeStore) DB() *sql.DB { return s.db }
 // matching report exists.
 func (s *NodeStore) GetReport(agentID, jobID string) (string, error) {
 	var query string
-	switch s.driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(s.driver) {
 		query = `SELECT TOP 1 raw_json FROM reports WHERE agent_id = ? AND job_id = ? ORDER BY created_at DESC`
-	default:
+	} else {
 		query = `SELECT raw_json FROM reports WHERE agent_id = ? AND job_id = ? ORDER BY created_at DESC LIMIT 1`
 	}
 	var raw string
@@ -55,10 +54,9 @@ func (s *NodeStore) GetReport(agentID, jobID string) (string, error) {
 // has no report.
 func (s *NodeStore) GetLatestReport(agentID string) (string, error) {
 	var query string
-	switch s.driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(s.driver) {
 		query = `SELECT TOP 1 raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC`
-	default:
+	} else {
 		query = `SELECT raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1`
 	}
 	var raw string

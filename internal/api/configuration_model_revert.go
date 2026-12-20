@@ -59,7 +59,7 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Identify the current active version (name == base, original_name == base).
 		var activeID int64
 		var lookupErr error
-		if isMSSQLDriver(config.Current.Database.Driver) {
+		if store.IsMSSQL(config.Current.Database.Driver) {
 			lookupErr = dbConn.QueryRow("SELECT TOP 1 id FROM configuration_model WHERE original_name = ? AND name = ? ORDER BY upload_date DESC", base, base).Scan(&activeID)
 		} else {
 			lookupErr = dbConn.QueryRow("SELECT id FROM configuration_model WHERE original_name = ? AND name = ? ORDER BY upload_date DESC LIMIT 1", base, base).Scan(&activeID)

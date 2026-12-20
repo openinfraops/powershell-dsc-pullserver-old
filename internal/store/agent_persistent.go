@@ -30,7 +30,7 @@ func SetAgentState(database *sql.DB, driver, agentId, state string) error {
 // which a re-registration is accepted.
 func OpenAgentReregistrationWindow(database *sql.DB, driver, agentId string, until time.Time) error {
 	var val interface{}
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		val = until.UTC()
 	} else {
 		val = until.UTC().Format("2006-01-02 15:04:05")

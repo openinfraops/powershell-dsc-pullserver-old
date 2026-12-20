@@ -29,8 +29,7 @@ func isMSSQL() bool {
 	if config.Current == nil {
 		return false
 	}
-	d := strings.ToLower(config.Current.Database.Driver)
-	return strings.Contains(d, "mssql") || strings.Contains(d, "sqlserver")
+	return IsMSSQL(config.Current.Database.Driver)
 }
 
 // DefaultErrorFingerprintDailyLimit bounds the number of distinct fingerprints a
@@ -309,10 +308,9 @@ func PurgeErrorOccurrences(database *sql.DB, driver string, retentionDays int) (
 	driver = strings.ToLower(driver)
 	var result sql.Result
 	var err error
-	switch driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(driver) {
 		result, err = database.Exec(`DELETE FROM error_occurrences WHERE last_seen < DATEADD(day, -?, ?)`, retentionDays, time.Now().UTC())
-	default:
+	} else {
 		result, err = database.Exec(`DELETE FROM error_occurrences WHERE datetime(last_seen) < datetime('now', ?)`, fmt.Sprintf("-%d days", retentionDays))
 	}
 	if err != nil {

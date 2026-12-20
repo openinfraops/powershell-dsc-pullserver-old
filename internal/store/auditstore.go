@@ -53,10 +53,8 @@ type AuditFilter struct {
 	Offset      int
 }
 
-func auditIsMSSQL(driver string) bool { return driver == "mssql" || driver == "sqlserver" }
-
 func auditLowerExpr(driver, column string) string {
-	if auditIsMSSQL(driver) {
+	if IsMSSQL(driver) {
 		return "LOWER(ISNULL(" + column + ", ''))"
 	}
 	return "LOWER(COALESCE(" + column + ", ''))"
@@ -74,7 +72,7 @@ func auditInClause(field string, count int) string {
 }
 
 func auditSearchClause(driver string) string {
-	if auditIsMSSQL(driver) {
+	if IsMSSQL(driver) {
 		return `LOWER(ISNULL(user_email, '')) LIKE ? OR
 			LOWER(ISNULL(action, '')) LIKE ? OR
 			LOWER(ISNULL(target, '')) LIKE ? OR
@@ -89,7 +87,7 @@ func auditSearchClause(driver string) string {
 }
 
 func auditDateFilterArg(driver string, t time.Time) interface{} {
-	if auditIsMSSQL(driver) {
+	if IsMSSQL(driver) {
 		return t.UTC()
 	}
 	return t.UTC().Format("2006-01-02 15:04:05")
@@ -170,7 +168,7 @@ func (s *AuditStore) ListAudit(f AuditFilter) ([]schema.Audit, int64, int64, err
 	}
 	var query string
 	var queryArgs []interface{}
-	if auditIsMSSQL(s.driver) {
+	if IsMSSQL(s.driver) {
 		query = fmt.Sprintf("SELECT id, user_email, action, target, details, before_value, after_value, ip_address, created_at FROM audit%s%s OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", whereClause, orderClause)
 		queryArgs = append(append([]interface{}{}, args...), f.Offset, limit+1)
 	} else {
@@ -286,7 +284,7 @@ func (s *AuditStore) AgentAudit(agentID string, limit int) ([]schema.Audit, erro
 	like := "%" + strings.ToLower(agentID) + "%"
 	var query string
 	var args []interface{}
-	if auditIsMSSQL(s.driver) {
+	if IsMSSQL(s.driver) {
 		query = `SELECT id, user_email, action, target, details, COALESCE(before_value, ''), COALESCE(after_value, ''), ip_address, created_at
 			FROM audit WHERE LOWER(COALESCE(details, '')) LIKE ?
 			ORDER BY created_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`

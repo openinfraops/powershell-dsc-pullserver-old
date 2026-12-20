@@ -146,7 +146,7 @@ func OpenDB(cfg *config.DBConfig) (*sql.DB, error) {
 			dsn = filepath.Join(baseDir, dsn)
 		}
 	}
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		dsn = buildMSDSN(cfg)
 		return sql.Open(driver, dsn)
 	} else if driver == "sqlite" {

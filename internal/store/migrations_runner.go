@@ -62,7 +62,7 @@ func migrationList() []Migration {
 
 // dialect returns the file suffix for a database driver.
 func dialect(driver string) string {
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		return "mssql"
 	}
 	return "sqlite"

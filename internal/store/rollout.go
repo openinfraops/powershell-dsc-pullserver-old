@@ -1193,7 +1193,7 @@ func observationElapsed(database *sql.DB, driver string, groupID int64, version 
 	// PRIMARY KEY (group_id)). The OPT3/F21 Dialect consolidation covers Now()
 	// and Page(); the MERGE upsert remains an explicit per-site form because its
 	// value placeholders differ between dialects.
-	if strings.ToLower(driver) == "mssql" || strings.ToLower(driver) == "sqlserver" {
+	if IsMSSQL(driver) {
 		_, err = database.Exec(`MERGE group_gate AS t
 			USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
 			WHEN MATCHED THEN UPDATE SET satisfied_since = ?, satisfied_version = ?

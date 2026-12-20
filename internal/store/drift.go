@@ -464,10 +464,9 @@ func PurgeOldDriftEvents(database *sql.DB, driver string, retentionDays int) (in
 		err    error
 	)
 
-	switch driver {
-	case "mssql", "sqlserver":
+	if IsMSSQL(driver) {
 		result, err = database.Exec(`DELETE FROM drift_events WHERE status = 'resolved' AND last_seen < DATEADD(day, -?, ?)`, retentionDays, time.Now().UTC())
-	default:
+	} else {
 		modifier := fmt.Sprintf("-%d days", retentionDays)
 		result, err = database.Exec(`DELETE FROM drift_events WHERE status = 'resolved' AND datetime(last_seen) < datetime('now', ?)`, modifier)
 	}

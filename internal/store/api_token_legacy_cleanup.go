@@ -30,7 +30,7 @@ func DropLegacyAPITokenHashColumn(database *sql.DB, driver string) error {
 // apiTokenDropHashStatements returns the idempotent statement(s) that remove the
 // retired bcrypt token_hash column from user_api_tokens, per driver.
 func apiTokenDropHashStatements(driver string) []string {
-	if driver == "mssql" || driver == "sqlserver" {
+	if IsMSSQL(driver) {
 		return []string{
 			`IF EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'user_api_tokens' AND COLUMN_NAME = 'token_hash') ALTER TABLE user_api_tokens DROP COLUMN token_hash`,
 		}

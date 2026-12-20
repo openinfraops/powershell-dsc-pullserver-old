@@ -45,7 +45,7 @@ func (f *agentsFlow) handleStats() {
 	}
 
 	// Certificate counters (expired / expiring within X days), driver-aware.
-	isMSSQL := isMSSQLDriver(config.Current.Database.Driver)
+	isMSSQL := store.IsMSSQL(config.Current.Database.Driver)
 	expr := certNotAfterExpr(config.Current.Database.Driver)
 	nowExpr := "julianday('now')"
 	if isMSSQL {

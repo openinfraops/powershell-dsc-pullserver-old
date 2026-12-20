@@ -56,7 +56,7 @@ func staleCutoff(days int) time.Time {
 // certNotAfterExpr returns the normalized SQL expression for certificate_notafter
 // (text "YYYY-MM-DD HH:MM:SS" or RFC3339 -> comparable date type). Driver-aware.
 func certNotAfterExpr(driver string) string {
-	if isMSSQLDriver(driver) {
+	if store.IsMSSQL(driver) {
 		return "TRY_CONVERT(datetime, REPLACE(REPLACE(certificate_notafter,'T',' '),'Z',''))"
 	}
 	return "julianday(REPLACE(REPLACE(certificate_notafter,'T',' '),'Z',''))"
@@ -71,7 +71,7 @@ func certAtRiskClause(driver string, days int) (string, interface{}) {
 	}
 	cutoff := time.Now().UTC().AddDate(0, 0, days)
 	expr := certNotAfterExpr(driver)
-	if isMSSQLDriver(driver) {
+	if store.IsMSSQL(driver) {
 		return " AND (certificate_notafter IS NULL OR certificate_notafter = '' OR " + expr + " < ?)", cutoff
 	}
 	return " AND (certificate_notafter IS NULL OR certificate_notafter = '' OR " + expr + " < julianday(?))", cutoff.Format("2006-01-02 15:04:05")
@@ -373,7 +373,7 @@ func ListAgentsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		f := &agentsDataTableFlow{w: w, r: r, db: dbConn, isMSSQL: isMSSQLDriver(config.Current.Database.Driver)}
+		f := &agentsDataTableFlow{w: w, r: r, db: dbConn, isMSSQL: store.IsMSSQL(config.Current.Database.Driver)}
 		f.parseParams()
 		if !f.buildFilter() {
 			return

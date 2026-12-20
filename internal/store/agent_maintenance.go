@@ -17,7 +17,7 @@ func SetAgentMaintenance(database *sql.DB, driver, agentId string, enabled bool,
 	var reasonVal interface{} = nullIfEmpty(reason)
 	var sinceVal interface{}
 	if enabled {
-		if driver == "mssql" || driver == "sqlserver" {
+		if IsMSSQL(driver) {
 			sinceVal = time.Now().UTC()
 		} else {
 			sinceVal = time.Now().UTC().Format("2006-01-02 15:04:05")
