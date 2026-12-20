@@ -97,7 +97,7 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 	// ?reboot_pending=true -> pending + loop (both have reboot_pending=1).
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?reboot_pending=true", nil)
 	rec := httptest.NewRecorder()
-	api.GetAgentsHandler(rec, req)
+	api.GetAgentsHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("reboot_pending=true status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -109,7 +109,7 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 	// ?reboot_pending=false -> normal alone.
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/agents?reboot_pending=false", nil)
 	rec = httptest.NewRecorder()
-	api.GetAgentsHandler(rec, req)
+	api.GetAgentsHandler(database)(rec, req)
 	ids = decodeAgentIDs(t, rec.Body.Bytes())
 	assertNotContains(t, ids, "pending")
 	assertNotContains(t, ids, "loop")
@@ -118,7 +118,7 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 	// ?reboot_loop=true -> loop alone.
 	req = httptest.NewRequest(http.MethodGet, "/api/v1/agents?reboot_loop=true", nil)
 	rec = httptest.NewRecorder()
-	api.GetAgentsHandler(rec, req)
+	api.GetAgentsHandler(database)(rec, req)
 	ids = decodeAgentIDs(t, rec.Body.Bytes())
 	assertNotContains(t, ids, "pending")
 	assertContains(t, ids, "loop")
@@ -146,7 +146,7 @@ func TestGetAgents_RebootStats(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?stats", nil)
 	rec := httptest.NewRecorder()
-	api.GetAgentsHandler(rec, req)
+	api.GetAgentsHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("stats status = %d (body: %s)", rec.Code, rec.Body.String())
 	}

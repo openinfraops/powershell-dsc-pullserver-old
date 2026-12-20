@@ -120,7 +120,7 @@ func GroupSyncHandler(s *db.GroupStore) http.HandlerFunc {
 			// Trigger the actual compilation in the background (best-effort: the
 			// node may be gone or compilation may be disabled — the flag is kept so
 			// the node re-pulls on its next cycle regardless).
-			TriggerNodeRecompileAsync(m.AgentID, m.NodeName)
+			TriggerNodeRecompileAsync(s.DB(), m.AgentID, m.NodeName)
 		}
 		_ = db.InsertAudit(s.DB(), global.AppConfig.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.sync", "group", fmt.Sprintf("Requested configuration refresh for %d member nodes of group id=%d", len(members), id),

@@ -24,11 +24,11 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 	nodeStore := db.NewNodeStore(dbConn, driver)
 
 	// Strict MS-DSCPM registration route: PUT only.
-	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler)
+	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler(dbConn))
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", func(w http.ResponseWriter, r *http.Request) {
 		dsc.ConfigurationContentHandler(nodeStore, w, r)
 	})
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler)
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler(dbConn))
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", func(w http.ResponseWriter, r *http.Request) {
 		dsc.CertificateRotationHandler(nodeStore, w, r)
 	})

@@ -145,7 +145,7 @@ func TestRegisterHandler_Success(t *testing.T) {
 		dscRegNodeName, thumb, dscRegConfigName))
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
+	RegisterHandler(database)(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -195,7 +195,7 @@ func TestRegisterHandler_BadSignature(t *testing.T) {
 	req.Header.Set("Authorization", "Shared c29tZS1iYWQtc2lnbmF0dXJl")
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, req)
+	RegisterHandler(database)(rec, req)
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -769,7 +769,7 @@ func TestRegisterHandler_NoConfigLink_WhenAgentNotCreated(t *testing.T) {
 		dscRegNodeName, thumb))
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
+	RegisterHandler(database)(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
 
 	// The handler returns 200 even if the upsert fails (the error is only logged).
 	if rec.Code != http.StatusOK {

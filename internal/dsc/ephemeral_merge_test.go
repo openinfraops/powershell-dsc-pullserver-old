@@ -47,7 +47,7 @@ func TestRegisterHandler_EphemeralMergeReplacesIdentity(t *testing.T) {
 
 	body := testutil.ReregPayload(dscRegNodeName, "newthumb")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on ephemeral identity merge, got %d (body=%s)", w.Code, w.Body.String())
@@ -126,7 +126,7 @@ func TestRegisterHandler_PersistentNodeNotMerged(t *testing.T) {
 
 	body := testutil.ReregPayload(dscRegNodeName, "newthumb")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
 
 	// The original persistent node must remain persistent (not converted).
 	var persistent bool
@@ -158,7 +158,7 @@ func TestRegisterHandler_EphemeralMergeDeniedByPolicy(t *testing.T) {
 
 	body := testutil.ReregPayload(dscRegNodeName, "newthumb")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, newAgentID, body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when ephemeral re-registration is denied, got %d (body=%s)", w.Code, w.Body.String())

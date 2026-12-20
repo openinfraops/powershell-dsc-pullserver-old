@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -21,53 +22,55 @@ import (
 //
 // Restricted to admins. The flag is raised automatically once the node has
 // actually renewed (CertificateRotation or re-registration).
-func AgentRotateCertificateHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost && r.Method != http.MethodDelete {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	agentId := r.PathValue("id")
-	if agentId == "" {
-		http.Error(w, "Missing agent ID", http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
+func AgentRotateCertificateHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost && r.Method != http.MethodDelete {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		agentId := r.PathValue("id")
+		if agentId == "" {
+			http.Error(w, "Missing agent ID", http.StatusBadRequest)
+			return
+		}
+		database := dbConn
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
 
-	// Read the current state so the audit records the before/after value
-	// (gap #4 of #95).
-	var current int
-	_ = database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId).Scan(&current)
+		// Read the current state so the audit records the before/after value
+		// (gap #4 of #95).
+		var current int
+		_ = database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId).Scan(&current)
 
-	value := 0
-	if r.Method == http.MethodPost {
-		value = 1
-	}
-	result, err := database.Exec(`UPDATE agents SET force_cert_rotation = ? WHERE agent_id = ?`, value, agentId)
-	if err != nil {
-		http.Error(w, "Failed to update certificate rotation flag", http.StatusInternalServerError)
-		return
-	}
-	if n, _ := result.RowsAffected(); n == 0 {
-		http.Error(w, "Agent not found", http.StatusNotFound)
-		return
-	}
+		value := 0
+		if r.Method == http.MethodPost {
+			value = 1
+		}
+		result, err := database.Exec(`UPDATE agents SET force_cert_rotation = ? WHERE agent_id = ?`, value, agentId)
+		if err != nil {
+			http.Error(w, "Failed to update certificate rotation flag", http.StatusInternalServerError)
+			return
+		}
+		if n, _ := result.RowsAffected(); n == 0 {
+			http.Error(w, "Agent not found", http.StatusNotFound)
+			return
+		}
 
-	status := "renewal_requested"
-	if value == 0 {
-		status = "renewal_cancelled"
-	}
-	before := fmt.Sprintf("%d", current)
-	after := fmt.Sprintf("%d", value)
-	// Audit the admin-initiated forced certificate rotation (gap #4 of #95).
-	_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
-		"agent.cert_rotation", "agent",
-		fmt.Sprintf("Forced certificate rotation for agent %s: %s (force_cert_rotation %s -> %s)", agentId, status, before, after),
-		before, after, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		status := "renewal_requested"
+		if value == 0 {
+			status = "renewal_cancelled"
+		}
+		before := fmt.Sprintf("%d", current)
+		after := fmt.Sprintf("%d", value)
+		// Audit the admin-initiated forced certificate rotation (gap #4 of #95).
+		_ = db.InsertAuditBeforeAfter(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
+			"agent.cert_rotation", "agent",
+			fmt.Sprintf("Forced certificate rotation for agent %s: %s (force_cert_rotation %s -> %s)", agentId, status, before, after),
+			before, after, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": status, "agent_id": agentId, "force_cert_rotation": value == 1})
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"status": status, "agent_id": agentId, "force_cert_rotation": value == 1})
+	}
 }

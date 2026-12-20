@@ -54,7 +54,7 @@ func TestRegisterHandler_CannotSetEnvironmentTag(t *testing.T) {
 	req.Header.Set("Authorization", "Shared "+sig)
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, req)
+	RegisterHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

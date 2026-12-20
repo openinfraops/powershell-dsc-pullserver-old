@@ -33,7 +33,7 @@ func AgentRecompileHandler(s *db.NodeStore) http.HandlerFunc {
 			http.Error(w, "Agent not found", http.StatusNotFound)
 			return
 		}
-		TriggerNodeRecompileAsync(agentId, nodeName)
+		TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
 		w.WriteHeader(http.StatusAccepted)
 		_ = json.NewEncoder(w).Encode(map[string]string{"status": "recompile_triggered", "agent_id": agentId})
 	}

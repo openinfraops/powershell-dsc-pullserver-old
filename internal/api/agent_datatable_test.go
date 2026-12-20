@@ -57,7 +57,7 @@ func TestListAgentsDataTable_CertAtRisk(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?"+q.Encode(), nil)
 	rec := httptest.NewRecorder()
-	ListAgentsDataTableHandler(rec, req)
+	ListAgentsDataTableHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

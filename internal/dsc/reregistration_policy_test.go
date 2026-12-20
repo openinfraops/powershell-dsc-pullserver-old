@@ -577,7 +577,7 @@ func TestRegisterHandler_DenyRejectsPersistent(t *testing.T) {
 	// Deny mode (default): a persistent node cannot re-register.
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on deny re-registration, got %d (body=%s)", w.Code, w.Body.String())
@@ -596,7 +596,7 @@ func TestRegisterHandler_EphemeralDenyRejects(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on deny re-registration of ephemeral node, got %d (body=%s)", w.Code, w.Body.String())
@@ -613,7 +613,7 @@ func TestRegisterHandler_ApprovalSetsPending(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on approval re-registration, got %d (body=%s)", w.Code, w.Body.String())
@@ -643,7 +643,7 @@ func TestRegisterHandler_ProofMatchingAccepts(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "AAA")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on proof-matched re-registration, got %d (body=%s)", w.Code, w.Body.String())
@@ -669,7 +669,7 @@ func TestRegisterHandler_EmptyNodeNameRejects(t *testing.T) {
 	// replaced the certificate binding.
 	body := testutil.ReregPayload("", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on empty-NodeName re-registration against an existing agent, got %d (body=%s)", w.Code, w.Body.String())
@@ -693,7 +693,7 @@ func TestRegisterHandler_ProofDifferentRejects(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "BBB")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on proof-mismatch, got %d (body=%s)", w.Code, w.Body.String())
@@ -711,7 +711,7 @@ func TestRegisterHandler_WindowOpenAccepts(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on open window re-registration, got %d (body=%s)", w.Code, w.Body.String())
@@ -729,7 +729,7 @@ func TestRegisterHandler_WindowClosedRejects(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 on closed window, got %d (body=%s)", w.Code, w.Body.String())
@@ -767,7 +767,7 @@ func TestAdminSetPersistentHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	api.SetAgentPersistentHandler(w, req)
+	api.SetAgentPersistentHandler(database)(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on set persistent, got %d (body=%s)", w.Code, w.Body.String())
@@ -794,7 +794,7 @@ func TestAdminApproveReregistrationHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	api.ApproveReregistrationHandler(w, req)
+	api.ApproveReregistrationHandler(database)(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on approve re-registration, got %d (body=%s)", w.Code, w.Body.String())
@@ -824,7 +824,7 @@ func TestAdminSetReregWindowHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	api.SetReregistrationWindowHandler(w, req)
+	api.SetReregistrationWindowHandler(database)(w, req)
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on set window, got %d (body=%s)", w.Code, w.Body.String())
@@ -853,7 +853,7 @@ func TestAdminSetReregWindowHandler_RefusedOutsideWindowMode(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	api.SetReregistrationWindowHandler(w, req)
+	api.SetReregistrationWindowHandler(database)(w, req)
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 outside window mode, got %d (body=%s)", w.Code, w.Body.String())

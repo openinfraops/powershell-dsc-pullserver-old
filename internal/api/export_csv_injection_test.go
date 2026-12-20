@@ -62,7 +62,7 @@ func TestExportAgentsCSV_NeutralizesNodeName(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/export", nil)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	ExportAgentsCSVHandler(rec, req)
+	ExportAgentsCSVHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -156,7 +156,7 @@ func TestExportAgentsCSV_NonAdminForbidden(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/export", nil)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	ExportAgentsCSVHandler(rec, req)
+	ExportAgentsCSVHandler(database)(rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for a non-admin, got %d (body: %s)", rec.Code, rec.Body.String())

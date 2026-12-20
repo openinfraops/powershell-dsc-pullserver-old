@@ -87,7 +87,7 @@ func TestRegisterHandler_StrictRejectsMalformedAgentId(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on malformed AgentId in strict mode, got %d (body=%s)", w.Code, w.Body.String())
@@ -112,7 +112,7 @@ func TestRegisterHandler_StrictRejectsEmptyNodeName(t *testing.T) {
 
 	body := testutil.ReregPayload("", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on empty NodeName in strict mode, got %d (body=%s)", w.Code, w.Body.String())
@@ -130,7 +130,7 @@ func TestRegisterHandler_LaxAcceptsMalformed(t *testing.T) {
 
 	body := testutil.ReregPayload("node-1", "NEW")
 	w := httptest.NewRecorder()
-	RegisterHandler(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
+	RegisterHandler(database)(w, testutil.NewRegisterRequest(t, "agent-1", body, "test-registration-key"))
 
 	// lax + deny re-registration policy (default in testutil.SetupReregDB): the policy
 	// rejects the re-registration AFTER the soft validation, so the response is

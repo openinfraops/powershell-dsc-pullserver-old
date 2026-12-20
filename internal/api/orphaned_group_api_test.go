@@ -162,7 +162,7 @@ func TestListAgentsDataTable_OrphanedFilter(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?draw=1&start=0&length=25&group=orphaned", nil)
 	w := httptest.NewRecorder()
-	ListAgentsDataTableHandler(w, req)
+	ListAgentsDataTableHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}

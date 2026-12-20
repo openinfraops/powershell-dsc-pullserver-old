@@ -88,7 +88,7 @@ func TestSendReport_OtherNodeCannotClaimJobID(t *testing.T) {
 
 	// Node B tries to reuse A's job_id.
 	rec := httptest.NewRecorder()
-	SendReportHandler(rec, sendReportRequest(agentB, jobID, "Failure"))
+	SendReportHandler(database)(rec, sendReportRequest(agentB, jobID, "Failure"))
 
 	// The handler always answers 200; the refusal is a rollback, so the DB is
 	// authoritative here.
@@ -131,7 +131,7 @@ func TestSendReport_SameNodeReSendUpdatesOwnReport(t *testing.T) {
 		agentA, jobID, "Success", `{"JobId":"`+jobID+`","Status":"Success"}`)
 
 	rec := httptest.NewRecorder()
-	SendReportHandler(rec, sendReportRequest(agentA, jobID, "Failure"))
+	SendReportHandler(database)(rec, sendReportRequest(agentA, jobID, "Failure"))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

@@ -135,7 +135,7 @@ func TestPreEnrollAgentHandler_NonAdminForbidden(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/agents/preenroll", body)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	PreEnrollAgentHandler(rec, req)
+	PreEnrollAgentHandler(database)(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -313,7 +313,7 @@ func TestPreEnrollAgentHandler_AdminAppliesTags(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	PreEnrollAgentHandler(rec, req)
+	PreEnrollAgentHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

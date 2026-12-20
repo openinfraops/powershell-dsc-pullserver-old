@@ -22,7 +22,7 @@ func TestSetAgentMaintenanceHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	SetAgentMaintenanceHandler(w, req)
+	SetAgentMaintenanceHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 without reason, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -33,7 +33,7 @@ func TestSetAgentMaintenanceHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w = httptest.NewRecorder()
-	SetAgentMaintenanceHandler(w, req)
+	SetAgentMaintenanceHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on enter maintenance, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -55,7 +55,7 @@ func TestSetAgentMaintenanceHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w = httptest.NewRecorder()
-	SetAgentMaintenanceHandler(w, req)
+	SetAgentMaintenanceHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on exit maintenance, got %d (body=%s)", w.Code, w.Body.String())
 	}

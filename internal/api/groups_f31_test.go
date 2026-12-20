@@ -218,7 +218,7 @@ func TestPreEnrollAgentHandler_Overlap409ThenConfirm(t *testing.T) {
 
 	// Without confirmation: 409, and no agent row is left behind.
 	w := httptest.NewRecorder()
-	PreEnrollAgentHandler(w, f31AdminReq(t, token, http.MethodPost, "/api/v1/agents/preenroll", `{"node_name":"node-pre","tags":[{"key":"env","value":"dev"},{"key":"env","value":"prod"}]}`))
+	PreEnrollAgentHandler(database)(w, f31AdminReq(t, token, http.MethodPost, "/api/v1/agents/preenroll", `{"node_name":"node-pre","tags":[{"key":"env","value":"dev"},{"key":"env","value":"prod"}]}`))
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -228,7 +228,7 @@ func TestPreEnrollAgentHandler_Overlap409ThenConfirm(t *testing.T) {
 
 	// With confirmation: accepted and audited.
 	w2 := httptest.NewRecorder()
-	PreEnrollAgentHandler(w2, f31AdminReq(t, token, http.MethodPost, "/api/v1/agents/preenroll", `{"node_name":"node-pre","tags":[{"key":"env","value":"dev"},{"key":"env","value":"prod"}],"confirm_overlap":true}`))
+	PreEnrollAgentHandler(database)(w2, f31AdminReq(t, token, http.MethodPost, "/api/v1/agents/preenroll", `{"node_name":"node-pre","tags":[{"key":"env","value":"dev"},{"key":"env","value":"prod"}],"confirm_overlap":true}`))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 with confirmation, got %d (body=%s)", w2.Code, w2.Body.String())
 	}

@@ -92,7 +92,7 @@ func BulkAgentsRecompileHandler(s *db.NodeStore) http.HandlerFunc {
 				errs = append(errs, id+": agent not found")
 				continue
 			}
-			TriggerNodeRecompileAsync(id, nodeName)
+			TriggerNodeRecompileAsync(s.DB(), id, nodeName)
 			processed++
 		}
 		writeBulkResult(w, processed, failed, errs)
@@ -169,7 +169,7 @@ func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
 			// On return from trash, the configuration must be recalculated.
 			_ = s.MarkAgentNeedsRecompile(id)
 			nodeName, _, _ := s.NodeName(id)
-			TriggerNodeRecompileAsync(id, nodeName)
+			TriggerNodeRecompileAsync(s.DB(), id, nodeName)
 			_ = db.InsertAudit(s.DB(), driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
 			processed++
 		}
@@ -240,7 +240,7 @@ func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
 		if len(released) > 0 {
 			// Coalesce: one background goroutine compiles every node that left
 			// quarantine, instead of firing one goroutine per node (F1).
-			triggerNodeRecompilesAsync(released)
+			triggerNodeRecompilesAsync(s.DB(), released)
 		}
 		if processed > 0 {
 			_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),

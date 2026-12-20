@@ -195,5 +195,5 @@ func releaseNodeAfterTagChange(s *db.TagStore, agentId string, wasQuarantined bo
 		return
 	}
 	nodeName, _, _ := s.NodeName(agentId)
-	TriggerNodeRecompileAsync(agentId, nodeName)
+	TriggerNodeRecompileAsync(s.DB(), agentId, nodeName)
 }

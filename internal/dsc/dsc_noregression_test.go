@@ -129,7 +129,7 @@ func TestRegisterHandler_PreEnrolledTempMigration(t *testing.T) {
 		dscRegNodeName, thumb, dscRegConfigName))
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, dscRegisterRequest(t, body, realAgentID, cert))
+	RegisterHandler(database)(rec, dscRegisterRequest(t, body, realAgentID, cert))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -265,7 +265,7 @@ func TestRegisterHandler_CertValidationDisabledNonRegression(t *testing.T) {
 		dscRegNodeName, thumb, dscRegConfigName))
 
 	rec := httptest.NewRecorder()
-	RegisterHandler(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
+	RegisterHandler(database)(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

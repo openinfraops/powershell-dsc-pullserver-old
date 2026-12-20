@@ -67,25 +67,28 @@ func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
 }
 
 // TriggerNodeRecompileAsync runs a node's compilation in the background and
-// resets the needs_recompile flag to 0 on success. Opens its own DB connection
-// (the node may be compiled after the handler has already responded).
-func TriggerNodeRecompileAsync(agentId, nodeName string) {
+// resets the needs_recompile flag to 0 on success. It holds no reference to the
+// process-wide db.Shared() pool: the connection pool is injected by the caller
+// (the handler that triggered the recompile), so a handler never reaches for a
+// global database handle (OPT6/F24). The node may be compiled after the handler
+// has already responded, so it runs on its own goroutine using the injected pool
+// (which is safe: the pool is owned by the server and outlives a request).
+func TriggerNodeRecompileAsync(dbConn *sql.DB, agentId, nodeName string) {
 	finish := service.MarkNodeCompileStart(nodeName)
 	go func() {
 		defer finish()
-		database := db.Shared()
 		// Compilation is asynchronous: it may be triggered by a handler
 		// that responds before the shared connection is still available
 		// (and, in tests, after teardown has reset shared to nil).
 		// We must not crash if the database is not (or no longer) accessible.
-		if database == nil {
+		if dbConn == nil {
 			return
 		}
-		if err := compileNodeConfig(database, agentId, nodeName); err != nil {
+		if err := compileNodeConfig(dbConn, agentId, nodeName); err != nil {
 			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", nodeName, err))
 			return
 		}
-		_, _ = database.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, agentId)
+		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, agentId)
 		_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", nodeName))
 	}()
 }
@@ -100,24 +103,23 @@ type recompileTarget struct {
 // triggerNodeRecompilesAsync recompiles several nodes in a single background
 // goroutine, sequentially, so a bulk tag operation that releases N nodes does not
 // spawn N goroutines (F1). Compilation is already serialized by
-// configurationRepoSyncMu.
-func triggerNodeRecompilesAsync(targets []recompileTarget) {
+// configurationRepoSyncMu. The pool is injected by the caller (OPT6/F24).
+func triggerNodeRecompilesAsync(dbConn *sql.DB, targets []recompileTarget) {
 	if len(targets) == 0 {
 		return
 	}
 	go func() {
-		database := db.Shared()
-		if database == nil {
+		if dbConn == nil {
 			return
 		}
 		for _, t := range targets {
 			finish := service.MarkNodeCompileStart(t.nodeName)
-			if err := compileNodeConfig(database, t.agentID, t.nodeName); err != nil {
+			if err := compileNodeConfig(dbConn, t.agentID, t.nodeName); err != nil {
 				_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", t.nodeName, err))
 				finish()
 				continue
 			}
-			_, _ = database.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.agentID)
+			_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.agentID)
 			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", t.nodeName))
 			finish()
 		}

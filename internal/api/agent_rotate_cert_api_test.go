@@ -85,7 +85,7 @@ func TestAgentRotateCertificateHandler_Post(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -107,7 +107,7 @@ func TestAgentRotateCertificateHandler_Delete(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -129,7 +129,7 @@ func TestAgentRotateCertificateHandler_NonAdminForbidden(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin, got %d", rec.Code)
@@ -149,7 +149,7 @@ func TestAgentRotateCertificateHandler_NoAuthForbidden(t *testing.T) {
 	req.SetPathValue("id", agentID)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 without auth, got %d", rec.Code)
@@ -167,7 +167,7 @@ func TestAgentRotateCertificateHandler_NotFound(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 for missing agent, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -186,7 +186,7 @@ func TestAgentRotateCertificateHandler_WrongMethod(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 
 	rec := httptest.NewRecorder()
-	AgentRotateCertificateHandler(rec, req)
+	AgentRotateCertificateHandler(database)(rec, req)
 
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("expected 405, got %d", rec.Code)
