@@ -134,6 +134,21 @@ There are two causes:
    **v1.14.1** (the format set is now lower-cased and the lookup normalises the
    input to lower case). If you are on an older binary, upgrade to **v1.14.1**.
 
+3. **The IdP uses a *mutable* NameID format (e-mail, `unspecified` or empty) and
+   you want to keep accepting it.** Since **v2.0.0** the server only trusts a
+   `persistent` NameID (or a subject from a configured `user_mapping.subject`
+   claim) to bind a federated identity; the mutable formats are rejected by
+   default (a fresh install keeps the DB setting `saml_allow_mutable_nameid =
+   0`). To keep such bindings working — for example on an **upgrade**, where the
+   migration sets the flag to `1` automatically when an existing SAML account is
+   already bound with one of these formats — set `saml_allow_mutable_nameid` in
+   the `dsc_settings` table (`GET`/`PUT /api/v1/dsc/settings`, admin). Turning
+   it back off while SAML accounts are still bound with a mutable NameID is
+   refused with `409` (pass `saml_allow_mutable_confirm_count` to confirm), and
+   disabling it locks those accounts out on their next login. See the
+   [Database Schema](DatabaseSchema.md) reference and the release note for
+   [v2.0.0](releases/release_v2.0.0.md).
+
 ---
 
 ## Security Notes

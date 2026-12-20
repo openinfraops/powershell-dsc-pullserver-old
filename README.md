@@ -31,7 +31,7 @@ The REST API under `/api/v1/` is consumed by third-party tools for automation an
 
 ## Roadmap
 
-The planned direction of the project — delivered releases, upcoming hardening items in v1.16 and the progressive-rollout roadmap — is documented in [ROADMAP.md](ROADMAP.md).
+The planned direction of the project — the delivered releases and the roadmap for what is coming next — is documented in [ROADMAP.md](ROADMAP.md).
 
 ## Quick Navigation
 

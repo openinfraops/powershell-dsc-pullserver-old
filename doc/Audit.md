@@ -101,7 +101,7 @@ the syslog output is enabled (`MSGID = AUDIT`, structured data `audit@48577`).
 
 ## How to query it
 
-- **Web UI** — `GET /web/admin/audit` (`templates/audit.tmpl`), admin only.
+- **Web UI** — `GET /web/admin/audit` (`internal/assets/templates/audit.tmpl`), admin only.
 - **API** (all admin only):
   - `GET /api/v1/audit` — paginated JSON, DataTables-compatible, with filters
     (`users`, `actions`, `date_from`, `date_to`, `search`) and ordering.

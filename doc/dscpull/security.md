@@ -271,7 +271,7 @@ form-action 'self';
 object-src 'none'
 ```
 
-> **`style-src 'unsafe-inline'` caveat.** `script-src` is `'self'` only: the front-end has no inline `<script>` blocks or inline `onclick`/`javascript:` handlers (a few templates used to carry them; they were moved to external `web/*.js` files). `style-src` keeps `'unsafe-inline'` because the templates and JavaScript set inline `style` attributes — removing it would require refactoring those inline styles, a separate follow-up. The policy still restricts `object-src`, `base-uri`, `form-action`, `connect-src`, `frame-ancestors`, and enforces `'self'` as the default.
+> **`style-src 'unsafe-inline'` caveat.** `script-src` is `'self'` only: the front-end has no inline `<script>` blocks or inline `onclick`/`javascript:` handlers (a few templates used to carry them; they were moved to external JavaScript files embedded in the binary (`internal/assets/web/*.js`)). `style-src` keeps `'unsafe-inline'` because the templates and JavaScript set inline `style` attributes — removing it would require refactoring those inline styles, a separate follow-up. The policy still restricts `object-src`, `base-uri`, `form-action`, `connect-src`, `frame-ancestors`, and enforces `'self'` as the default.
 
 ### HSTS and load balancers
 
