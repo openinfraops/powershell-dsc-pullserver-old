@@ -234,6 +234,16 @@ func buildPowerShellCommand(ctx context.Context, config ConfigurationRepoConfig,
 	if nodeName != "" || len(tags) > 0 || certDER != "" {
 		nodeContexts = append(nodeContexts, NodeCompilationContext{NodeName: nodeName, Tags: tags, CertificateDER: certDER})
 	}
+	// Repository-boundary defence in depth (SEC2/F5, R7): every node name that will
+	// reach the compiler is validated against the single source of truth before any
+	// path is built. internal/store already filters the context list, but this
+	// guards the per-node / re-registration / manual paths that pass nodeName
+	// directly. Never compile with an unsafe name.
+	for _, nc := range nodeContexts {
+		if nc.NodeName != "" && !ValidNodeName(nc.NodeName) {
+			return nil, nil, fmt.Errorf("refusing unsafe node name %q", nc.NodeName)
+		}
+	}
 	cleanup := func() {}
 	// The node-context file carries the requested configuration names (plus any
 	// node context). It is written whenever we have names or node contexts, so

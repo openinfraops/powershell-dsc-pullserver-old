@@ -524,14 +524,14 @@ func configurationRepoSyncTask(repoSettings store.ConfigurationRepoSettings) ser
 			// synchronized first, and node properties are only resolved if the
 			// repository has changed (actual compilation).
 			runConfig.ResolveNodeContexts = func() ([]service.NodeCompilationContext, error) {
-				contexts, _, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn)
+				contexts, _, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn, driver)
 				return contexts, contextErr
 			}
 			process := func(compiled []service.CompiledConfiguration) (int, error) {
 				if len(compiled) == 0 {
 					return 0, nil
 				}
-				_, nodeAgentIDs, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn)
+				_, nodeAgentIDs, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn, driver)
 				if contextErr != nil {
 					return 0, contextErr
 				}

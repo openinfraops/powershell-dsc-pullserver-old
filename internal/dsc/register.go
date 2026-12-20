@@ -10,6 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log/slog"
 	"net/http"
@@ -714,19 +715,14 @@ func isValidGUID(s string) bool {
 	return true
 }
 
-// nodeNameRe is the character set accepted for a node name (SEC2/F5, R7): ASCII
-// letters, digits, `.`, `_`, `-` (no leading/trailing `.` or `-`, no `..`). The
-// legacy layout of Compile-Configurations.ps1 builds paths from the node name, so
-// a name with path separators or a traversal sequence would escape the output
-// directory (definitions/node/<NodeName>.psd1, Join-Path $OutputPath $NodeName,
+// validNodeName delegates to the single source of truth, service.ValidNodeName
+// (SEC2/F5, R7): see internal/service/nodename.go. The legacy layout of
+// Compile-Configurations.ps1 builds paths from the node name, so a name with path
+// separators or a traversal sequence would escape the output directory
+// (definitions/node/<NodeName>.psd1, Join-Path $OutputPath $NodeName,
 // <NodeName>.mof). It intentionally excludes non-ASCII computer names.
-var nodeNameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$`)
-
-// validNodeName reports whether a node name is safe to pass to the compiler and to
-// use as a filesystem path component. It matches the allowed character set and
-// rejects a traversal sequence (`..`).
 func validNodeName(s string) bool {
-	return nodeNameRe.MatchString(s) && !strings.Contains(s, "..")
+	return service.ValidNodeName(s)
 }
 
 // validateRegistrationFields enforces the AgentId/NodeName registration

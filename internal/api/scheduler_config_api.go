@@ -912,7 +912,7 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		driver := config.Current.Database.Driver
 		_ = store.BeginSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, schedulerDisplayName(schedulerTaskConfigurationRepoSync), "manual", startedAt, nextRun)
 		config := service.ConfigurationRepoConfig{URL: repoSettings.URL, Branch: repoSettings.Branch, Directory: repoSettings.Directory, CompilerScript: repoSettings.CompilerScript, PowerShellExecutable: repoSettings.PowerShellExecutable, RepositoryUsername: repoSettings.RepositoryUsername, RepositoryPassword: repoSettings.RepositoryPassword, SecretCertificateFile: config.SecretCertFile(), SecretCertificateThumbprint: config.SecretCertThumbprint()}
-		contexts, nodeAgentIDs, err := store.ListNodeCompilationContextsWithAgentIDs(database)
+		contexts, nodeAgentIDs, err := store.ListNodeCompilationContextsWithAgentIDs(database, driver)
 		if err != nil {
 			http.Error(w, "Failed to load node compilation contexts", http.StatusInternalServerError)
 			return

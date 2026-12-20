@@ -183,6 +183,7 @@ func TestValidNodeName(t *testing.T) {
 		"WEB01",                        // NetBIOS
 		"a",                            // single char
 		"a.b_c-d",
+		strings.Repeat("a", 63), // 63-char name (upper bound)
 	}
 	for _, s := range valid {
 		if !validNodeName(s) {
@@ -194,6 +195,9 @@ func TestValidNodeName(t *testing.T) {
 		"",                       // empty
 		"a/b",                    // path separator
 		`..\..\x`,                // traversal (backslash + dots)
+		`a\b`,                    // backslash separator
+		"a;b",                    // semicolon
+		"$(x)",                   // shell metacharacters
 		"..",                     // traversal
 		"a..b",                   // traversal sequence inside
 		"has space",              // space
@@ -203,6 +207,7 @@ func TestValidNodeName(t *testing.T) {
 		"-leading-dash",          // leading dash
 		"trailing-dash-",         // trailing dash
 		"café",                   // non-ASCII
+		strings.Repeat("a", 64),  // 64 chars (too long)
 		strings.Repeat("a", 300), // too long (300 chars)
 	}
 	for _, s := range invalid {

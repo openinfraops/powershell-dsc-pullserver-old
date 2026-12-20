@@ -5,13 +5,14 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
+	"fmt"
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
 )
 
-func ListNodeCompilationContextsWithAgentIDs(database *sql.DB) ([]service.NodeCompilationContext, map[string]string, error) {
+func ListNodeCompilationContextsWithAgentIDs(database *sql.DB, driver string) ([]service.NodeCompilationContext, map[string]string, error) {
 	rows, err := database.Query(`SELECT agent_id, node_name, certificate_der, certificate_thumbprint FROM agents WHERE node_name IS NOT NULL AND node_name <> '' AND deleted_at IS NULL ORDER BY node_name`)
 	if err != nil {
 		return nil, nil, err
@@ -42,6 +43,18 @@ func ListNodeCompilationContextsWithAgentIDs(database *sql.DB) ([]service.NodeCo
 	contexts := make([]service.NodeCompilationContext, 0)
 	agentIDs := make(map[string]string)
 	for _, agent := range agents {
+		// SEC2/F5 (R7): a node name becomes a filesystem path and is handed to
+		// the compiler, so a name that is not safe (path separators, traversal,
+		// non-ASCII, too long) must never reach the compiler. Skip it — the whole
+		// run must NOT abort — and record a compile.node_name_refused audit so an
+		// operator can find and fix it. The name is sanitized/truncated for the
+		// audit so it cannot inject log/audit content.
+		if !service.ValidNodeName(agent.nodeName) {
+			logs.Warnf("[CONFIGURATION REPO] Refusing unsafe node name for compilation; agent_id=%q node_name=%q", agent.agentID, agent.nodeName)
+			_ = InsertAudit(database, driver, agent.agentID, "compile.node_name_refused", "agent",
+				fmt.Sprintf("unsafe node_name=%s (agent_id=%s)", sanitizeNodeName(agent.nodeName), agent.agentID), "")
+			continue
+		}
 		tags, err := GetLegacyCompilationTags(database, agent.agentID)
 		if err != nil {
 			return nil, nil, err
@@ -54,6 +67,18 @@ func ListNodeCompilationContextsWithAgentIDs(database *sql.DB) ([]service.NodeCo
 		agentIDs[strings.ToLower(strings.TrimSpace(agent.nodeName))] = agent.agentID
 	}
 	return contexts, agentIDs, nil
+}
+
+// sanitizeNodeName makes a node name safe for a free-text audit detail: it strips
+// control characters and truncates it to a bounded length (runes, so a multi-byte
+// character is never split in the middle).
+func sanitizeNodeName(s string) string {
+	s = logs.SanitizeLogMessage(s)
+	runes := []rune(s)
+	if len(runes) > 80 {
+		return string(runes[:80])
+	}
+	return s
 }
 
 // GetAgentCurrentCertificateDER returns the DER (base64) of an agent's CURRENT
