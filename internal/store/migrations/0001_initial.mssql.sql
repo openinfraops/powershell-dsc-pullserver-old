@@ -443,7 +443,7 @@ CREATE TABLE group_gate (
     state NVARCHAR(32) NOT NULL DEFAULT 'open',
     version NVARCHAR(128) NULL,
     config_revision INT NOT NULL DEFAULT 0,
-    percent FLOAT NOT NULL DEFAULT 100,
+    [percent] FLOAT NOT NULL DEFAULT 100,
     applied_members INT NOT NULL DEFAULT 0,
     validated_members INT NOT NULL DEFAULT 0,
     total_members INT NOT NULL DEFAULT 0,
@@ -468,7 +468,7 @@ CREATE TABLE group_gate_events (
     reason NVARCHAR(MAX) NULL,
     actor NVARCHAR(255) NULL,
     version NVARCHAR(128) NULL,
-    percent FLOAT NULL,
+    [percent] FLOAT NULL,
     created_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
     CONSTRAINT fk_group_gate_events_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
 );
@@ -554,9 +554,9 @@ IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'dsc_
 
 -- Partie B.1 — version-scoped deployment window (see the SQLite remark).
 IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='ring_deployment_members' AND xtype='U') CREATE TABLE ring_deployment_members (
-    group_id INT NOT NULL,
+    group_id BIGINT NOT NULL,
     version NVARCHAR(128) NOT NULL,
-    agent_id NVARCHAR(255) NOT NULL,
+    agent_id NVARCHAR(128) NOT NULL,
     CONSTRAINT pk_ring_deployment_members PRIMARY KEY (group_id, version, agent_id),
     CONSTRAINT fk_ring_deployment_members_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id),
     CONSTRAINT fk_ring_deployment_members_agent FOREIGN KEY (agent_id) REFERENCES agents(agent_id)

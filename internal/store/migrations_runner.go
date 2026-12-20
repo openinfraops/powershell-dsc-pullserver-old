@@ -322,10 +322,42 @@ func execMigration(database *sql.DB, drv, sqlText string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
-	if _, err := tx.Exec(sqlText); err != nil {
-		return err
+	for _, batch := range splitSQLBatches(sqlText) {
+		if strings.TrimSpace(batch) == "" {
+			continue
+		}
+		if _, err := tx.Exec(batch); err != nil {
+			return err
+		}
 	}
 	return tx.Commit()
+}
+
+// splitSQLBatches splits a T-SQL script on GO directive lines (the batch
+// separator). SQL Server compiles each batch independently, so a statement that
+// references an object or column created by a preceding ALTER/CREATE in the same
+// script ("Invalid column name") must fall in a later batch. A line is a GO
+// directive when it is exactly "GO" (optionally with surrounding whitespace and
+// a trailing "-- comment"), case-insensitive. Scripts without GO are returned as
+// a single batch, so the SQLite migrations (no GO) behave exactly as before.
+func splitSQLBatches(sqlText string) []string {
+	var batches []string
+	var cur strings.Builder
+	for _, line := range strings.Split(sqlText, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if i := strings.Index(trimmed, "--"); i >= 0 {
+			trimmed = strings.TrimSpace(trimmed[:i])
+		}
+		if strings.EqualFold(trimmed, "GO") {
+			batches = append(batches, cur.String())
+			cur.Reset()
+			continue
+		}
+		cur.WriteString(line)
+		cur.WriteString("\n")
+	}
+	batches = append(batches, cur.String())
+	return batches
 }
 
 // normalizeDriver canonicalises a DBConfig.Driver value to "sqlite" or "mssql".

@@ -22,6 +22,7 @@ UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = GETUTCDATE() WHERE 
 -- contract. Default 0 (refuse) on a fresh install. Guarded so it is idempotent.
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'dsc_settings' AND COLUMN_NAME = 'saml_allow_mutable_nameid')
     ALTER TABLE dsc_settings ADD saml_allow_mutable_nameid BIT NOT NULL DEFAULT 0;
+GO
 
 -- Upgrade: a database that already holds a SAML binding using a mutable format
 -- must keep working. Set the escape hatch to 1 so those accounts are not locked
@@ -65,5 +66,6 @@ IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_agents_node_name' AND
     CREATE INDEX idx_agents_node_name ON agents(node_name);
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'configuration_model' AND COLUMN_NAME = 'name_lc')
     ALTER TABLE configuration_model ADD name_lc AS LOWER(name) PERSISTED;
+GO
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_cfgmodel_name_lc' AND object_id = OBJECT_ID('configuration_model'))
     CREATE INDEX idx_cfgmodel_name_lc ON configuration_model(name_lc);
