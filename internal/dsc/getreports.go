@@ -1,13 +1,14 @@
 package dsc
 
 import (
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // extractJobId extracts the JobId from a Reports(JobId='...') segment (or
@@ -52,7 +53,7 @@ func GetReportsHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) 
 		http.Error(w, "Bad request: missing AgentId or JobId", http.StatusBadRequest)
 		return
 	}
-	log.Printf("[GETREPORTS] AgentId=%s JobId=%s (raw node=%q reports=%q)", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), nodeRaw, reportsRaw)
+	slog.Debug(fmt.Sprintf("[GETREPORTS] AgentId=%s JobId=%s (raw node=%q reports=%q)", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), nodeRaw, reportsRaw))
 
 	database := s.DB()
 	if database == nil {
@@ -63,14 +64,14 @@ func GetReportsHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) 
 	// Identity binding: the presented client certificate must match the node
 	// whose report is being read.
 	if ok, cause := verifyNodeCertBinding(r, database, agentId); !ok {
-		log.Printf("[GETREPORTS] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
+		slog.Warn(fmt.Sprintf("[GETREPORTS] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause))
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 
 	raw, err := s.GetReport(agentId, jobId)
 	if err != nil {
-		log.Printf("[GETREPORTS] Report not found for agentId=%s jobId=%s: %v", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), err)
+		slog.Warn(fmt.Sprintf("[GETREPORTS] Report not found for agentId=%s jobId=%s: %v", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), err))
 		http.Error(w, "Not found", http.StatusNotFound)
 		return
 	}

@@ -2,10 +2,12 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentReportsByJobIdHandler returns a specific report of an agent by JobId. The
@@ -27,7 +29,7 @@ func AgentReportsByJobIdHandler(s *db.NodeStore) http.HandlerFunc {
 		}
 		var report schema.DscReport
 		if err := json.Unmarshal([]byte(raw), &report); err != nil {
-			log.Printf("[API][REPORTS] Error parsing JSON: %v", err)
+			slog.Error(fmt.Sprintf("[API][REPORTS] Error parsing JSON: %v", err))
 			http.Error(w, "Error parsing JSON", http.StatusInternalServerError)
 			return
 		}

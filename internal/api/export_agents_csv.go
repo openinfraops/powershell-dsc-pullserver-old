@@ -3,7 +3,8 @@ package api
 import (
 	"database/sql"
 	"encoding/csv"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -128,7 +129,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 			var lcmVersion, registrationType, state, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
 			var needsRecompile bool
 			if err := rows.Scan(&nodeName, &agentID, &lcmVersion, &registrationType, &state, &registeredAt, &lastComm, &certNotAfter, &needsRecompile, &deletedAt, &deletedBy); err != nil {
-				log.Printf("[CSV][AGENTS] row skipped, scan error: %v", err)
+				slog.Error(fmt.Sprintf("[CSV][AGENTS] row skipped, scan error: %v", err))
 				continue
 			}
 			_ = cw.Write([]string{

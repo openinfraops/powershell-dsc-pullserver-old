@@ -12,7 +12,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -20,6 +19,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
@@ -279,10 +279,18 @@ func TestGetDscAction_LogInjectionNeutralized(t *testing.T) {
 	body := fmt.Sprintf(`{"ClientStatus":[{"ConfigurationName":%q,"Checksum":%q,"ChecksumAlgorithm":"SHA-256"}]}`,
 		injectedConfigName, injectedChecksum)
 
+	// Production logs via log/slog (OPT4/F25). The ConfigurationName / Checksum
+	// are written by the MOF-lookup branch in getdscaction_helpers.go through
+	// logs.Debugf, so capture at debug level to exercise that path and verify the
+	// injected newlines are sanitized (SanitizeLogMessage turns them into spaces).
 	var buf bytes.Buffer
-	oldOut := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(oldOut)
+	savedLogger := logs.CurrentSlog()
+	logs.SetupSlog("debug", "text")
+	logs.SetTestWriter(&buf)
+	t.Cleanup(func() {
+		logs.SetTestWriter(nil)
+		logs.SetSlog(savedLogger)
+	})
 
 	req := httptest.NewRequest(http.MethodPost,
 		"/PSDSCPullServer.svc/Nodes(AgentId='"+dscAgentID+"')/GetDscAction",

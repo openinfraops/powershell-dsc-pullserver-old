@@ -4,14 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentCompileWait bounds the wait for an in-progress compilation during a pull.
@@ -41,7 +41,7 @@ func GetDscActionNodeHandlerWithId(s *db.NodeStore, w http.ResponseWriter, r *ht
 	// each of its configurations so the LCM stops pulling (gel strict). The
 	// heartbeat is still refreshed so the node does not appear stale.
 	if in.node.Maintenance {
-		log.Printf("[GETDSCACTION-NODE] agentId=%q is in maintenance, configuration frozen (no new assignment)", agentId)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q is in maintenance, configuration frozen (no new assignment)", agentId))
 		writeFrozenOK(w, database, agentId, in.configNames, true)
 		return
 	}
@@ -53,7 +53,7 @@ func GetDscActionNodeHandlerWithId(s *db.NodeStore, w http.ResponseWriter, r *ht
 	// assigned a new/updated one. We answer OK so the LCM stops pulling. The
 	// heartbeat is still refreshed so the node does not appear stale.
 	if decision, err := db.PullGateDecision(database, agentId); err == nil && decision.Blocked {
-		log.Printf("[GETDSCACTION-NODE] agentId=%q gated by rollout (group=%q, state=%s): %s", agentId, decision.GroupName, decision.State, decision.Reason)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q gated by rollout (group=%q, state=%s): %s", agentId, decision.GroupName, decision.State, decision.Reason))
 		writeFrozenOK(w, database, agentId, in.configNames, false)
 		return
 	}

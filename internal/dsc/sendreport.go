@@ -3,7 +3,8 @@ package dsc
 import (
 	"database/sql"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -49,18 +50,18 @@ type sendReportFlow struct {
 func (f *sendReportFlow) readRequest() bool {
 	reportBody, err := readBodyLimited(f.w, f.r, maxDSCRequestBody)
 	if err != nil {
-		log.Printf("[SENDREPORT] Error reading body: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error reading body: %v", err))
 		return false
 	}
 	rawId := f.r.PathValue("node")
 	f.agentId = utils.ExtractAgentId(rawId)
-	log.Printf("[SENDREPORT] AgentId=%s (raw=%s), ReportSize=%d", f.agentId, rawId, len(reportBody))
+	slog.Debug(fmt.Sprintf("[SENDREPORT] AgentId=%s (raw=%s), ReportSize=%d", f.agentId, rawId, len(reportBody)))
 
 	// Identity binding: the presented client certificate must match the node
 	// sending the report. No effect if client certificate validation
 	// is disabled.
 	if ok, cause := verifyNodeCertBinding(f.r, f.db, f.agentId); !ok {
-		log.Printf("[SENDREPORT] Certificate-to-node binding refused for agentId=%q: %s", f.agentId, cause)
+		slog.Warn(fmt.Sprintf("[SENDREPORT] Certificate-to-node binding refused for agentId=%q: %s", f.agentId, cause))
 		http.Error(f.w, "Forbidden", http.StatusForbidden)
 		return false
 	}
@@ -68,7 +69,7 @@ func (f *sendReportFlow) readRequest() bool {
 	// Deserialize the report
 	var report schema.DscReport
 	if err := json.Unmarshal(reportBody, &report); err != nil {
-		log.Printf("[SENDREPORT] Error parsing report JSON: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error parsing report JSON: %v", err))
 		f.w.WriteHeader(http.StatusBadRequest)
 		return false
 	}
@@ -126,7 +127,7 @@ func (f *sendReportFlow) initRuntime() {
 func (f *sendReportFlow) beginTx() bool {
 	tx, err := f.db.Begin()
 	if err != nil {
-		log.Printf("[SENDREPORT] Error starting transaction: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error starting transaction: %v", err))
 		return false
 	}
 	f.tx = tx
@@ -147,14 +148,14 @@ func (f *sendReportFlow) writeReportRow() {
 	// than reattributed to the caller.
 	var owned, foreign int
 	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId).Scan(&owned); err != nil {
-		log.Printf("[SENDREPORT] Error SELECT COUNT (owned) on reports: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error SELECT COUNT (owned) on reports: %v", err))
 	}
 	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id <> ?`, report.JobId, agentId).Scan(&foreign); err != nil {
-		log.Printf("[SENDREPORT] Error SELECT COUNT (foreign) on reports: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error SELECT COUNT (foreign) on reports: %v", err))
 	}
 	switch {
 	case owned > 0:
-		log.Printf("[SENDREPORT] Updating report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
+		slog.Info(fmt.Sprintf("[SENDREPORT] Updating report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType))
 		_, err := f.tx.Exec(`UPDATE reports SET 
 			agent_id=?, report_format_version=?, operation_type=?, refresh_mode=?, status=?, start_time=?, end_time=?, reboot_requested=?, errors=?, status_data=?, additional_data=?, mof_applied=?, raw_json=?
 			WHERE job_id=? AND agent_id=?`,
@@ -175,22 +176,22 @@ func (f *sendReportFlow) writeReportRow() {
 			agentId,
 		)
 		if err != nil {
-			log.Printf("[SENDREPORT] Error updating report in database: %v", err)
+			slog.Error(fmt.Sprintf("[SENDREPORT] Error updating report in database: %v", err))
 			f.txFailed = true
 		}
 		if !f.txFailed {
 			// OPT3/F20: a DB error reading the report id is not ignored; it
 			// marks the tx as failed so the whole report is rolled back.
 			if _, err := db.QueryOptional(f.tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &f.reportId); err != nil {
-				log.Printf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err)
+				slog.Error(fmt.Sprintf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err))
 				f.txFailed = true
 			}
 		}
 	case foreign > 0:
-		log.Printf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId)
+		slog.Warn(fmt.Sprintf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId))
 		f.txFailed = true
 	default:
-		log.Printf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType)
+		slog.Info(fmt.Sprintf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType))
 		insRes, err := f.tx.Exec(`INSERT INTO reports (
 			agent_id, job_id, report_format_version, operation_type, refresh_mode, status, start_time, end_time, reboot_requested, errors, status_data, additional_data, mof_applied, raw_json, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -211,7 +212,7 @@ func (f *sendReportFlow) writeReportRow() {
 			db.NowValue(config.Current.Database.Driver),
 		)
 		if err != nil {
-			log.Printf("[SENDREPORT] Error inserting report in database: %v", err)
+			slog.Error(fmt.Sprintf("[SENDREPORT] Error inserting report in database: %v", err))
 			f.txFailed = true
 		} else if id, e := insRes.LastInsertId(); e == nil {
 			f.reportId = id
@@ -226,7 +227,7 @@ func (f *sendReportFlow) writeReportRow() {
 func (f *sendReportFlow) touchAgentHeartbeat() {
 	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), f.agentId)
 	if err != nil {
-		log.Printf("[SENDREPORT] Error updating last_communication: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error updating last_communication: %v", err))
 		f.txFailed = true
 	}
 }
@@ -244,7 +245,7 @@ func (f *sendReportFlow) applyNodeState() {
 		}
 		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, f.agentId)
 		if err != nil {
-			log.Printf("[SENDREPORT] Error updating has_error_last_report/state: %v", err)
+			slog.Error(fmt.Sprintf("[SENDREPORT] Error updating has_error_last_report/state: %v", err))
 			f.txFailed = true
 		}
 		// Progressive rollout: promote the node to the "applied" version it
@@ -254,13 +255,13 @@ func (f *sendReportFlow) applyNodeState() {
 		if !f.txFailed && db.RolloutEnabled(f.db) {
 			if checksum := db.ReportChecksum(f.report.StatusData); checksum != "" {
 				if err := db.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, db.AgentConfigName(f.db, f.agentId), checksum); err != nil {
-					log.Printf("[SENDREPORT] Error recording applied config for rollout: %v", err)
+					slog.Error(fmt.Sprintf("[SENDREPORT] Error recording applied config for rollout: %v", err))
 					f.txFailed = true
 				}
 			}
 		}
 	} else {
-		log.Printf("[SENDREPORT] Report ignored for web state (mof_applied=0): agent_id=%s, job_id=%s, operation_type=%s", f.agentId, f.report.JobId, f.report.OperationType)
+		slog.Warn(fmt.Sprintf("[SENDREPORT] Report ignored for web state (mof_applied=0): agent_id=%s, job_id=%s, operation_type=%s", f.agentId, f.report.JobId, f.report.OperationType))
 	}
 }
 
@@ -269,18 +270,18 @@ func (f *sendReportFlow) applyNodeState() {
 func (f *sendReportFlow) finalizeTx() {
 	if f.txFailed {
 		_ = f.tx.Rollback()
-		log.Printf("[SENDREPORT] Transaction rolled back (report not persisted): agent_id=%s, job_id=%s", f.agentId, f.report.JobId)
+		slog.Warn(fmt.Sprintf("[SENDREPORT] Transaction rolled back (report not persisted): agent_id=%s, job_id=%s", f.agentId, f.report.JobId))
 		return
 	}
 	// Update of the derived reboot state, in the same transaction.
 	if err := db.ApplyRebootReportState(f.tx, f.agentId, f.rebootRequested, f.requester, f.now, f.thr, f.win); err != nil {
-		log.Printf("[SENDREPORT] Error applying reboot report state: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error applying reboot report state: %v", err))
 		_ = f.tx.Rollback()
 	} else if err := applyErrorGroups(f.tx, f.agentId, f.report, f.now, f.reportId, f.driftCfg); err != nil {
-		log.Printf("[SENDREPORT] Error applying error groups: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error applying error groups: %v", err))
 		_ = f.tx.Rollback()
 	} else if err := f.tx.Commit(); err != nil {
-		log.Printf("[SENDREPORT] Error committing transaction: %v", err)
+		slog.Error(fmt.Sprintf("[SENDREPORT] Error committing transaction: %v", err))
 	}
 }
 

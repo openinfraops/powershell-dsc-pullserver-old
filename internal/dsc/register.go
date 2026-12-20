@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -85,7 +85,7 @@ func (f *registerFlow) readRequest() bool {
 	xmsDate := f.r.Header.Get("x-ms-date")
 	valid, _ := utils.ValidateDSCRegistrationKey(body, xmsDate, authHeader, registrationKeyPlain)
 	if !valid {
-		log.Print("[REGISTER][AUTH] invalid DSC registration signature")
+		slog.Warn("[REGISTER][AUTH] invalid DSC registration signature")
 		http.Error(f.w, "Unauthorized: invalid signature", http.StatusUnauthorized)
 		return false
 	}

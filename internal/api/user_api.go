@@ -3,7 +3,8 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -234,7 +235,7 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "Incorrect username or password", http.StatusUnauthorized)
 			return
 		} else if err != nil {
-			log.Printf("[LOGIN] DB error: %v", err)
+			slog.Error(fmt.Sprintf("[LOGIN] DB error: %v", err))
 			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
@@ -258,11 +259,11 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		limiter.LoginSucceeded(ip)
 		// Updates the last login date
 		if err := internaldb.UpdateLastLogon(db, id); err != nil {
-			log.Printf("[LOGIN] Error updating last_logon_date: %v", err)
+			slog.Error(fmt.Sprintf("[LOGIN] Error updating last_logon_date: %v", err))
 		}
 		appCfg := config.Current
 		if appCfg == nil {
-			log.Printf("[REGISTER][CONFIG] Error loading config: %v", err)
+			slog.Error(fmt.Sprintf("[REGISTER][CONFIG] Error loading config: %v", err))
 			http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 			return
 		}
@@ -520,7 +521,7 @@ func LogoutHandler() http.HandlerFunc {
 		// disabled, since the live middleware is then nil).
 		if smw := auth.CurrentSamlMiddleware(); smw != nil && smw.Session != nil {
 			if err := smw.Session.DeleteSession(w, r); err != nil {
-				log.Printf("[LOGOUT] Failed to delete SAML session: %v", err)
+				slog.Error(fmt.Sprintf("[LOGOUT] Failed to delete SAML session: %v", err))
 			}
 		}
 		w.WriteHeader(http.StatusNoContent)

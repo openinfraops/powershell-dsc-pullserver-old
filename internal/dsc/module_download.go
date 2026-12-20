@@ -3,7 +3,7 @@ package dsc
 import (
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
@@ -32,23 +32,23 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 		if agentID := agentIDForRequestCert(r, db); agentID != "" {
 			quarantined, err := internaldb.AgentQuarantineState(db, agentID)
 			if err != nil {
-				log.Printf("[MODULECONTENT] Error checking quarantine for agentId=%q: %v", agentID, err)
+				slog.Error(fmt.Sprintf("[MODULECONTENT] Error checking quarantine for agentId=%q: %v", agentID, err))
 				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			if quarantined {
-				log.Printf("[MODULECONTENT] Refusing module to quarantined agentId=%q", agentID)
+				slog.Warn(fmt.Sprintf("[MODULECONTENT] Refusing module to quarantined agentId=%q", agentID))
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
 			decision, err := internaldb.PullGateDecision(db, agentID)
 			if err != nil {
-				log.Printf("[MODULECONTENT] Error evaluating gate for agentId=%q: %v", agentID, err)
+				slog.Error(fmt.Sprintf("[MODULECONTENT] Error evaluating gate for agentId=%q: %v", agentID, err))
 				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 				return
 			}
 			if decision.Blocked {
-				log.Printf("[MODULECONTENT] Refusing module to agentId=%q (gated: %s)", agentID, decision.Reason)
+				slog.Warn(fmt.Sprintf("[MODULECONTENT] Refusing module to agentId=%q (gated: %s)", agentID, decision.Reason))
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}

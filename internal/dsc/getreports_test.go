@@ -6,13 +6,14 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
 func TestExtractJobId(t *testing.T) {
@@ -109,10 +110,18 @@ func TestGetReportsHandler_LogInjectionNeutralized(t *testing.T) {
 		t.Fatal("test setup: injectedJobID must contain a newline")
 	}
 
+	// Production logs via log/slog (OPT4/F25). Install a debug-level handler and
+	// capture the rendered lines through the logs.SetTestWriter test seam; the
+	// level is debug so the initial per-request line (as the comment above
+	// describes) is emitted alongside the not-found line.
 	var buf bytes.Buffer
-	oldOut := log.Writer()
-	log.SetOutput(&buf)
-	defer log.SetOutput(oldOut)
+	savedLogger := logs.CurrentSlog()
+	logs.SetupSlog("debug", "text")
+	logs.SetTestWriter(&buf)
+	t.Cleanup(func() {
+		logs.SetTestWriter(nil)
+		logs.SetSlog(savedLogger)
+	})
 
 	req := httptest.NewRequest(http.MethodGet, "/PSDSCPullServer.svc/", nil)
 	req.SetPathValue("node", "Nodes(AgentId='09b8df8d-2a1e-11ee-84b4-005056b8d6be')")

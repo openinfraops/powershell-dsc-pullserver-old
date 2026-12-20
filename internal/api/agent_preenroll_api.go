@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -79,7 +79,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 			_, err = database.Exec(`INSERT INTO agents (agent_id, node_name) VALUES (?, ?)`, tempAgentId, req.NodeName)
 		}
 		if err != nil {
-			log.Printf("[API][DB] Error inserting agent: %v", err)
+			slog.Error(fmt.Sprintf("[API][DB] Error inserting agent: %v", err))
 			_ = logs.WriteLogFile(fmt.Sprintf("ERROR [API][PRE-ENROLL] Error inserting agent: %v (NodeName=%s)", err, req.NodeName))
 			http.Error(w, "DB insert error", http.StatusInternalServerError)
 			return

@@ -8,7 +8,7 @@ import (
 	"fmt"
 	"io"
 	"io/ioutil"
-	"log"
+	"log/slog"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -71,14 +71,14 @@ type moduleUploadFlow struct {
 // readUpload parses the multipart body and reads the uploaded file bytes. It
 // writes a response and returns false on a malformed body.
 func (f *moduleUploadFlow) readUpload() bool {
-	log.Printf("[DEBUG] ParseMultipartForm...")
+	slog.Debug("[DEBUG] ParseMultipartForm...")
 	err := f.r.ParseMultipartForm(32 << 20)
 	if err != nil {
 		f.w.WriteHeader(http.StatusBadRequest)
 		fmt.Fprintf(f.w, "Invalid form: %v\n", err)
 		return false
 	}
-	log.Printf("[DEBUG] FormFile...")
+	slog.Debug("[DEBUG] FormFile...")
 	file, _, err := f.r.FormFile("nupkg")
 	if err != nil {
 		f.w.WriteHeader(http.StatusBadRequest)
@@ -86,7 +86,7 @@ func (f *moduleUploadFlow) readUpload() bool {
 		return false
 	}
 	defer file.Close()
-	log.Printf("[DEBUG] ReadAll file...")
+	slog.Debug("[DEBUG] ReadAll file...")
 	nupkgBytes, err := ioutil.ReadAll(file)
 	if err != nil {
 		f.w.WriteHeader(http.StatusInternalServerError)
@@ -116,12 +116,12 @@ func (f *moduleUploadFlow) handleZip() bool {
 		version = parts[1]
 	}
 	// (Removed the temporary zip backup)
-	log.Printf("[DEBUG] Zip size: %d", len(f.nupkgBytes))
-	log.Printf("[DEBUG] name: %s, version: %s", name, version)
-	log.Printf("[DEBUG] Checksum...")
+	slog.Debug(fmt.Sprintf("[DEBUG] Zip size: %d", len(f.nupkgBytes)))
+	slog.Debug(fmt.Sprintf("[DEBUG] name: %s, version: %s", name, version))
+	slog.Debug("[DEBUG] Checksum...")
 	sha := sha256.Sum256(f.nupkgBytes)
 	checksum := strings.ToUpper(fmt.Sprintf("%x", sha[:]))
-	log.Printf("[DEBUG] DB insert...")
+	slog.Debug("[DEBUG] DB insert...")
 	_, err := f.db.Exec(`INSERT INTO modules (name, version, checksum, zip_blob) VALUES (?, ?, ?, ?)`, name, version, checksum, f.nupkgBytes)
 	// Audit log for zip upload
 	if err == nil {
@@ -145,7 +145,7 @@ func (f *moduleUploadFlow) handleZip() bool {
 // returns the extracted files plus the root .psd1 name/content. It writes a
 // response and returns ok=false on an invalid entry or archive.
 func (f *moduleUploadFlow) readNupkgModuleFiles() (map[string][]byte, string, string, bool) {
-	log.Printf("[DEBUG] zip.NewReader...")
+	slog.Debug("[DEBUG] zip.NewReader...")
 	zipReader, err := zip.NewReader(bytes.NewReader(f.nupkgBytes), int64(len(f.nupkgBytes)))
 	if err != nil {
 		f.w.WriteHeader(http.StatusBadRequest)
@@ -155,7 +155,7 @@ func (f *moduleUploadFlow) readNupkgModuleFiles() (map[string][]byte, string, st
 	moduleFiles := make(map[string][]byte)
 	psd1Name := ""
 	psd1Content := ""
-	log.Printf("[DEBUG] Loop zip files...")
+	slog.Debug("[DEBUG] Loop zip files...")
 	if len(zipReader.File) > maxModuleZipEntries {
 		http.Error(f.w, "Archive contains too many entries", http.StatusBadRequest)
 		return nil, "", "", false
@@ -201,7 +201,7 @@ func (f *moduleUploadFlow) readNupkgModuleFiles() (map[string][]byte, string, st
 		if strings.HasSuffix(file.Name, ".psd1") && !strings.Contains(file.Name, "/") {
 			psd1Name = file.Name
 			psd1Content = string(fileBytes)
-			log.Printf("[DEBUG] Found root psd1: %s", psd1Name)
+			slog.Debug(fmt.Sprintf("[DEBUG] Found root psd1: %s", psd1Name))
 		}
 	}
 	return moduleFiles, psd1Name, psd1Content, true
@@ -236,7 +236,7 @@ func (f *moduleUploadFlow) processNupkg() {
 	if !ok {
 		return
 	}
-	log.Printf("[DEBUG] ExtractModuleInfo...")
+	slog.Debug("[DEBUG] ExtractModuleInfo...")
 	name, version := extractModuleInfoFromPsd1(psd1Name, psd1Content)
 	if name == "" || version == "" {
 		http.Error(f.w, "Module info not found in root psd1", http.StatusBadRequest)
@@ -255,7 +255,7 @@ func (f *moduleUploadFlow) processNupkg() {
 		http.Error(f.w, "This module and version already exist.", http.StatusConflict)
 		return
 	}
-	log.Printf("[DEBUG] Rezip DSC format...")
+	slog.Debug("[DEBUG] Rezip DSC format...")
 	var buf bytes.Buffer
 	zipWriter := zip.NewWriter(&buf)
 	//dscRoot := version
@@ -268,11 +268,11 @@ func (f *moduleUploadFlow) processNupkg() {
 	zipWriter.Close()
 	zipBytes := buf.Bytes()
 	// (Removed the temporary zip backup)
-	log.Printf("[DEBUG] Number of extracted files: %d, zipBytes size: %d", len(moduleFiles), len(zipBytes))
-	log.Printf("[DEBUG] Checksum...")
+	slog.Debug(fmt.Sprintf("[DEBUG] Number of extracted files: %d, zipBytes size: %d", len(moduleFiles), len(zipBytes)))
+	slog.Debug("[DEBUG] Checksum...")
 	sha := sha256.Sum256(zipBytes)
 	checksum := strings.ToUpper(fmt.Sprintf("%x", sha[:]))
-	log.Printf("[DEBUG] DB insert...")
+	slog.Debug("[DEBUG] DB insert...")
 	_, err = f.db.Exec(`INSERT INTO modules (name, version, checksum, zip_blob) VALUES (?, ?, ?, ?)`, name, version, checksum, zipBytes)
 	f.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	fmt.Fprintf(f.w, "Module %s v%s uploaded and processed.\n", name, version)

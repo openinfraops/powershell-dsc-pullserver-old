@@ -3,7 +3,7 @@ package db
 import (
 	"database/sql"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/url"
 	"path/filepath"
@@ -80,7 +80,7 @@ func UpdateLastLogon(db *sql.DB, userId interface{}) error {
 	// Determines the driver type via LoadAppConfig.
 	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
-		log.Printf("[ERROR] Could not load app config: %v", err)
+		slog.Error(fmt.Sprintf("[ERROR] Could not load app config: %v", err))
 		return err
 	}
 	driverName := appCfg.Database.Driver
@@ -91,7 +91,7 @@ func UpdateLastLogon(db *sql.DB, userId interface{}) error {
 	// Audit entry: user login.
 	err = InsertAudit(db, driverName, getUserEmail(db, userId), "login", "users", "User login", "")
 	if err != nil {
-		log.Printf("[ERROR] Could not insert audit entry: %v", err)
+		slog.Error(fmt.Sprintf("[ERROR] Could not insert audit entry: %v", err))
 	}
 	return err
 }
@@ -101,7 +101,7 @@ func UpdateLastLogon(db *sql.DB, userId interface{}) error {
 func TouchLastLogon(db *sql.DB, userId interface{}) error {
 	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
-		log.Printf("[ERROR] Could not load app config: %v", err)
+		slog.Error(fmt.Sprintf("[ERROR] Could not load app config: %v", err))
 		return err
 	}
 	_, err = db.Exec("UPDATE users SET last_logon_date=? WHERE id=?", NowValue(appCfg.Database.Driver), userId)

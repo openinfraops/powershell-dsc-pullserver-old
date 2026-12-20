@@ -5,7 +5,8 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -47,7 +48,7 @@ func GetModuleVersionHandler(dbConn *sql.DB) http.HandlerFunc {
 			err := row.Scan(&version)
 			found = (err == nil)
 		}
-		log.Printf("[GetModuleVersionHandler] name=%s latest=%v found=%v version=%s", name, latest, found, version)
+		slog.Info(fmt.Sprintf("[GetModuleVersionHandler] name=%s latest=%v found=%v version=%s", name, latest, found, version))
 		resp := map[string]interface{}{
 			"available": found,
 			"version":   version,

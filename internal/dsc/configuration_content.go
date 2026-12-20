@@ -4,7 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -44,13 +44,13 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 			}
 		}
 	}
-	log.Printf("[CONFIGURATIONCONTENT] AgentId=%s ConfigName=%s", agentId, configName)
+	slog.Debug(fmt.Sprintf("[CONFIGURATIONCONTENT] AgentId=%s ConfigName=%s", agentId, configName))
 	dbConn := s.DB()
 	// Identity binding: the presented client certificate must match the node
 	// (agentId) pulling the configuration. No effect if client certificate
 	// validation is disabled (deployment that opted out of mTLS identity).
 	if ok, cause := verifyNodeCertBinding(r, dbConn, agentId); !ok {
-		log.Printf("[CONFIGURATIONCONTENT] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
+		slog.Warn(fmt.Sprintf("[CONFIGURATIONCONTENT] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause))
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -63,23 +63,23 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 	// because of a database error, we must not serve the MOF (F9/F20).
 	quarantined, err := db.AgentQuarantineState(dbConn, agentId)
 	if err != nil {
-		log.Printf("[CONFIGURATIONCONTENT] Error checking quarantine for agentId=%q: %v", agentId, err)
+		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error checking quarantine for agentId=%q: %v", agentId, err))
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if quarantined {
-		log.Printf("[CONFIGURATIONCONTENT] Refusing MOF to quarantined agentId=%q", agentId)
+		slog.Warn(fmt.Sprintf("[CONFIGURATIONCONTENT] Refusing MOF to quarantined agentId=%q", agentId))
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
 	decision, err := db.PullGateDecision(dbConn, agentId)
 	if err != nil {
-		log.Printf("[CONFIGURATIONCONTENT] Error evaluating gate for agentId=%q: %v", agentId, err)
+		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error evaluating gate for agentId=%q: %v", agentId, err))
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
 		return
 	}
 	if decision.Blocked {
-		log.Printf("[CONFIGURATIONCONTENT] Refusing MOF to agentId=%q (gated: %s)", agentId, decision.Reason)
+		slog.Warn(fmt.Sprintf("[CONFIGURATIONCONTENT] Refusing MOF to agentId=%q (gated: %s)", agentId, decision.Reason))
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -87,19 +87,19 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 	// downloading any MOF by name.
 	linked, err := s.ConfigurationBoundToNode(agentId, configName)
 	if err != nil {
-		log.Printf("[CONFIGURATIONCONTENT] Error verifying configuration binding for agentId=%q: %v", agentId, err)
+		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error verifying configuration binding for agentId=%q: %v", agentId, err))
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return
 	}
 	if !linked {
-		log.Printf("[CONFIGURATIONCONTENT] Config '%s' not bound to node agentId=%q", configName, agentId)
+		slog.Warn(fmt.Sprintf("[CONFIGURATIONCONTENT] Config '%s' not bound to node agentId=%q", configName, agentId))
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return
 	}
 	// Look up by name (without extension), updating last_usage best-effort.
-	log.Printf("[CONFIGURATIONCONTENT] Looking up MOF in database for configName='%s'", configName)
+	slog.Info(fmt.Sprintf("[CONFIGURATIONCONTENT] Looking up MOF in database for configName='%s'", configName))
 	if err := s.TouchConfigurationUsage(configName); err != nil {
-		log.Printf("[CONFIGURATIONCONTENT] Error updating last_usage: %v", err)
+		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error updating last_usage: %v", err))
 	}
 	data, err := s.GetConfigurationMof(configName)
 	if err != nil {

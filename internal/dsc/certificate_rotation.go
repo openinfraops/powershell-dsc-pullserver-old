@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -113,13 +113,11 @@ func markNodeRecompileOnCertificateReplace(database *sql.DB, agentId, oldThumb, 
 	}
 	if _, err := database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId); err != nil {
 		msg := fmt.Sprintf("[CERTROTATION] Failed to mark needs_recompile for agentId=%q after certificate replacement: %v", agentId, err)
-		log.Printf("%s", msg)
-		_ = logs.WriteLogFile(msg)
+		slog.Error(msg)
 		return
 	}
 	msg := fmt.Sprintf("[CERTROTATION] Certificate replaced for agentId=%q: marking needs_recompile=1 (thumbprint %q -> %q)", agentId, oldThumb, newThumb)
-	log.Printf("%s", msg)
-	_ = logs.WriteLogFile(msg)
+	slog.Info(msg)
 }
 
 // maybeSetCertificateRotationHeader emits the response header
@@ -140,8 +138,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 	// The CAST makes the int scan portable across both drivers.
 	if err := dbConn.QueryRow(`SELECT CAST(force_cert_rotation AS INT), certificate_notafter FROM agents WHERE agent_id = ?`, agentId).Scan(&force, &notAfter); err != nil {
 		msg := fmt.Sprintf("[CERTROTATION] Failed to read agent %q for rotation decision: %v", agentId, err)
-		log.Printf("%s", msg)
-		_ = logs.WriteLogFile(msg)
+		slog.Error(msg)
 		return
 	}
 	// Forced request by an admin ("renew now" button): we emit the header
@@ -149,8 +146,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 	if force == 1 {
 		w.Header().Set("DSC-certificateRotation", "True")
 		msg := fmt.Sprintf("[CERTROTATION] Soliciting certificate rotation for agentId=%q: forced by admin (force_cert_rotation=1)", agentId)
-		log.Printf("%s", msg)
-		_ = logs.WriteLogFile(msg)
+		slog.Info(msg)
 		return
 	}
 	settings, err := db.GetDscSettings(dbConn)
@@ -169,8 +165,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 	if needs {
 		w.Header().Set("DSC-certificateRotation", "True")
 		msg := fmt.Sprintf("[CERTROTATION] Soliciting certificate rotation for agentId=%q: certificate within renewal window (notAfter=%q, days=%d)", agentId, notAfter, settings.CertificateRenewalDays)
-		log.Printf("%s", msg)
-		_ = logs.WriteLogFile(msg)
+		slog.Info(msg)
 	}
 }
 

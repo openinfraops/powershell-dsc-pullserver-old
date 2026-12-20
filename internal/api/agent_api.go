@@ -3,7 +3,8 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -160,7 +161,7 @@ func (f *agentsFlow) scanAgentRow(rows *sql.Rows) (schema.Agent, bool) {
 	var rebootRequestCount int
 	var maintenanceReason, maintenanceSince *string
 	if err := rows.Scan(&a.AgentId, &a.NodeName, &lcmVersion, &registrationType, &certificateThumbprint, &certificateSubject, &certificateIssuer, &certificateNotBefore, &certificateNotAfter, &registeredAt, &lastCommunication, &hasErrorBool, &needsRecompileBool, &state, &rebootPendingBool, &rebootPendingSince, &rebootRequestedBy, &rebootLoopBool, &rebootRequestCount, &deletedAt, &deletedBy, &persistentBool, &a.Maintenance, &maintenanceReason, &maintenanceSince); err != nil {
-		log.Printf("[API][DB] Agent skipped, scan error: %v", err)
+		slog.Error(fmt.Sprintf("[API][DB] Agent skipped, scan error: %v", err))
 		return a, false
 	}
 	// For DataTables, return the expected fields even when empty
@@ -303,7 +304,7 @@ func DeleteNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		deletedBy := currentUserEmail(r, dbConn)
 
 		if err := db.SoftDeleteAgent(dbConn, config.Current.Database.Driver, agentId, deletedBy); err != nil {
-			log.Printf("[API][DB] Failed to trash agent %s: %v", agentId, err)
+			slog.Error(fmt.Sprintf("[API][DB] Failed to trash agent %s: %v", agentId, err))
 			w.WriteHeader(http.StatusInternalServerError)
 			return
 		}
@@ -339,7 +340,7 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		if err := db.RestoreAgent(dbConn, config.Current.Database.Driver, agentId); err != nil {
-			log.Printf("[API][DB] Failed to restore agent %s: %v", agentId, err)
+			slog.Error(fmt.Sprintf("[API][DB] Failed to restore agent %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
@@ -382,7 +383,7 @@ func PurgeNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		purged, err := db.PurgeAgent(dbConn, config.Current.Database.Driver, agentId)
 		if err != nil {
-			log.Printf("[API][DB] Failed to purge agent %s: %v", agentId, err)
+			slog.Error(fmt.Sprintf("[API][DB] Failed to purge agent %s: %v", agentId, err))
 			http.Error(w, "DB purge error", http.StatusInternalServerError)
 			return
 		}

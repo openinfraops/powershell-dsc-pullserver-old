@@ -11,6 +11,19 @@ import (
 // Error calls through the same handler.
 var logger = slog.Default()
 
+// CurrentSlog returns the package logger (the one used by Debugf/Infof/Warnf/
+// Errorf). Tests use it to remember the logger before temporarily replacing it
+// via SetupSlog, and restore it afterwards with SetSlog.
+func CurrentSlog() *slog.Logger { return logger }
+
+// SetSlog installs a package logger and sets it as slog's default. It is the
+// inverse of capturing CurrentSlog before a test override, and is only intended
+// for tests to restore shared logger state that SetupSlog mutated.
+func SetSlog(l *slog.Logger) {
+	logger = l
+	slog.SetDefault(l)
+}
+
 // Debugf writes a debug-level line, but only when log_level is "debug". It is the
 // escape hatch for the hot per-poll paths (OPT4/F19): previously these lines were
 // written on every request at normal level.

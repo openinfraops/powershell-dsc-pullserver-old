@@ -3,7 +3,8 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -56,7 +57,7 @@ func AgentReportsListHandler(dbConn *sql.DB) http.HandlerFunc {
 			var rebootRequested sql.NullString
 			if err := rows.Scan(&rep.ID, &rep.JobId, &rep.CreatedAt, &rep.Status, &rebootRequested); err != nil {
 				// A NULL in a nullable column must not silently drop the report.
-				log.Printf("[REPORTS-LIST] scan error (skipping report): %v", err)
+				slog.Error(fmt.Sprintf("[REPORTS-LIST] scan error (skipping report): %v", err))
 				continue
 			}
 			if rebootRequested.Valid {

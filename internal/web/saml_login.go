@@ -2,7 +2,8 @@ package web
 
 import (
 	"database/sql"
-	"log"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -92,13 +93,13 @@ func (f *samlLoginFlow) extractIdentity() bool {
 
 	var email, firstName, lastName, role string
 	if attributesIface == nil {
-		log.Printf("[SAML] No SAML session attributes found in context")
+		slog.Info("[SAML] No SAML session attributes found in context")
 		http.Error(w, "SAML session missing", http.StatusForbidden)
 		return false
 	}
 	attributes, ok := attributesIface.(samlsp.SessionWithAttributes)
 	if !ok {
-		log.Printf("[SAML] SessionFromContext is not SessionWithAttributes")
+		slog.Info("[SAML] SessionFromContext is not SessionWithAttributes")
 		http.Error(w, "SAML session invalid", http.StatusForbidden)
 		return false
 	}
@@ -123,7 +124,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 			for _, g := range groupVals {
 				if g == adminValue {
 					isAdmin = true
-					log.Printf("[SAML] User is in admin group: %s", g)
+					slog.Info(fmt.Sprintf("[SAML] User is in admin group: %s", g))
 				}
 				if g == userValue {
 					isUser = true
@@ -141,7 +142,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 	}
 
 	if email == "" {
-		log.Printf("[SAML] No email found in SAML assertions, access denied")
+		slog.Warn("[SAML] No email found in SAML assertions, access denied")
 		http.Error(w, "Missing SAML email", http.StatusForbidden)
 		return false
 	}
@@ -162,7 +163,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 		// Without a verifiable immutable federated identifier we refuse to
 		// bind the principal (fail-closed): falling back to the mutable
 		// e-mail would re-open the identity-rewriting vulnerability.
-		log.Printf("[SAML] Missing immutable federated identity (issuer=%q subject=%q reason=%q); access denied", issuer, subject, subjectReason)
+		slog.Warn(fmt.Sprintf("[SAML] Missing immutable federated identity (issuer=%q subject=%q reason=%q); access denied", issuer, subject, subjectReason))
 		http.Error(w, "SAML federated identity missing", http.StatusForbidden)
 		return false
 	}
@@ -170,7 +171,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 	// operator's escape hatch), warn on every login and audit the first one so
 	// the operator knows the IdP should be migrated to persistent.
 	if auth.IsMutableSAMLNameIDFormat(subjectFormat) {
-		log.Printf("[WARN][SAML] Login accepted a mutable NameID format (%s) for subject %q; switch the IdP to persistent or configure user_mapping.subject", subjectFormat, subject)
+		slog.Warn(fmt.Sprintf("[WARN][SAML] Login accepted a mutable NameID format (%s) for subject %q; switch the IdP to persistent or configure user_mapping.subject", subjectFormat, subject))
 		_ = db.InsertAuditIfAbsent(f.dbConn, f.appCfg.Database.Driver, email, "saml.login.mutable_nameid", "user",
 			"SAML login accepted a mutable NameID format ("+subjectFormat+")", r.RemoteAddr)
 	}
@@ -199,13 +200,13 @@ func (f *samlLoginFlow) bindOrProvision() bool {
 		return true
 	}
 	if err != nil {
-		log.Printf("[SAML] DB error: %v", err)
+		slog.Error(fmt.Sprintf("[SAML] DB error: %v", err))
 		http.Error(f.w, "DB error", http.StatusInternalServerError)
 		return false
 	}
 	if !isActiveBool {
 		// Inactive account: deny access and redirect with a message
-		log.Printf("[SAML] Account inactive for %s", f.email)
+		slog.Warn(fmt.Sprintf("[SAML] Account inactive for %s", f.email))
 		http.Redirect(f.w, f.r, "/web/login?error=blocked", http.StatusFound)
 		return false
 	}
@@ -239,7 +240,7 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 			// to a stable identity) to the current stable federated identity
 			// and let the session proceed. Every switch is audited.
 			if perr := db.PromoteSamlBinding(dbConn, int64(legacyId), issuer, subject, subjectFormat); perr != nil {
-				log.Printf("[SAML][LAX] Failed to auto-bind legacy account id=%d: %v; denying", legacyId, perr)
+				slog.Error(fmt.Sprintf("[SAML][LAX] Failed to auto-bind legacy account id=%d: %v; denying", legacyId, perr))
 				_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.switch_failed", "user",
 					"Lax mode auto-bind failed for legacy SAML account (issuer: "+issuer+")", r.RemoteAddr)
 				http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
@@ -252,32 +253,32 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 			var prevRole string
 			prevRoleErr := dbConn.QueryRow(`SELECT role FROM users WHERE id = ?`, userId).Scan(&prevRole)
 			if uerr := db.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); uerr != nil {
-				log.Printf("[SAML][LAX] Error updating profile after switch: %v", uerr)
+				slog.Error(fmt.Sprintf("[SAML][LAX] Error updating profile after switch: %v", uerr))
 			} else if prevRoleErr == nil && prevRole != role {
 				_ = db.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role (lax switch): "+prevRole+" -> "+role, r.RemoteAddr)
 			}
 			if lognErr := db.UpdateLastLogon(dbConn, userId); lognErr != nil {
-				log.Printf("[SAML][LAX] Error updating last_logon_date: %v", lognErr)
+				slog.Error(fmt.Sprintf("[SAML][LAX] Error updating last_logon_date: %v", lognErr))
 			}
 			_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.switched", "user",
 				"Lax mode auto-bound legacy SAML account to immutable identity (issuer: "+issuer+", subject: "+subject+")", r.RemoteAddr)
-			log.Printf("[SAML][LAX] Legacy SAML account id=%d (email=%s) auto-bound to subject=%q; session allowed", legacyId, email, subject)
+			slog.Info(fmt.Sprintf("[SAML][LAX] Legacy SAML account id=%d (email=%s) auto-bound to subject=%q; session allowed", legacyId, email, subject))
 		} else {
 			// Fail-closed (default): never bind by e-mail. Consolidate the
 			// stable subject into the pending columns and deny; an admin
 			// promotes it once via migrate-saml-account.
 			if capErr := db.CaptureSamlPendingSubject(dbConn, legacyId, subject, subjectFormat); capErr != nil {
-				log.Printf("[SAML][MIGRATE] Error capturing pending subject for legacy account id=%d: %v", legacyId, capErr)
+				slog.Error(fmt.Sprintf("[SAML][MIGRATE] Error capturing pending subject for legacy account id=%d: %v", legacyId, capErr))
 			} else {
 				_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.captured", "user",
 					"Captured stable SAML subject for legacy account (issuer: "+issuer+"); login denied pending admin migration", r.RemoteAddr)
 			}
-			log.Printf("[SAML] Legacy SAML account id=%d owns e-mail %s and is not bound to a stable identity; denying login pending admin migration", legacyId, email)
+			slog.Warn(fmt.Sprintf("[SAML] Legacy SAML account id=%d owns e-mail %s and is not bound to a stable identity; denying login pending admin migration", legacyId, email))
 			http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
 			return 0, false
 		}
 	} else if lerr != sql.ErrNoRows {
-		log.Printf("[SAML] DB error: %v", lerr)
+		slog.Error(fmt.Sprintf("[SAML] DB error: %v", lerr))
 		http.Error(w, "DB error", http.StatusInternalServerError)
 		return 0, false
 	}
@@ -287,10 +288,10 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 	// rather than open a session on that account or touch its role. Skipped
 	// when lax mode already switched an eligible legacy account above.
 	if !legacySwitched {
-		log.Printf("[SAML] No account bound to federated identity (issuer=%q subject=%q); creating new user: %s %s <%s> (role: %s)", issuer, subject, firstName, lastName, email, role)
+		slog.Info(fmt.Sprintf("[SAML] No account bound to federated identity (issuer=%q subject=%q); creating new user: %s %s <%s> (role: %s)", issuer, subject, firstName, lastName, email, role))
 		newId, cerr := db.CreateSamlUser(dbConn, issuer, subject, subjectFormat, email, firstName, lastName, role)
 		if cerr != nil {
-			log.Printf("[SAML] Denied: e-mail %s already belongs to another account (or create failed): %v", email, cerr)
+			slog.Warn(fmt.Sprintf("[SAML] Denied: e-mail %s already belongs to another account (or create failed): %v", email, cerr))
 			http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
 			return 0, false
 		}
@@ -316,12 +317,12 @@ func (f *samlLoginFlow) refreshBoundAccount(userId int) {
 	var prevRole string
 	prevRoleErr := dbConn.QueryRow(`SELECT role FROM users WHERE id = ?`, userId).Scan(&prevRole)
 	if err := db.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); err != nil {
-		log.Printf("[SAML] Error updating profile: %v", err)
+		slog.Error(fmt.Sprintf("[SAML] Error updating profile: %v", err))
 	} else if prevRoleErr == nil && prevRole != role {
 		_ = db.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role: "+prevRole+" -> "+role, f.r.RemoteAddr)
 	}
 	if err := db.UpdateLastLogon(dbConn, userId); err != nil {
-		log.Printf("[SAML] Error updating last_logon_date: %v", err)
+		slog.Error(fmt.Sprintf("[SAML] Error updating last_logon_date: %v", err))
 	}
 }
 
@@ -335,14 +336,14 @@ func (f *samlLoginFlow) issueSession() bool {
 	// session may be minted even if an assertion was accepted by a middleware
 	// captured before the change (runtime revocation).
 	if !f.appCfg.SAML.Enabled {
-		log.Printf("[SAML] SAML is disabled; refusing to issue a session")
+		slog.Warn("[SAML] SAML is disabled; refusing to issue a session")
 		http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
 		return false
 	}
 
 	secretValue := auth.ResolveJWTSecret(f.appCfg)
 	if secretValue == "" {
-		log.Printf("[SAML] Missing shared_secret in config")
+		slog.Warn("[SAML] Missing shared_secret in config")
 		http.Error(w, "Server configuration error: missing shared_secret", http.StatusInternalServerError)
 		return false
 	}
@@ -361,7 +362,7 @@ func (f *samlLoginFlow) issueSession() bool {
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 	signed, err := token.SignedString(secret)
 	if err != nil {
-		log.Printf("[SAML] Error generating JWT: %v", err)
+		slog.Error(fmt.Sprintf("[SAML] Error generating JWT: %v", err))
 		http.Error(w, "JWT error", http.StatusInternalServerError)
 		return false
 	}
@@ -375,7 +376,7 @@ func SAMLLoginHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		appCfg := config.Current
 		if appCfg == nil {
-			log.Printf("[REGISTER][CONFIG] Error loading config: config.Current is nil")
+			slog.Error("[REGISTER][CONFIG] Error loading config: config.Current is nil")
 			http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 			return
 		}

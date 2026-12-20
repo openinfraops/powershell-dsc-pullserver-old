@@ -3,8 +3,9 @@ package dsc
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -34,7 +35,7 @@ func resolvePullInputs(w http.ResponseWriter, r *http.Request, database *sql.DB,
 	// requesting its DSC action. No effect if client certificate validation is
 	// disabled.
 	if ok, cause := verifyNodeCertBinding(r, database, agentId); !ok {
-		log.Printf("[GETDSCACTION-NODE] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause))
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return in, false
 	}
@@ -43,19 +44,19 @@ func resolvePullInputs(w http.ResponseWriter, r *http.Request, database *sql.DB,
 	// broken database never serves a configuration for a node it cannot read.
 	node, err := loadNodeRow(database, agentId)
 	if err != nil {
-		log.Printf("[GETDSCACTION-NODE] agentId=%q is trashed or does not exist, configuration not served", agentId)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q is trashed or does not exist, configuration not served", agentId))
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return in, false
 	}
 	// A node in the trash must no longer receive its configuration.
 	if node.Deleted {
-		log.Printf("[GETDSCACTION-NODE] agentId=%q is trashed, configuration not served", agentId)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q is trashed, configuration not served", agentId))
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return in, false
 	}
 	// A persistent node re-registered in approval mode (#87) awaits admin approval.
 	if strings.EqualFold(node.State, "pending_reregistration") {
-		log.Printf("[GETDSCACTION-NODE] agentId=%q is pending re-registration approval, configuration not served", agentId)
+		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q is pending re-registration approval, configuration not served", agentId))
 		http.Error(w, "Configuration pending approval", http.StatusNotFound)
 		return in, false
 	}
@@ -73,11 +74,11 @@ func resolvePullInputs(w http.ResponseWriter, r *http.Request, database *sql.DB,
 	// If there is no config, add the agent's ID as the default config name.
 	if len(configNames) == 0 {
 		if strings.TrimSpace(node.NodeName) == "" {
-			log.Printf("[GETDSCACTION-NODE] No linked configuration or node name for agentId=%q", agentId)
+			slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] No linked configuration or node name for agentId=%q", agentId))
 			http.Error(w, "Configuration not found", http.StatusNotFound)
 			return in, false
 		}
-		log.Printf("[GETDSCACTION-NODE] No linked configuration found for agentId=%q, using fallback configName=node_name:%s", agentId, node.NodeName)
+		slog.Info(fmt.Sprintf("[GETDSCACTION-NODE] No linked configuration found for agentId=%q, using fallback configName=node_name:%s", agentId, node.NodeName))
 		configNames = append(configNames, node.NodeName)
 	}
 
@@ -153,7 +154,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 			var mofBytes []byte
 			err := row.Scan(&mofBytes)
 			if err != nil {
-				log.Printf("[GETDSCACTION-NODE] MOF not found for configName='%s': %v", logs.SanitizeLogMessage(configName), err)
+				slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] MOF not found for configName='%s': %v", logs.SanitizeLogMessage(configName), err))
 				allOk = false
 			} else {
 				hash := sha256SumHex(mofBytes)
@@ -166,7 +167,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 				if hash != "" && strings.EqualFold(hash, cs.Checksum) {
 					status = "OK"
 					if err != nil {
-						log.Printf("[GETDSCACTION-NODE] Error updating last_usage: %v", err)
+						slog.Error(fmt.Sprintf("[GETDSCACTION-NODE] Error updating last_usage: %v", err))
 					}
 				} else {
 					allOk = false
@@ -184,7 +185,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 		// when the node is not already carrying a report-derived outcome.
 		_, err := database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), agentId)
 		if err != nil {
-			log.Printf("[GETDSCACTION-NODE] Error updating last_communication state OK: %v", err)
+			slog.Error(fmt.Sprintf("[GETDSCACTION-NODE] Error updating last_communication state OK: %v", err))
 		}
 	}
 

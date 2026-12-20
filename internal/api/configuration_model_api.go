@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -37,7 +37,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		defer file.Close()
 		// Check the .mof extension
 		filename := strings.ToLower(header.Filename)
-		log.Printf("[REGISTER][CONFIG] Uploading configuration model: %s", filename)
+		slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Uploading configuration model: %s", filename))
 		if len(filename) < 5 || filename[len(filename)-4:] != ".mof" {
 			w.WriteHeader(http.StatusBadRequest)
 			w.Write([]byte("The file must be in .mof format"))
@@ -45,7 +45,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		// Compute the model name (file name without .mof)
 		name := strings.ToLower(filename[:len(filename)-4])
-		log.Printf("[REGISTER][CONFIG] Base name extracted: %s", name)
+		slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Base name extracted: %s", name))
 		mofBytes, err := ioutil.ReadAll(file)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
@@ -374,7 +374,7 @@ func GetConfigurationModelDetailHandler(dbConn *sql.DB) http.HandlerFunc {
 		var lastUsage sql.NullTime
 		err := row.Scan(&cm.ID, &cm.Name, &origName, &prevID, &uploadDate, &cm.UploadedBy, &cm.MofFile, &lastUsage)
 		if err != nil {
-			log.Printf("[CONFIG DETAIL] Configuration '%s' not found: %v", name, err)
+			slog.Warn(fmt.Sprintf("[CONFIG DETAIL] Configuration '%s' not found: %v", name, err))
 			w.WriteHeader(http.StatusNotFound)
 			return
 		}

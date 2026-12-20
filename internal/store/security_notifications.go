@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"strings"
 	"time"
 )
@@ -101,7 +101,7 @@ func maybeGenerateSecurityNotification(database *sql.DB, driver, userEmail, acti
 		if isMissingTable(err) {
 			return
 		}
-		log.Printf("[NOTIFICATION] Failed to create security notification (%s/%s): %v", action, target, err)
+		slog.Error(fmt.Sprintf("[NOTIFICATION] Failed to create security notification (%s/%s): %v", action, target, err))
 	}
 }
 
