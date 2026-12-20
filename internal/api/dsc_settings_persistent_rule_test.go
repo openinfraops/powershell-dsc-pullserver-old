@@ -38,7 +38,7 @@ func TestPersistentRuleApplyHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	PersistentRuleApplyHandler(w, req)
+	PersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on dry-run, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -62,7 +62,7 @@ func TestPersistentRuleApplyHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w = httptest.NewRecorder()
-	PersistentRuleApplyHandler(w, req)
+	PersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on apply, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -93,7 +93,7 @@ func TestPersistentRuleApplyHandler_NoRule(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	PersistentRuleApplyHandler(w, req)
+	PersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when no rule configured, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -110,7 +110,7 @@ func TestDscSettingsPut_InvalidRegex(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid regex, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -127,7 +127,7 @@ func TestDscSettingsPut_InvalidValidationMode(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid registration_validation_mode, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -144,7 +144,7 @@ func TestDscSettingsPut_ValidValidationMode(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on valid registration_validation_mode, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -154,7 +154,7 @@ func TestDscSettingsPut_ValidValidationMode(t *testing.T) {
 	getReq.Header.Set("Authorization", "Token "+token)
 	getReq = getReq.WithContext(context.WithValue(getReq.Context(), "userId", "admin@example.com"))
 	getW := httptest.NewRecorder()
-	DscSettingsAPIHandler(getW, getReq)
+	DscSettingsAPIHandler(database)(getW, getReq)
 	if getW.Code != http.StatusOK {
 		t.Fatalf("expected 200 on GET, got %d (body=%s)", getW.Code, getW.Body.String())
 	}
@@ -195,7 +195,7 @@ func TestNonPersistentRuleApplyHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	NonPersistentRuleApplyHandler(w, req)
+	NonPersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on dry-run, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -219,7 +219,7 @@ func TestNonPersistentRuleApplyHandler(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w = httptest.NewRecorder()
-	NonPersistentRuleApplyHandler(w, req)
+	NonPersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on apply, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -251,7 +251,7 @@ func TestNonPersistentRuleApplyHandler_NoRule(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	NonPersistentRuleApplyHandler(w, req)
+	NonPersistentRuleApplyHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 when no rule configured, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -269,7 +269,7 @@ func TestDscSettingsPut_InvalidNonPersistentRegex(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 on invalid non-persistent regex, got %d (body=%s)", w.Code, w.Body.String())
 	}

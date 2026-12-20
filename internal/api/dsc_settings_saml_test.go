@@ -53,7 +53,7 @@ func TestDscSettingsPut_SamlMutableNameID_AuditedAndAdminSaves(t *testing.T) {
 
 	req := samlSettingsPutReq(t, token, `{"certificate_rotation_enabled":false,"certificate_renewal_days":30,"reregistration_mode":"deny","ephemeral_reregistration_mode":"approval","default_persistent":true,"registration_validation_mode":"strict","saml_allow_mutable_nameid":true}`)
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 setting the escape hatch on, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -89,7 +89,7 @@ func TestDscSettingsPut_SamlMutableNameID_DisableRequiresConfirm(t *testing.T) {
 	// No confirmation: expect 409 with the count of affected accounts.
 	req := samlSettingsPutReq(t, token, `{"certificate_rotation_enabled":false,"certificate_renewal_days":30,"reregistration_mode":"deny","ephemeral_reregistration_mode":"approval","default_persistent":true,"registration_validation_mode":"strict","saml_allow_mutable_nameid":false,"saml_allow_mutable_confirm_count":0}`)
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409 when disabling without confirmation, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -108,7 +108,7 @@ func TestDscSettingsPut_SamlMutableNameID_DisableRequiresConfirm(t *testing.T) {
 	// Matching confirmation: the change is saved and audited as settings.update.
 	req2 := samlSettingsPutReq(t, token, `{"certificate_rotation_enabled":false,"certificate_renewal_days":30,"reregistration_mode":"deny","ephemeral_reregistration_mode":"approval","default_persistent":true,"registration_validation_mode":"strict","saml_allow_mutable_nameid":false,"saml_allow_mutable_confirm_count":1}`)
 	w2 := httptest.NewRecorder()
-	DscSettingsAPIHandler(w2, req2)
+	DscSettingsAPIHandler(database)(w2, req2)
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 when confirming the disable, got %d (body=%s)", w2.Code, w2.Body.String())
 	}

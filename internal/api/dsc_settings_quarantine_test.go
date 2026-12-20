@@ -48,7 +48,7 @@ func TestDscSettingsPut_EnableQuarantine_RequiresConfirm(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusConflict {
 		t.Fatalf("expected 409 when enabling quarantine without confirmation, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -81,7 +81,7 @@ func TestDscSettingsPut_EnableQuarantine_WithConfirm(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "admin@example.com"))
 	w := httptest.NewRecorder()
-	DscSettingsAPIHandler(w, req)
+	DscSettingsAPIHandler(database)(w, req)
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 when confirming the enable, got %d (body=%s)", w.Code, w.Body.String())
 	}

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -92,217 +93,219 @@ func normalizeNonPersistentRegex(raw *string) (*string, error) {
 // (in days) before expiration, and the re-registration policy for persistent
 // nodes (#87). GET returns the current settings; PUT updates them. Admin only
 // (filtered at the routing level).
-func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Type", "application/json")
-	database := db.Shared()
-	if database == nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
+func DscSettingsAPIHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		database := dbConn
+		if database == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 
-	switch r.Method {
-	case http.MethodGet:
-		settings, err := db.GetDscSettings(database)
-		if err != nil {
-			http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(DscSettingsDTO{
-			CertificateRotationEnabled:    settings.CertificateRotationEnabled,
-			CertificateRenewalDays:        settings.CertificateRenewalDays,
-			ReregistrationMode:            settings.ReregistrationMode,
-			EphemeralReregistrationMode:   settings.EphemeralReregistrationMode,
-			DefaultPersistent:             settings.DefaultPersistent,
-			PersistentNameRegex:           settings.PersistentNameRegex,
-			NonPersistentNameRegex:        settings.NonPersistentNameRegex,
-			DriftEnabled:                  settings.DriftEnabled,
-			DriftDetectionIntervalMins:    settings.DriftDetectionIntervalMins,
-			DriftTransitionThreshold:      settings.DriftTransitionThreshold,
-			DriftPeriodHours:              settings.DriftPeriodHours,
-			DriftAlertRepeatMinutes:       settings.DriftAlertRepeatMinutes,
-			DriftMaxResourcesPerReport:    settings.DriftMaxResourcesPerReport,
-			RegistrationValidationMode:    settings.RegistrationValidationMode,
-			GroupDeploymentEnabled:        settings.GroupDeploymentEnabled,
-			QuarantineEnabled:             settings.QuarantineEnabled,
-			SamlAllowMutableNameID:        settings.SamlAllowMutableNameID,
-			GroupDeploymentPaused:         db.GroupDeploymentPaused(database),
-			RolloutMembershipRefreshBatch: db.RolloutMembershipRefreshBatch(database),
-		})
+		switch r.Method {
+		case http.MethodGet:
+			settings, err := db.GetDscSettings(database)
+			if err != nil {
+				http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(DscSettingsDTO{
+				CertificateRotationEnabled:    settings.CertificateRotationEnabled,
+				CertificateRenewalDays:        settings.CertificateRenewalDays,
+				ReregistrationMode:            settings.ReregistrationMode,
+				EphemeralReregistrationMode:   settings.EphemeralReregistrationMode,
+				DefaultPersistent:             settings.DefaultPersistent,
+				PersistentNameRegex:           settings.PersistentNameRegex,
+				NonPersistentNameRegex:        settings.NonPersistentNameRegex,
+				DriftEnabled:                  settings.DriftEnabled,
+				DriftDetectionIntervalMins:    settings.DriftDetectionIntervalMins,
+				DriftTransitionThreshold:      settings.DriftTransitionThreshold,
+				DriftPeriodHours:              settings.DriftPeriodHours,
+				DriftAlertRepeatMinutes:       settings.DriftAlertRepeatMinutes,
+				DriftMaxResourcesPerReport:    settings.DriftMaxResourcesPerReport,
+				RegistrationValidationMode:    settings.RegistrationValidationMode,
+				GroupDeploymentEnabled:        settings.GroupDeploymentEnabled,
+				QuarantineEnabled:             settings.QuarantineEnabled,
+				SamlAllowMutableNameID:        settings.SamlAllowMutableNameID,
+				GroupDeploymentPaused:         db.GroupDeploymentPaused(database),
+				RolloutMembershipRefreshBatch: db.RolloutMembershipRefreshBatch(database),
+			})
 
-	case http.MethodPut:
-		var req DscSettingsDTO
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			http.Error(w, "Invalid JSON", http.StatusBadRequest)
-			return
-		}
-		if req.CertificateRenewalDays <= 0 {
-			http.Error(w, "certificate_renewal_days must be > 0", http.StatusBadRequest)
-			return
-		}
-		// The re-registration policy only accepts known modes.
-		if !validReregistrationMode(req.ReregistrationMode) {
-			http.Error(w, "reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
-			return
-		}
-		if !validReregistrationMode(req.EphemeralReregistrationMode) {
-			http.Error(w, "ephemeral_reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
-			return
-		}
-		// The registration validation mode only accepts lax or strict.
-		if !validRegistrationValidationMode(req.RegistrationValidationMode) {
-			http.Error(w, "registration_validation_mode must be one of lax, strict", http.StatusBadRequest)
-			return
-		}
-		// The "persistent" name rule (#2) must be a valid regex (RE2).
-		regexVal, err := normalizePersistentRegex(req.PersistentNameRegex)
-		if err != nil {
-			http.Error(w, "persistent_name_regex: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		// The "non-persistent" name rule (#2) must be a valid regex (RE2).
-		nonPersistRegexVal, err := normalizeNonPersistentRegex(req.NonPersistentNameRegex)
-		if err != nil {
-			http.Error(w, "non_persistent_name_regex: "+err.Error(), http.StatusBadRequest)
-			return
-		}
-		// Drift-detection knobs, when provided, must be positive (or, for the
-		// transition threshold, non-negative).
-		if req.DriftDetectionIntervalMins != nil && *req.DriftDetectionIntervalMins <= 0 {
-			http.Error(w, "drift_detection_interval_mins must be > 0", http.StatusBadRequest)
-			return
-		}
-		if req.DriftTransitionThreshold != nil && *req.DriftTransitionThreshold < 0 {
-			http.Error(w, "drift_transition_threshold must be >= 0", http.StatusBadRequest)
-			return
-		}
-		if req.DriftPeriodHours != nil && *req.DriftPeriodHours <= 0 {
-			http.Error(w, "drift_period_hours must be > 0", http.StatusBadRequest)
-			return
-		}
-		if req.DriftAlertRepeatMinutes != nil && *req.DriftAlertRepeatMinutes <= 0 {
-			http.Error(w, "drift_alert_repeat_minutes must be > 0", http.StatusBadRequest)
-			return
-		}
-		if req.DriftMaxResourcesPerReport != nil && *req.DriftMaxResourcesPerReport <= 0 {
-			http.Error(w, "drift_max_resources_per_report must be > 0", http.StatusBadRequest)
-			return
-		}
-		if req.RolloutMembershipRefreshBatch < 0 {
-			http.Error(w, "rollout_membership_refresh_batch must be >= 0", http.StatusBadRequest)
-			return
-		}
-		driver := global.AppConfig.Database.Driver
-		// F2 — turning the quarantine switch on is destructive to tagless nodes:
-		// they stop being served immediately. Ask for an explicit confirmation that
-		// matches the number of nodes that would be quarantined.
-		current, err := db.GetDscSettings(database)
-		if err != nil {
-			http.Error(w, "Failed to load current DSC settings", http.StatusInternalServerError)
-			return
-		}
-		enabling := req.QuarantineEnabled && !current.QuarantineEnabled
-		if enabling {
-			wouldQuarantine, qErr := db.CountWouldQuarantineAgents(database)
-			if qErr != nil {
-				http.Error(w, "Failed to compute quarantine impact", http.StatusInternalServerError)
+		case http.MethodPut:
+			var req DscSettingsDTO
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				http.Error(w, "Invalid JSON", http.StatusBadRequest)
 				return
 			}
-			if wouldQuarantine > 0 && req.QuarantineConfirmCount != wouldQuarantine {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error":                    "quarantine_enabled would quarantine " + fmt.Sprintf("%d", wouldQuarantine) + " node(s); set quarantine_confirm_count to confirm",
-					"would_quarantine":         wouldQuarantine,
-					"quarantine_confirm_count": wouldQuarantine,
-				})
+			if req.CertificateRenewalDays <= 0 {
+				http.Error(w, "certificate_renewal_days must be > 0", http.StatusBadRequest)
 				return
 			}
-		}
-		// SEC4/F15 — turning the mutable-NameID escape hatch OFF does not unbind
-		// any account, but it refuses later logins whose NameID format is mutable.
-		// Ask for an explicit confirmation that matches the number of SAML accounts
-		// currently bound with a mutable format, so the operator sees the impact.
-		disablingMutable := !req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
-		if disablingMutable {
-			affected, mErr := db.CountMutableSAMLNameIDUsers(database)
-			if mErr != nil {
-				http.Error(w, "Failed to compute mutable NameID impact", http.StatusInternalServerError)
+			// The re-registration policy only accepts known modes.
+			if !validReregistrationMode(req.ReregistrationMode) {
+				http.Error(w, "reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
 				return
 			}
-			if affected > 0 && req.SamlAllowMutableConfirmCount != affected {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusConflict)
-				_ = json.NewEncoder(w).Encode(map[string]any{
-					"error":                            "saml_allow_mutable_nameid=0 would refuse " + fmt.Sprintf("%d", affected) + " SAML account(s) bound with a mutable NameID; set saml_allow_mutable_confirm_count to confirm",
-					"saml_allow_mutable_affected":      affected,
-					"saml_allow_mutable_confirm_count": affected,
-				})
+			if !validReregistrationMode(req.EphemeralReregistrationMode) {
+				http.Error(w, "ephemeral_reregistration_mode must be one of deny, approval, proof, window, allow", http.StatusBadRequest)
 				return
 			}
-		}
-		if err := db.SaveDscSettings(database, driver, db.DscSettings{
-			CertificateRotationEnabled:  req.CertificateRotationEnabled,
-			CertificateRenewalDays:      req.CertificateRenewalDays,
-			ReregistrationMode:          req.ReregistrationMode,
-			EphemeralReregistrationMode: req.EphemeralReregistrationMode,
-			DefaultPersistent:           req.DefaultPersistent,
-			PersistentNameRegex:         regexVal,
-			NonPersistentNameRegex:      nonPersistRegexVal,
-			DriftEnabled:                req.DriftEnabled,
-			DriftDetectionIntervalMins:  req.DriftDetectionIntervalMins,
-			DriftTransitionThreshold:    req.DriftTransitionThreshold,
-			DriftPeriodHours:            req.DriftPeriodHours,
-			DriftAlertRepeatMinutes:     req.DriftAlertRepeatMinutes,
-			DriftMaxResourcesPerReport:  req.DriftMaxResourcesPerReport,
-			RegistrationValidationMode:  req.RegistrationValidationMode,
-			GroupDeploymentEnabled:      req.GroupDeploymentEnabled,
-			QuarantineEnabled:           req.QuarantineEnabled,
-			SamlAllowMutableNameID:      req.SamlAllowMutableNameID,
-			LegacyImported:              true,
-		}); err != nil {
-			http.Error(w, "Failed to save DSC settings", http.StatusInternalServerError)
-			return
-		}
-		// F2 — when the switch was just turned on, recompute membership for ALL
-		// active nodes immediately (the monitor does not run when the rollout
-		// switch is off, and refreshes a bounded batch per tick): the tagless nodes
-		// must be quarantined now, not on a later tick.
-		if enabling {
-			if err := db.RefreshMembershipCacheAll(database); err != nil {
-				http.Error(w, "Failed to recompute membership", http.StatusInternalServerError)
+			// The registration validation mode only accepts lax or strict.
+			if !validRegistrationValidationMode(req.RegistrationValidationMode) {
+				http.Error(w, "registration_validation_mode must be one of lax, strict", http.StatusBadRequest)
 				return
 			}
-		}
-		_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "quarantine.enable", "dsc_settings",
-			fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
-			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-		if !req.QuarantineEnabled && current.QuarantineEnabled {
-			_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "quarantine.disable", "dsc_settings",
-				"Quarantine switch disabled", auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-		}
-		// SEC4/F15 — a change to the mutable-NameID escape hatch is audited as a
-		// settings update (admin only, enforced at the routing level). Turning it
-		// from 1 to 0 does not unbind anyone, but the audit records the change.
-		if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
-			_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "settings.update", "dsc_settings",
-				fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
+			// The "persistent" name rule (#2) must be a valid regex (RE2).
+			regexVal, err := normalizePersistentRegex(req.PersistentNameRegex)
+			if err != nil {
+				http.Error(w, "persistent_name_regex: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			// The "non-persistent" name rule (#2) must be a valid regex (RE2).
+			nonPersistRegexVal, err := normalizeNonPersistentRegex(req.NonPersistentNameRegex)
+			if err != nil {
+				http.Error(w, "non_persistent_name_regex: "+err.Error(), http.StatusBadRequest)
+				return
+			}
+			// Drift-detection knobs, when provided, must be positive (or, for the
+			// transition threshold, non-negative).
+			if req.DriftDetectionIntervalMins != nil && *req.DriftDetectionIntervalMins <= 0 {
+				http.Error(w, "drift_detection_interval_mins must be > 0", http.StatusBadRequest)
+				return
+			}
+			if req.DriftTransitionThreshold != nil && *req.DriftTransitionThreshold < 0 {
+				http.Error(w, "drift_transition_threshold must be >= 0", http.StatusBadRequest)
+				return
+			}
+			if req.DriftPeriodHours != nil && *req.DriftPeriodHours <= 0 {
+				http.Error(w, "drift_period_hours must be > 0", http.StatusBadRequest)
+				return
+			}
+			if req.DriftAlertRepeatMinutes != nil && *req.DriftAlertRepeatMinutes <= 0 {
+				http.Error(w, "drift_alert_repeat_minutes must be > 0", http.StatusBadRequest)
+				return
+			}
+			if req.DriftMaxResourcesPerReport != nil && *req.DriftMaxResourcesPerReport <= 0 {
+				http.Error(w, "drift_max_resources_per_report must be > 0", http.StatusBadRequest)
+				return
+			}
+			if req.RolloutMembershipRefreshBatch < 0 {
+				http.Error(w, "rollout_membership_refresh_batch must be >= 0", http.StatusBadRequest)
+				return
+			}
+			driver := global.AppConfig.Database.Driver
+			// F2 — turning the quarantine switch on is destructive to tagless nodes:
+			// they stop being served immediately. Ask for an explicit confirmation that
+			// matches the number of nodes that would be quarantined.
+			current, err := db.GetDscSettings(database)
+			if err != nil {
+				http.Error(w, "Failed to load current DSC settings", http.StatusInternalServerError)
+				return
+			}
+			enabling := req.QuarantineEnabled && !current.QuarantineEnabled
+			if enabling {
+				wouldQuarantine, qErr := db.CountWouldQuarantineAgents(database)
+				if qErr != nil {
+					http.Error(w, "Failed to compute quarantine impact", http.StatusInternalServerError)
+					return
+				}
+				if wouldQuarantine > 0 && req.QuarantineConfirmCount != wouldQuarantine {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error":                    "quarantine_enabled would quarantine " + fmt.Sprintf("%d", wouldQuarantine) + " node(s); set quarantine_confirm_count to confirm",
+						"would_quarantine":         wouldQuarantine,
+						"quarantine_confirm_count": wouldQuarantine,
+					})
+					return
+				}
+			}
+			// SEC4/F15 — turning the mutable-NameID escape hatch OFF does not unbind
+			// any account, but it refuses later logins whose NameID format is mutable.
+			// Ask for an explicit confirmation that matches the number of SAML accounts
+			// currently bound with a mutable format, so the operator sees the impact.
+			disablingMutable := !req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
+			if disablingMutable {
+				affected, mErr := db.CountMutableSAMLNameIDUsers(database)
+				if mErr != nil {
+					http.Error(w, "Failed to compute mutable NameID impact", http.StatusInternalServerError)
+					return
+				}
+				if affected > 0 && req.SamlAllowMutableConfirmCount != affected {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(http.StatusConflict)
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"error":                            "saml_allow_mutable_nameid=0 would refuse " + fmt.Sprintf("%d", affected) + " SAML account(s) bound with a mutable NameID; set saml_allow_mutable_confirm_count to confirm",
+						"saml_allow_mutable_affected":      affected,
+						"saml_allow_mutable_confirm_count": affected,
+					})
+					return
+				}
+			}
+			if err := db.SaveDscSettings(database, driver, db.DscSettings{
+				CertificateRotationEnabled:  req.CertificateRotationEnabled,
+				CertificateRenewalDays:      req.CertificateRenewalDays,
+				ReregistrationMode:          req.ReregistrationMode,
+				EphemeralReregistrationMode: req.EphemeralReregistrationMode,
+				DefaultPersistent:           req.DefaultPersistent,
+				PersistentNameRegex:         regexVal,
+				NonPersistentNameRegex:      nonPersistRegexVal,
+				DriftEnabled:                req.DriftEnabled,
+				DriftDetectionIntervalMins:  req.DriftDetectionIntervalMins,
+				DriftTransitionThreshold:    req.DriftTransitionThreshold,
+				DriftPeriodHours:            req.DriftPeriodHours,
+				DriftAlertRepeatMinutes:     req.DriftAlertRepeatMinutes,
+				DriftMaxResourcesPerReport:  req.DriftMaxResourcesPerReport,
+				RegistrationValidationMode:  req.RegistrationValidationMode,
+				GroupDeploymentEnabled:      req.GroupDeploymentEnabled,
+				QuarantineEnabled:           req.QuarantineEnabled,
+				SamlAllowMutableNameID:      req.SamlAllowMutableNameID,
+				LegacyImported:              true,
+			}); err != nil {
+				http.Error(w, "Failed to save DSC settings", http.StatusInternalServerError)
+				return
+			}
+			// F2 — when the switch was just turned on, recompute membership for ALL
+			// active nodes immediately (the monitor does not run when the rollout
+			// switch is off, and refreshes a bounded batch per tick): the tagless nodes
+			// must be quarantined now, not on a later tick.
+			if enabling {
+				if err := db.RefreshMembershipCacheAll(database); err != nil {
+					http.Error(w, "Failed to recompute membership", http.StatusInternalServerError)
+					return
+				}
+			}
+			_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "quarantine.enable", "dsc_settings",
+				fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
 				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-		}
-		// Partie B.2: persist the global pause and the membership refresh batch
-		// directly (they are NOT part of the DscSettings struct/column list, so
-		// they are updated via their own dedicated setters).
-		if err := db.SetGroupDeploymentPaused(database, driver, req.GroupDeploymentPaused); err != nil {
-			http.Error(w, "Failed to save rollout pause", http.StatusInternalServerError)
-			return
-		}
-		if err := db.SetRolloutMembershipRefreshBatch(database, driver, req.RolloutMembershipRefreshBatch); err != nil {
-			http.Error(w, "Failed to save membership refresh batch", http.StatusInternalServerError)
-			return
-		}
-		_ = json.NewEncoder(w).Encode(req)
+			if !req.QuarantineEnabled && current.QuarantineEnabled {
+				_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "quarantine.disable", "dsc_settings",
+					"Quarantine switch disabled", auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			}
+			// SEC4/F15 — a change to the mutable-NameID escape hatch is audited as a
+			// settings update (admin only, enforced at the routing level). Turning it
+			// from 1 to 0 does not unbind anyone, but the audit records the change.
+			if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
+				_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "settings.update", "dsc_settings",
+					fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
+					auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+			}
+			// Partie B.2: persist the global pause and the membership refresh batch
+			// directly (they are NOT part of the DscSettings struct/column list, so
+			// they are updated via their own dedicated setters).
+			if err := db.SetGroupDeploymentPaused(database, driver, req.GroupDeploymentPaused); err != nil {
+				http.Error(w, "Failed to save rollout pause", http.StatusInternalServerError)
+				return
+			}
+			if err := db.SetRolloutMembershipRefreshBatch(database, driver, req.RolloutMembershipRefreshBatch); err != nil {
+				http.Error(w, "Failed to save membership refresh batch", http.StatusInternalServerError)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(req)
 
-	default:
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		default:
+			http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		}
 	}
 }
 
@@ -315,66 +318,68 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 // {"dry_run": true|false}. With dry_run=true, the rule is only evaluated
 // (no write); otherwise the matching nodes are marked persistent. Admin only
 // (filtered at the routing level).
-func PersistentRuleApplyHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	database := db.Shared()
-	if database == nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-	var req struct {
-		DryRun bool    `json:"dry_run"`
-		Regex  *string `json:"regex"`
-	}
-	// The body is optional: on an empty body we fall back to the default
-	// behavior (actually applying the stored rule).
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	// The evaluated regex is either the one provided in the body (preview/apply
-	// from the form) or the one stored in the database.
-	regexStr := ""
-	if req.Regex != nil {
-		regexStr = strings.TrimSpace(*req.Regex)
-	}
-	if regexStr == "" {
-		settings, err := db.GetDscSettings(database)
-		if err != nil {
-			http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
+func PersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if settings.PersistentNameRegex != nil {
-			regexStr = strings.TrimSpace(*settings.PersistentNameRegex)
+		database := dbConn
+		if database == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
 		}
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			DryRun bool    `json:"dry_run"`
+			Regex  *string `json:"regex"`
+		}
+		// The body is optional: on an empty body we fall back to the default
+		// behavior (actually applying the stored rule).
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		// The evaluated regex is either the one provided in the body (preview/apply
+		// from the form) or the one stored in the database.
+		regexStr := ""
+		if req.Regex != nil {
+			regexStr = strings.TrimSpace(*req.Regex)
+		}
+		if regexStr == "" {
+			settings, err := db.GetDscSettings(database)
+			if err != nil {
+				http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
+				return
+			}
+			if settings.PersistentNameRegex != nil {
+				regexStr = strings.TrimSpace(*settings.PersistentNameRegex)
+			}
+		}
+		if regexStr == "" {
+			http.Error(w, "No persistent name rule configured", http.StatusBadRequest)
+			return
+		}
+		re, err := regexp.Compile(regexStr)
+		if err != nil {
+			http.Error(w, "persistent_name_regex: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		matched, applied, err := db.ApplyPersistentNameRule(database, re, req.DryRun)
+		if err != nil {
+			http.Error(w, "DB update error", http.StatusInternalServerError)
+			return
+		}
+		if !req.DryRun && applied > 0 {
+			actor := currentUserEmail(r, database)
+			ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
+				fmt.Sprintf("Applied persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"matched": matched, "applied": applied, "dry_run": req.DryRun})
 	}
-	if regexStr == "" {
-		http.Error(w, "No persistent name rule configured", http.StatusBadRequest)
-		return
-	}
-	re, err := regexp.Compile(regexStr)
-	if err != nil {
-		http.Error(w, "persistent_name_regex: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	matched, applied, err := db.ApplyPersistentNameRule(database, re, req.DryRun)
-	if err != nil {
-		http.Error(w, "DB update error", http.StatusInternalServerError)
-		return
-	}
-	if !req.DryRun && applied > 0 {
-		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
-			fmt.Sprintf("Applied persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"matched": matched, "applied": applied, "dry_run": req.DryRun})
 }
 
 // NonPersistentRuleApplyHandler applies (or tests) the "non-persistent" name rule
@@ -386,64 +391,66 @@ func PersistentRuleApplyHandler(w http.ResponseWriter, r *http.Request) {
 // {"dry_run": true|false}. With dry_run=true, the rule is only evaluated
 // (no write); otherwise the matching nodes are marked non-persistent. Admin only
 // (filtered at the routing level).
-func NonPersistentRuleApplyHandler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	database := db.Shared()
-	if database == nil {
-		http.Error(w, "Internal server error", http.StatusInternalServerError)
-		return
-	}
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-	var req struct {
-		DryRun bool    `json:"dry_run"`
-		Regex  *string `json:"regex"`
-	}
-	// The body is optional: on an empty body we fall back to the default
-	// behavior (actually applying the stored rule).
-	_ = json.NewDecoder(r.Body).Decode(&req)
-
-	// The evaluated regex is either the one provided in the body (preview/apply
-	// from the form) or the one stored in the database.
-	regexStr := ""
-	if req.Regex != nil {
-		regexStr = strings.TrimSpace(*req.Regex)
-	}
-	if regexStr == "" {
-		settings, err := db.GetDscSettings(database)
-		if err != nil {
-			http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
+func NonPersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
 			return
 		}
-		if settings.NonPersistentNameRegex != nil {
-			regexStr = strings.TrimSpace(*settings.NonPersistentNameRegex)
+		database := dbConn
+		if database == nil {
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
 		}
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			DryRun bool    `json:"dry_run"`
+			Regex  *string `json:"regex"`
+		}
+		// The body is optional: on an empty body we fall back to the default
+		// behavior (actually applying the stored rule).
+		_ = json.NewDecoder(r.Body).Decode(&req)
+
+		// The evaluated regex is either the one provided in the body (preview/apply
+		// from the form) or the one stored in the database.
+		regexStr := ""
+		if req.Regex != nil {
+			regexStr = strings.TrimSpace(*req.Regex)
+		}
+		if regexStr == "" {
+			settings, err := db.GetDscSettings(database)
+			if err != nil {
+				http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
+				return
+			}
+			if settings.NonPersistentNameRegex != nil {
+				regexStr = strings.TrimSpace(*settings.NonPersistentNameRegex)
+			}
+		}
+		if regexStr == "" {
+			http.Error(w, "No non-persistent name rule configured", http.StatusBadRequest)
+			return
+		}
+		re, err := regexp.Compile(regexStr)
+		if err != nil {
+			http.Error(w, "non_persistent_name_regex: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		matched, applied, err := db.ApplyNonPersistentNameRule(database, re, req.DryRun)
+		if err != nil {
+			http.Error(w, "DB update error", http.StatusInternalServerError)
+			return
+		}
+		if !req.DryRun && applied > 0 {
+			actor := currentUserEmail(r, database)
+			ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
+			_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
+				fmt.Sprintf("Applied non-persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]interface{}{"matched": matched, "applied": applied, "dry_run": req.DryRun})
 	}
-	if regexStr == "" {
-		http.Error(w, "No non-persistent name rule configured", http.StatusBadRequest)
-		return
-	}
-	re, err := regexp.Compile(regexStr)
-	if err != nil {
-		http.Error(w, "non_persistent_name_regex: "+err.Error(), http.StatusBadRequest)
-		return
-	}
-	matched, applied, err := db.ApplyNonPersistentNameRule(database, re, req.DryRun)
-	if err != nil {
-		http.Error(w, "DB update error", http.StatusInternalServerError)
-		return
-	}
-	if !req.DryRun && applied > 0 {
-		actor := currentUserEmail(r, database)
-		ip := auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies)
-		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
-			fmt.Sprintf("Applied non-persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(map[string]interface{}{"matched": matched, "applied": applied, "dry_run": req.DryRun})
 }
