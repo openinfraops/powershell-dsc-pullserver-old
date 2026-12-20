@@ -65,7 +65,7 @@ func TestDownloadConfigurationModelHandler_NoXSSOnMofDownload(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/configuration_models/"+strconv.FormatInt(id, 10)+"/download", nil)
 	rec := httptest.NewRecorder()
-	DownloadConfigurationModelHandler(rec, req)
+	DownloadConfigurationModelHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -96,7 +96,7 @@ func TestDownloadConfigurationModelHandler_SanitizesFilename(t *testing.T) {
 	id := seedConfigurationModel(t, database, "evil\r\nX-Injected: 1", []byte("data"))
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/configuration_models/"+strconv.FormatInt(id, 10)+"/download", nil)
 	rec := httptest.NewRecorder()
-	DownloadConfigurationModelHandler(rec, req)
+	DownloadConfigurationModelHandler(database)(rec, req)
 
 	cd := rec.Header().Get("Content-Disposition")
 	// The real guarantee: no line break may reach the wire, so an injected CR/LF
@@ -116,7 +116,7 @@ func TestDownloadConfigurationModelHandler_SanitizesFilename(t *testing.T) {
 	id2 := seedConfigurationModel(t, database, "\r\n\"", []byte("data"))
 	req2 := httptest.NewRequest(http.MethodGet, "/api/v1/configuration_models/"+strconv.FormatInt(id2, 10)+"/download", nil)
 	rec2 := httptest.NewRecorder()
-	DownloadConfigurationModelHandler(rec2, req2)
+	DownloadConfigurationModelHandler(database)(rec2, req2)
 
 	cd2 := rec2.Header().Get("Content-Disposition")
 	if !strings.HasPrefix(cd2, "attachment; filename=\"configuration.mof\"") {
