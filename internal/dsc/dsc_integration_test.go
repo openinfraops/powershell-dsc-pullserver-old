@@ -23,6 +23,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 const (
@@ -405,7 +406,7 @@ func TestConfigurationContent_Success(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -442,7 +443,7 @@ func TestConfigurationContent_403_CertMismatch(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -467,7 +468,7 @@ func TestConfigurationContent_403_UnknownAgent(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -499,7 +500,7 @@ func TestConfigurationContent_404_ConfigNotBound(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d (body: %s)", rec.Code, rec.Body.String())

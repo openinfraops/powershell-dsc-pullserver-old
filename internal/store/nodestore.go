@@ -48,3 +48,28 @@ func (s *NodeStore) GetReport(agentID, jobID string) (string, error) {
 	err := s.db.QueryRow(query, agentID, jobID).Scan(&raw)
 	return raw, err
 }
+
+// ConfigurationBoundToNode reports whether the named configuration is linked to
+// the node (case-insensitive), preventing an arbitrary MOF download by name.
+func (s *NodeStore) ConfigurationBoundToNode(agentID, configName string) (bool, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM agent_configurations WHERE agent_id = ? AND LOWER(configuration_name) = LOWER(?)`, agentID, configName).Scan(&n)
+	return n > 0, err
+}
+
+// TouchConfigurationUsage bumps the last_usage timestamp of the named
+// configuration to the current time (case-insensitive). It is best-effort: the
+// caller logs a failure and keeps serving the MOF.
+func (s *NodeStore) TouchConfigurationUsage(configName string) error {
+	_, err := s.db.Exec(`UPDATE configuration_model SET last_usage = ? WHERE LOWER(name) = LOWER(?)`, NowValue(s.driver), configName)
+	return err
+}
+
+// GetConfigurationMof returns the MOF payload of the named configuration
+// (§2.2.2.8), without the .mof extension. Returns sql.ErrNoRows when the
+// configuration does not exist.
+func (s *NodeStore) GetConfigurationMof(configName string) ([]byte, error) {
+	var data []byte
+	err := s.db.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&data)
+	return data, err
+}

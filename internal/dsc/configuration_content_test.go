@@ -58,6 +58,7 @@ func genDSCClientCert(t *testing.T) *x509.Certificate {
 // certificate whose thumbprint exactly matched the one in the DB.
 func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
+	nodeStore := db.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`); err != nil {
 		t.Fatalf("create agent_configurations: %v", err)
 	}
@@ -106,7 +107,7 @@ func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T)
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(nodeStore, rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -144,6 +145,7 @@ func seedGatedRingForTest(t *testing.T, database *sql.DB) {
 
 func TestConfigurationContent_Quarantined_403(t *testing.T) {
 	database := setupDSCIntegrationDB(t)
+	nodeStore := db.NewNodeStore(database, "")
 	// The membership tables make IsAgentQuarantined resolvable; the node carries no
 	// tag, so it is quarantined (R3).
 	testutil.SeedMembershipForTagTest(t, database)
@@ -166,7 +168,7 @@ func TestConfigurationContent_Quarantined_403(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(nodeStore, rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for a quarantined node, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -174,6 +176,7 @@ func TestConfigurationContent_Quarantined_403(t *testing.T) {
 
 func TestConfigurationContent_Gated_403(t *testing.T) {
 	database := setupDSCIntegrationDB(t)
+	nodeStore := db.NewNodeStore(database, "")
 	seedGatedRingForTest(t, database)
 	testutil.InjectShared(t, database, true)
 
@@ -198,7 +201,7 @@ func TestConfigurationContent_Gated_403(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(rec, req)
+	ConfigurationContentHandler(nodeStore, rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for a gated node, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

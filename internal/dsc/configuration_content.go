@@ -15,7 +15,10 @@ import (
 )
 
 // ConfigurationContentHandler handles GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent
-func ConfigurationContentHandler(w http.ResponseWriter, r *http.Request) {
+//
+// The store is injected at route registration (OPT6/F24): the handler holds no
+// sql.DB handle and runs no SQL of its own.
+func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
 	nodeRaw := r.PathValue("node")
 	configRaw := r.PathValue("config")
 	// Extract the agentId from the DSC "Nodes(AgentId='...')" format (or
@@ -41,7 +44,7 @@ func ConfigurationContentHandler(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	log.Printf("[CONFIGURATIONCONTENT] AgentId=%s ConfigName=%s", agentId, configName)
-	dbConn := db.Shared()
+	dbConn := s.DB()
 	// Identity binding: the presented client certificate must match the node
 	// (agentId) pulling the configuration. No effect if client certificate
 	// validation is disabled (deployment that opted out of mTLS identity).
@@ -81,27 +84,24 @@ func ConfigurationContentHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	// The requested configuration must be attached to this node: prevent
 	// downloading any MOF by name.
-	var linked int
-	if err := dbConn.QueryRow("SELECT COUNT(*) FROM agent_configurations WHERE agent_id = ? AND LOWER(configuration_name) = LOWER(?)", agentId, configName).Scan(&linked); err != nil {
+	linked, err := s.ConfigurationBoundToNode(agentId, configName)
+	if err != nil {
 		log.Printf("[CONFIGURATIONCONTENT] Error verifying configuration binding for agentId=%q: %v", agentId, err)
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return
 	}
-	if linked == 0 {
+	if !linked {
 		log.Printf("[CONFIGURATIONCONTENT] Config '%s' not bound to node agentId=%q", configName, agentId)
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return
 	}
-	// Look up by name (without extension)
+	// Look up by name (without extension), updating last_usage best-effort.
 	log.Printf("[CONFIGURATIONCONTENT] Looking up MOF in database for configName='%s'", configName)
-	// Update last_usage to the current UTC time for this configuration (case-insensitive)
-	_, err = dbConn.Exec("UPDATE configuration_model SET last_usage = ? WHERE LOWER(name) = LOWER(?)", db.NowValue(global.AppConfig.Database.Driver), configName)
-	if err != nil {
+	if err := s.TouchConfigurationUsage(configName); err != nil {
 		log.Printf("[CONFIGURATIONCONTENT] Error updating last_usage: %v", err)
 	}
-	row := dbConn.QueryRow("SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)", configName)
-	var data []byte
-	if err := row.Scan(&data); err != nil {
+	data, err := s.GetConfigurationMof(configName)
+	if err != nil {
 		http.Error(w, "Configuration not found", http.StatusNotFound)
 		return
 	}
