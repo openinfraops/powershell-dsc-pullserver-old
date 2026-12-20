@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"crypto/tls"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/app"
@@ -151,6 +152,486 @@ func runMigrate() int {
 	return 0
 }
 
+// resolveCertKeyPath resolves relative certificate/key file paths against the
+// directory of the executable, so a Windows service started from System32 still
+// finds config.json-adjacent certs. Absolute paths are returned unchanged.
+func resolveCertKeyPath(certFile, keyFile string) (string, string) {
+	if filepath.IsAbs(certFile) && filepath.IsAbs(keyFile) {
+		return certFile, keyFile
+	}
+	exePath, err := utils.ExePath()
+	baseDir := ""
+	if err == nil {
+		baseDir = filepath.Dir(exePath)
+	}
+	if !filepath.IsAbs(certFile) {
+		certFile = filepath.Join(baseDir, certFile)
+	}
+	if !filepath.IsAbs(keyFile) {
+		keyFile = filepath.Join(baseDir, keyFile)
+	}
+	return certFile, keyFile
+}
+
+// loadRunConfig loads the global configuration (including SAML) and installs it
+// as the process-wide AppConfig (F23: pure extraction, no logic change).
+func loadRunConfig() *schema.AppConfig {
+	appCfg, err := internal.LoadAppConfig("config.json")
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] Failed to load global config: %v", err))
+		os.Exit(1)
+	}
+	global.AppConfig = appCfg
+	// OPT4/F25 â€” honor the configured log level (debug/info/warn/error). The
+	// default is info, so the hot per-poll debug lines stay quiet unless an
+	// operator opts in via log_level=debug.
+	logs.SetLevelFromConfig(appCfg.DSCPullServer.LogLevel)
+	return appCfg
+}
+
+// validateRunDriver rejects any unsupported database driver before a database is
+// opened (OPT3/F22: fail fast, not at connection time).
+func validateRunDriver() {
+	if err := db.ValidateDatabaseDriver(global.AppConfig.Database.Driver); err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] %v", err))
+		os.Exit(1)
+	}
+}
+
+// deriveRunCredKey derives the credential-at-rest encryption key from config.json
+// and hands it to the db layer so repository credentials are stored encrypted.
+// A missing/invalid key is not fatal here; it only becomes fatal when a
+// repository credential actually needs protection.
+func deriveRunCredKey() ([]byte, error) {
+	credKey, credKeyErr := cryptosecret.DeriveKey(global.AppConfig.DSCPullServer.CredentialEncryptionKey)
+	if credKeyErr == nil {
+		db.SetCredentialEncryptionKey(credKey)
+	}
+	return credKey, credKeyErr
+}
+
+// applyRunSecurity performs the fail-closed startup security checks (S4) and the
+// non-fatal warnings (missing JWT secret, empty registration key, weak secrets).
+func applyRunSecurity() {
+	// --- Security checks at startup (S4) ---
+	// Fail-closed: some configuration combinations are refused at startup
+	// (non-zero exit) rather than starting with protection that is not in
+	// reality active. They are handled before the simple warnings.
+	if fatal := auth.FatalSecurityErrors(global.AppConfig); len(fatal) > 0 {
+		for _, f := range fatal {
+			logs.WriteLogFile(f)
+		}
+		os.Exit(1)
+	}
+	// A missing JWT secret would make web/API authentication non-functional
+	// (on-the-fly 500 errors). We warn at boot time.
+	if auth.ResolveJWTSecret(global.AppConfig) == "" {
+		logs.WriteLogFile("WARN [SECURITY] shared_secret is not set (neither web_ui.shared_secret nor dsc_pullserver.shared_secret). Web/API authentication will fail until a value is configured.")
+	}
+	// An empty registration key prevents any DSC node from enrolling.
+	if strings.TrimSpace(global.AppConfig.DSCPullServer.RegistrationKey) == "" {
+		logs.WriteLogFile("WARN [SECURITY] dsc_pullserver.registrationKey is empty. DSC nodes will not be able to register.")
+	}
+	// Secrets present but too weak (placeholders, too short, low character
+	// diversity): we warn at boot time.
+	for _, w := range auth.SecurityWarnings(global.AppConfig) {
+		logs.WriteLogFile(w)
+	}
+}
+
+// initRunSaml initializes the SAML Service Provider middleware if SAML is
+// enabled. A mis-configuration is fatal.
+func initRunSaml() http.Handler {
+	samlMiddleware, err := auth.InitSamlMiddleware(global.AppConfig)
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [SAML] %v", err))
+		os.Exit(1)
+	}
+	return samlMiddleware
+}
+
+// openRunDatabase initializes the database, opens the shared pool, registers it
+// process-wide (OPT6/F24) and performs the one-time schema/data normalisation,
+// the legacy repository-credential fail-closed checks and the configuration-repo
+// settings import.
+func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.ConfigurationRepoSettings) {
+	// Automatic database initialization (CREATE IF NOT EXISTS)
+	dbCfg := &schema.DBConfig{
+		Driver:                 global.AppConfig.Database.Driver,
+		Server:                 global.AppConfig.Database.Server,
+		Port:                   global.AppConfig.Database.Port,
+		User:                   global.AppConfig.Database.User,
+		Password:               global.AppConfig.Database.Password,
+		Database:               global.AppConfig.Database.Database,
+		UseEncryption:          global.AppConfig.Database.UseEncryption,
+		TrustServerCertificate: global.AppConfig.Database.TrustServerCertificate,
+	}
+	dbPath := dbCfg.Database
+	if dbCfg.Driver == "sqlite" && !filepath.IsAbs(dbPath) {
+		exePath, err := utils.ExePath()
+		baseDir := ""
+		if err == nil {
+			baseDir = filepath.Dir(exePath)
+			dbCfg.Database = filepath.Join(baseDir, dbPath)
+		}
+	}
+	db.InitDB(dbCfg)
+	dbConn, err := db.OpenDB(dbCfg)
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [INITDB] Failed to open DB: %v", err))
+		os.Exit(1)
+	}
+	// Register the process-wide pool so handlers reuse it instead of opening a
+	// new pool per request (Q2). Handlers must never Close() this handle.
+	db.SetShared(dbConn)
+	// Fail-closed: a legacy repository credential from config.json requires a
+	// key to be stored encrypted. Without one we refuse to start rather than
+	// write it in plaintext into the database.
+	if global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword != "" && credKeyErr != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] dsc_pullserver.credential_encryption_key is required because a configuration repository password is configured (legacy config). Generate a key with scripts/Generate-CredentialEncryptionKey.ps1 and set it in config.json: %v", credKeyErr))
+		os.Exit(1)
+	}
+	// One-time normalisation: nodes registered before the lowercase-thumbprint
+	// change store their certificate_thumbprint in uppercase. Lowercase them so
+	// the index-friendly, LOWER()-free lookup matches existing nodes (SQLite is
+	// case-sensitive; MSSQL is a harmless no-op given its CI collation).
+	if normalized, normErr := db.NormalizeCertificateThumbprints(dbConn, global.AppConfig.Database.Driver); normErr != nil {
+		logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] Failed to normalize certificate thumbprints: %v", normErr))
+	} else if normalized > 0 {
+		logs.WriteLogFile(fmt.Sprintf("INFO [INITDB] Normalized %d certificate thumbprint(s) to lowercase", normalized))
+	}
+	if cancelledRuns, cancelErr := db.CancelRunningSchedulerTasks(dbConn, global.AppConfig.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
+		logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to cancel stale running tasks on startup: %v", cancelErr))
+	} else if cancelledRuns > 0 {
+		logs.WriteLogFile(fmt.Sprintf("INFO [SCHEDULER] Cancelled %d stale running task execution(s) on startup", cancelledRuns))
+	}
+	repoSettings, err := db.InitializeConfigurationRepoSettings(dbConn, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
+		Enabled:              global.AppConfig.DSCPullServer.LegacyConfigurationRepoEnabled,
+		URL:                  global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL,
+		Branch:               global.AppConfig.DSCPullServer.LegacyConfigurationRepoBranch,
+		Directory:            global.AppConfig.DSCPullServer.LegacyConfigurationRepoDirectory,
+		CompilerScript:       global.AppConfig.DSCPullServer.LegacyConfigurationCompilerScript,
+		PowerShellExecutable: global.AppConfig.DSCPullServer.LegacyConfigurationPowerShellExecutable,
+		RepositoryUsername:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoUsername,
+		RepositoryPassword:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword,
+		SyncIntervalMins:     global.AppConfig.DSCPullServer.LegacyConfigurationRepoSyncIntervalMins,
+	})
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Failed to load database settings: %v", err))
+		repoSettings = db.ConfigurationRepoSettings{Branch: "main", Directory: "data/configuration-repository", CompilerScript: "scripts/Compile-Configurations.ps1", PowerShellExecutable: "pwsh", SyncIntervalMins: 60}
+	}
+	// Apply the same transport boundary to legacy-imported settings: a
+	// non-HTTPS repository URL must not be synchronized.
+	if legacyURL := global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL; legacyURL != "" {
+		if legacyErr := service.ValidateConfigurationRepoURL(legacyURL); legacyErr != nil {
+			logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Rejecting legacy repository URL: %v", legacyErr))
+		}
+	}
+
+	// One-time credential-at-rest migration / fail-closed check (S4). Any
+	// repository credential in the database must be encrypted and decryptable
+	// with the configured key. A plaintext credential is encrypted now; a
+	// credential that cannot be decrypted (missing or mismatched key, e.g. a
+	// rotation not yet applied) aborts startup instead of silently running
+	// with a credential we cannot manage.
+	if migErr := db.EncryptConfigurationRepoSecret(dbConn, global.AppConfig.Database.Driver, credKey); migErr != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] %v", migErr))
+		os.Exit(1)
+	}
+	return dbConn, repoSettings
+}
+
+// startRunScheduledTasks registers then starts the scheduled tasks via the
+// registry.
+func startRunScheduledTasks(ctx context.Context, dbConn *sql.DB, repoSettings db.ConfigurationRepoSettings) {
+	driver := global.AppConfig.Database.Driver
+	service.StartScheduledTasks(ctx, dbConn, driver, app.NewSchedulerRecorder(dbConn, driver), app.BuildScheduledTasks(dbConn, repoSettings))
+}
+
+// logRunSamlState emits the SAML activation state at boot.
+func logRunSamlState() {
+	if global.AppConfig.SAML.Enabled {
+		logs.WriteLogFile(fmt.Sprintf("INFO [SAML] SAML Authentication activated (EntityID: %s)", global.AppConfig.SAML.EntityID))
+		if global.AppConfig.SAML.LaxMode {
+			logs.WriteLogFile("WARN [SAML][LAX] saml.lax_mode is ENABLED: legacy SAML accounts not yet bound to a stable identity will be auto-bound to the subject of the current assertion at login (audited). This re-opens the low-privilege email-reassignment vector for the switched accounts. Prefer the explicit, audited migrate-saml-account transition; disable lax_mode (default) unless you need the automatic switch.")
+		}
+	} else {
+		logs.WriteLogFile("INFO [SAML] SAML Authentication deactivated (local auth)")
+	}
+}
+
+// warnRunNoUsers guides the operator when the users table is empty: the initial
+// admin account is no longer created with a default password (vulnerability C1),
+// it must be generated via "init-bootstrap-admin".
+func warnRunNoUsers(dbConn *sql.DB) {
+	var count int
+	err := dbConn.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
+	if err == nil && count == 0 {
+		exeName := "DSC-Admin-Console.exe"
+		if p, pathErr := utils.ExePath(); pathErr == nil {
+			exeName = filepath.Base(p)
+		}
+		logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] No user in the database: create the initial admin account via \"%s init-bootstrap-admin\" (random password). The server no longer creates a default admin account.", exeName))
+	}
+}
+
+// setupRunWebAssets resolves the embedded web UI assets (with an optional
+// web_ui.ui_dir overlay) and hands the templates filesystem to the page renderer
+// and the web subtree to the static handler + cache-busting indexer.
+func setupRunWebAssets() fs.FS {
+	assetFS, overrideActive := assets.Overlay(global.AppConfig.WebUI.UIPath)
+	templatesFS, err := fs.Sub(assetFS, "templates")
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [WEB] embedded templates missing: %v", err))
+		os.Exit(1)
+	}
+	web.SetTemplateFS(templatesFS)
+	web.SetUIOverrideActive(overrideActive)
+	webFS, err := fs.Sub(assetFS, "web")
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [WEB] embedded web assets missing: %v", err))
+		os.Exit(1)
+	}
+	// Pre-compute the content hash of every file under web/ so the {{asset}}
+	// template function can append a cache-busting version to asset URLs and
+	// the static handler can serve them immutable. A failure to index the web
+	// dir is not fatal: {{asset}} degrades to the plain path and pages still
+	// render (non-versioned assets just keep re-validating).
+	if initErr := staticassets.Init(webFS); initErr != nil {
+		logs.WriteLogFile(fmt.Sprintf("WARN [WEB] static assets cache-busting disabled: %v", initErr))
+	}
+	return webFS
+}
+
+// buildRunHandlers builds the DSC and Web/API/GUI muxes and wraps them with the
+// security-headers, logging and status-code middlewares. The DSC protocol
+// handler is left uncompressed; the web/API handler is gzip-wrapped.
+func buildRunHandlers(dbConn *sql.DB, samlMiddleware http.Handler, webFS fs.FS) (http.Handler, http.Handler) {
+	// --- DSC mux (MS-DSCPM endpoints) ---
+	dscMux := http.NewServeMux()
+	routes.RegisterDSCRoutes(dscMux, dbConn)
+	// Middleware to log the DSC client certificate
+	dscCertLogMiddleware := func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
+				clientCert := r.TLS.PeerCertificates[0]
+				h := sha1.New()
+				h.Write(clientCert.Raw)
+				sha1sum := hex.EncodeToString(h.Sum(nil))
+				sha1sumLower := strings.ToLower(sha1sum)
+				// Neutralizes control characters (line feeds, tabs...) in the
+				// client certificate Subject before writing it to the log, to
+				// prevent any log injection.
+				subject := logs.SanitizeLogMessage(clientCert.Subject.String())
+				logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Client certificate received: Subject=%s, Thumbprint=%s", subject, sha1sumLower))
+				// Thumbprint verification if client certificate validation is enabled
+				// We do NOT perform this check for the DSC registration route (PUT /PSDSCPullServer.svc/{node})
+				isRegister := r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/PSDSCPullServer.svc/") && len(strings.Split(r.URL.Path, "/")) == 3
+				if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() && !isRegister {
+					// Checks the presence of the thumbprint in the database (thumbprints
+					// are stored in lowercase, the comparison stays index-friendly).
+					registered, err := db.IsCertificateThumbprintRegistered(dbConn, sha1sumLower)
+					if err != nil {
+						logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Error verifying thumbprint: %v", err))
+						http.Error(w, "Internal error verifying certificate", http.StatusInternalServerError)
+						return
+					}
+					if !registered {
+						logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Certificate thumbprint not recognized: %s", sha1sumLower))
+						http.Error(w, "Certificate unauthorized", http.StatusUnauthorized)
+						return
+					}
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+	// --- Web/API/GUI mux ---
+	webMux := http.NewServeMux()
+	routes.RegisterWebRoutes(webMux, dbConn, auth.JwtOrAPITokenAuthMiddleware(dbConn), samlMiddleware, webFS)
+
+	// Add the logging middleware. The category routes each HTTP access line
+	// to the dedicated file: the core DSC server (endpoints
+	// /PSDSCPullServer.svc/...) to dsc-pull-server-dsc.log, the Web UI/API
+	// to dsc-pull-server-ui.log.
+	// Security headers (nosniff, X-Frame-Options, minimal CSP, HSTS when
+	// the client-facing scheme is HTTPS). See internal/platform/middleware.
+	securityHeaders := middleware.SecurityHeaders(global.AppConfig.WebUI.TrustedProxies)
+
+	dscHandler := securityHeaders(logs.LoggingMiddleware(monitor.StatusCodeMiddleware(dscCertLogMiddleware(dscMux)), logs.CategoryDSC))
+
+	// Gzip is the outermost middleware so it wraps the writer that reaches the
+	// network: the vendored CSS/JS and the API JSON are transferred compressed
+	// instead of in full, which matters most on the first page load. The DSC
+	// protocol handler is left uncompressed (binary module downloads and a
+	// machine-to-machine client that need not advertise gzip).
+	webHandler := middleware.Gzip()(securityHeaders(logs.LoggingMiddleware(monitor.StatusCodeMiddleware(webMux), logs.CategoryUI)))
+
+	return dscHandler, webHandler
+}
+
+// startRunServers starts the DSC and WebUI HTTP servers in goroutines and blocks
+// until a clean shutdown is triggered (context cancellation or a failed
+// listener). Listener errors are reported on a channel instead of os.Exit so a
+// clean shutdown (servers, DB pool, log flush) is performed.
+func startRunServers(ctx context.Context, dscHandler, webHandler http.Handler) error {
+	// The listener goroutines report their errors here instead of calling
+	// os.Exit, so they can be propagated and a clean shutdown (servers, DB
+	// pool, log flush) is performed. Capacity 2 so each server can emit its
+	// error without blocking.
+	srvErr := make(chan error, 2)
+
+	// --- HTTP servers with clean shutdown (driven by ctx.Done()) ---
+	// Each server is started in a goroutine. Upon receiving a
+	// Stop/Shutdown from the Windows service (context cancellation), runApp
+	// triggers a graceful Shutdown of both servers then returns, which allows
+	// the service layer to finalize the shutdown without killing requests.
+
+	// DSC server (MS-DSCPM endpoints)
+	dscReadHeader, dscRead, dscWrite, dscIdle := httpServerTimeouts(global.AppConfig.DSCPullServer)
+	dscServer := &http.Server{
+		Addr:              fmt.Sprintf(":%d", global.AppConfig.DSCPullServer.Port),
+		Handler:           dscHandler,
+		ReadHeaderTimeout: dscReadHeader,
+		ReadTimeout:       dscRead,
+		WriteTimeout:      dscWrite,
+		IdleTimeout:       dscIdle,
+	}
+	if global.AppConfig.DSCPullServer.EnableHTTPS {
+		certFile, keyFile := resolveCertKeyPath(global.AppConfig.DSCPullServer.CertFile, global.AppConfig.DSCPullServer.KeyFile)
+		// Bypass CA verification: accept any presented client certificate
+		tlsConfig := &tls.Config{
+			MinVersion: tls.VersionTLS12,
+		}
+		// Checks whether client certificate validation is enabled.
+		if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() {
+			// Always require a client certificate: the thumbprint middleware
+			// (node enrollment) only runs if a certificate is presented.
+			// bypass_ca_validation only conditions the CA chain validation,
+			// not the requirement of a certificate.
+			if global.AppConfig.DSCPullServer.BypassCAValidation {
+				// No CA/signature validation: only the certificate thumbprint
+				// (node enrollment) matters. DSC model with potentially
+				// self-signed certificates.
+				tlsConfig.ClientAuth = tls.RequireAnyClientCert
+			} else {
+				// Validate the chain/signature against the system authority
+				// store, in addition to the thumbprint check (enrollment).
+				tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+			}
+		} else {
+			logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] Client certificate validation is disabled."))
+		}
+		dscServer.TLSConfig = tlsConfig
+		go func() {
+			logs.WriteLogFile(fmt.Sprintf("INFO [DSC Core Server] DSC Server (HTTPS) on :%d ...", global.AppConfig.DSCPullServer.Port))
+			if err := dscServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
+				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC Core Server] Error starting HTTPS server: %v", err))
+				srvErr <- err
+			}
+		}()
+	} else {
+		logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] DSC Server is listening in HTTP (no TLS) on :%d ...", global.AppConfig.DSCPullServer.Port))
+		go func() {
+			if err := dscServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUi] Error starting HTTP server: %v", err))
+				srvErr <- err
+			}
+		}()
+	}
+
+	// WebUI / API server
+	webReadHeader, webRead, webWrite, webIdle := httpServerTimeouts(global.AppConfig.WebUI)
+	webServer := &http.Server{
+		Addr:              fmt.Sprintf(":%d", global.AppConfig.WebUI.Port),
+		Handler:           webHandler,
+		ReadHeaderTimeout: webReadHeader,
+		ReadTimeout:       webRead,
+		WriteTimeout:      webWrite,
+		IdleTimeout:       webIdle,
+	}
+	if global.AppConfig.WebUI.EnableHTTPS {
+		certFile, keyFile := resolveCertKeyPath(global.AppConfig.WebUI.CertFile, global.AppConfig.WebUI.KeyFile)
+		go func() {
+			logs.WriteLogFile(fmt.Sprintf("INFO [DSC WebUI] UI/API (HTTPS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
+			if err := webServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
+				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUI] Error starting HTTPS server: %v", err))
+				srvErr <- err
+			}
+		}()
+	} else {
+		logs.WriteLogFile(fmt.Sprintf("WARN [DSC WebUI] UI/API is listening in HTTP (no TLS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
+		logs.WriteLogFile("WARN [SECURITY] The Web UI / API is served over plain HTTP. Credentials and JWT tokens transit unencrypted. Use HTTPS (enable_https: true) in production.")
+		go func() {
+			if err := webServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUI] Error starting HTTP server: %v", err))
+				srvErr <- err
+			}
+		}()
+	}
+
+	// Blocks until shutdown, then gracefully closes both servers.
+	return shutdownServers(ctx, srvErr, dscServer, webServer)
+}
+
+// runApp is the top-level server runner. It is invoked either by the Windows
+// service layer (service.StartWindowsService) or, on other platforms, by the
+// signal-driven context in main(). It is decomposed into focused steps (F23:
+// pure extraction, no logic change).
+func runApp(ctx context.Context) error {
+	logs.WriteLogFile(fmt.Sprintf("INFO [BUILD] %s", buildinfo.Short()))
+
+	// Global configuration loading (including SAML)
+	appCfg := loadRunConfig()
+
+	// OPT3/F22 â€” only sqlite and mssql are supported; refuse anything else
+	// before opening a database (fail fast, not at connection time).
+	validateRunDriver()
+
+	// Credential-at-rest encryption: derive the key from config.json and hand
+	// it to the db layer so repository credentials are stored encrypted. The
+	// key lives outside the database (in config.json, gitignored and written
+	// 0600). A missing/invalid key does not fail here: it only becomes fatal
+	// when a repository credential actually needs protection.
+	credKey, credKeyErr := deriveRunCredKey()
+
+	// Optional syslog output (RFC 5424). Invalid config -> refused startup;
+	// disabled by default. Shutdown (normal or via a listener error) drains
+	// the queue at the latest via CloseSyslog.
+	if err := logs.InitSyslog(appCfg.Syslog); err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [SYSLOG] %v", err))
+		os.Exit(1)
+	}
+	defer logs.CloseSyslog()
+
+	// Security checks at startup (S4) and the non-fatal warnings.
+	applyRunSecurity()
+
+	// SAML Service Provider initialization if enabled
+	samlMiddleware := initRunSaml()
+
+	// Automatic database initialization (CREATE IF NOT EXISTS)
+	dbConn, repoSettings := openRunDatabase(credKey, credKeyErr)
+
+	// Registers then starts the scheduled tasks via the registry.
+	startRunScheduledTasks(ctx, dbConn, repoSettings)
+
+	logRunSamlState()
+
+	// Checks whether the users table is empty and guides the operator.
+	warnRunNoUsers(dbConn)
+
+	// Resolve the web UI assets. They are embedded in the binary; a
+	// configured web_ui.ui_dir overlays them for customization. The templates
+	// filesystem is handed to the page renderer and the web subtree to the
+	// static handler and the cache-busting indexer.
+	webFS := setupRunWebAssets()
+
+	// Build the DSC + Web/API/GUI handlers and start the HTTP servers.
+	dscHandler, webHandler := buildRunHandlers(dbConn, samlMiddleware, webFS)
+	return startRunServers(ctx, dscHandler, webHandler)
+}
+
 func main() {
 
 	// Route the standard "log" package through the file logging so that errors
@@ -209,394 +690,6 @@ func main() {
 	// manual and automatic paths cannot drift (F26/FN3).
 	if hasSubcommand(os.Args, "migrate") {
 		os.Exit(runMigrate())
-	}
-
-	runApp := func(ctx context.Context) error {
-		logs.WriteLogFile(fmt.Sprintf("INFO [BUILD] %s", buildinfo.Short()))
-		// Dynamically resolves the cert/key paths if necessary
-		resolveCertKeyPath := func(certFile, keyFile string) (string, string) {
-			if filepath.IsAbs(certFile) && filepath.IsAbs(keyFile) {
-				return certFile, keyFile
-			}
-			exePath, err := utils.ExePath()
-			baseDir := ""
-			if err == nil {
-				baseDir = filepath.Dir(exePath)
-			}
-			if !filepath.IsAbs(certFile) {
-				certFile = filepath.Join(baseDir, certFile)
-			}
-			if !filepath.IsAbs(keyFile) {
-				keyFile = filepath.Join(baseDir, keyFile)
-			}
-			return certFile, keyFile
-		}
-
-		// Global configuration loading (including SAML)
-		appCfg, err := internal.LoadAppConfig("config.json")
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] Failed to load global config: %v", err))
-			os.Exit(1)
-		}
-		global.AppConfig = appCfg
-		// OPT4/F25 — honor the configured log level (debug/info/warn/error). The
-		// default is info, so the hot per-poll debug lines stay quiet unless an
-		// operator opts in via log_level=debug.
-		logs.SetLevelFromConfig(appCfg.DSCPullServer.LogLevel)
-
-		// OPT3/F22 — only sqlite and mssql are supported; refuse anything else
-		// before opening a database (fail fast, not at connection time).
-		if err := db.ValidateDatabaseDriver(global.AppConfig.Database.Driver); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] %v", err))
-			os.Exit(1)
-		}
-
-		// Credential-at-rest encryption: derive the key from config.json and hand
-		// it to the db layer so repository credentials are stored encrypted. The
-		// key lives outside the database (in config.json, gitignored and written
-		// 0600). A missing/invalid key does not fail here: it only becomes fatal
-		// when a repository credential actually needs protection.
-		credKey, credKeyErr := cryptosecret.DeriveKey(global.AppConfig.DSCPullServer.CredentialEncryptionKey)
-		if credKeyErr == nil {
-			db.SetCredentialEncryptionKey(credKey)
-		}
-
-		// Optional syslog output (RFC 5424). Invalid config -> refused startup;
-		// disabled by default. Shutdown (normal or via a listener error) drains
-		// the queue at the latest via CloseSyslog.
-		if err := logs.InitSyslog(global.AppConfig.Syslog); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [SYSLOG] %v", err))
-			os.Exit(1)
-		}
-		defer logs.CloseSyslog()
-
-		// --- Security checks at startup (S4) ---
-		// Fail-closed: some configuration combinations are refused at startup
-		// (non-zero exit) rather than starting with protection that is not in
-		// reality active. They are handled before the simple warnings.
-		if fatal := auth.FatalSecurityErrors(global.AppConfig); len(fatal) > 0 {
-			for _, f := range fatal {
-				logs.WriteLogFile(f)
-			}
-			os.Exit(1)
-		}
-		// A missing JWT secret would make web/API authentication non-functional
-		// (on-the-fly 500 errors). We warn at boot time.
-		if auth.ResolveJWTSecret(global.AppConfig) == "" {
-			logs.WriteLogFile("WARN [SECURITY] shared_secret is not set (neither web_ui.shared_secret nor dsc_pullserver.shared_secret). Web/API authentication will fail until a value is configured.")
-		}
-		// An empty registration key prevents any DSC node from enrolling.
-		if strings.TrimSpace(global.AppConfig.DSCPullServer.RegistrationKey) == "" {
-			logs.WriteLogFile("WARN [SECURITY] dsc_pullserver.registrationKey is empty. DSC nodes will not be able to register.")
-		}
-		// Secrets present but too weak (placeholders, too short, low character
-		// diversity): we warn at boot time.
-		for _, w := range auth.SecurityWarnings(global.AppConfig) {
-			logs.WriteLogFile(w)
-		}
-
-		// SAML Service Provider initialization if enabled
-		samlMiddleware, err := auth.InitSamlMiddleware(global.AppConfig)
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [SAML] %v", err))
-			os.Exit(1)
-		}
-
-		// Automatic database initialization (CREATE IF NOT EXISTS)
-		dbCfg := &schema.DBConfig{
-			Driver:                 global.AppConfig.Database.Driver,
-			Server:                 global.AppConfig.Database.Server,
-			Port:                   global.AppConfig.Database.Port,
-			User:                   global.AppConfig.Database.User,
-			Password:               global.AppConfig.Database.Password,
-			Database:               global.AppConfig.Database.Database,
-			UseEncryption:          global.AppConfig.Database.UseEncryption,
-			TrustServerCertificate: global.AppConfig.Database.TrustServerCertificate,
-		}
-		dbPath := dbCfg.Database
-		if dbCfg.Driver == "sqlite" && !filepath.IsAbs(dbPath) {
-			exePath, err := utils.ExePath()
-			baseDir := ""
-			if err == nil {
-				baseDir = filepath.Dir(exePath)
-				dbCfg.Database = filepath.Join(baseDir, dbPath)
-			}
-		}
-		db.InitDB(dbCfg)
-		dbConn, err := db.OpenDB(dbCfg)
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [INITDB] Failed to open DB: %v", err))
-			os.Exit(1)
-		}
-		// Register the process-wide pool so handlers reuse it instead of opening a
-		// new pool per request (Q2). Handlers must never Close() this handle.
-		db.SetShared(dbConn)
-		// Fail-closed: a legacy repository credential from config.json requires a
-		// key to be stored encrypted. Without one we refuse to start rather than
-		// write it in plaintext into the database.
-		if global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword != "" && credKeyErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] dsc_pullserver.credential_encryption_key is required because a configuration repository password is configured (legacy config). Generate a key with scripts/Generate-CredentialEncryptionKey.ps1 and set it in config.json: %v", credKeyErr))
-			os.Exit(1)
-		}
-		// One-time normalisation: nodes registered before the lowercase-thumbprint
-		// change store their certificate_thumbprint in uppercase. Lowercase them so
-		// the index-friendly, LOWER()-free lookup matches existing nodes (SQLite is
-		// case-sensitive; MSSQL is a harmless no-op given its CI collation).
-		if normalized, normErr := db.NormalizeCertificateThumbprints(dbConn, global.AppConfig.Database.Driver); normErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] Failed to normalize certificate thumbprints: %v", normErr))
-		} else if normalized > 0 {
-			logs.WriteLogFile(fmt.Sprintf("INFO [INITDB] Normalized %d certificate thumbprint(s) to lowercase", normalized))
-		}
-		if cancelledRuns, cancelErr := db.CancelRunningSchedulerTasks(dbConn, global.AppConfig.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to cancel stale running tasks on startup: %v", cancelErr))
-		} else if cancelledRuns > 0 {
-			logs.WriteLogFile(fmt.Sprintf("INFO [SCHEDULER] Cancelled %d stale running task execution(s) on startup", cancelledRuns))
-		}
-		repoSettings, err := db.InitializeConfigurationRepoSettings(dbConn, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
-			Enabled:              global.AppConfig.DSCPullServer.LegacyConfigurationRepoEnabled,
-			URL:                  global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL,
-			Branch:               global.AppConfig.DSCPullServer.LegacyConfigurationRepoBranch,
-			Directory:            global.AppConfig.DSCPullServer.LegacyConfigurationRepoDirectory,
-			CompilerScript:       global.AppConfig.DSCPullServer.LegacyConfigurationCompilerScript,
-			PowerShellExecutable: global.AppConfig.DSCPullServer.LegacyConfigurationPowerShellExecutable,
-			RepositoryUsername:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoUsername,
-			RepositoryPassword:   global.AppConfig.DSCPullServer.LegacyConfigurationRepoPassword,
-			SyncIntervalMins:     global.AppConfig.DSCPullServer.LegacyConfigurationRepoSyncIntervalMins,
-		})
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Failed to load database settings: %v", err))
-			repoSettings = db.ConfigurationRepoSettings{Branch: "main", Directory: "data/configuration-repository", CompilerScript: "scripts/Compile-Configurations.ps1", PowerShellExecutable: "pwsh", SyncIntervalMins: 60}
-		}
-		// Apply the same transport boundary to legacy-imported settings: a
-		// non-HTTPS repository URL must not be synchronized.
-		if legacyURL := global.AppConfig.DSCPullServer.LegacyConfigurationRepoURL; legacyURL != "" {
-			if legacyErr := service.ValidateConfigurationRepoURL(legacyURL); legacyErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Rejecting legacy repository URL: %v", legacyErr))
-			}
-		}
-
-		// One-time credential-at-rest migration / fail-closed check (S4). Any
-		// repository credential in the database must be encrypted and decryptable
-		// with the configured key. A plaintext credential is encrypted now; a
-		// credential that cannot be decrypted (missing or mismatched key, e.g. a
-		// rotation not yet applied) aborts startup instead of silently running
-		// with a credential we cannot manage.
-		if migErr := db.EncryptConfigurationRepoSecret(dbConn, global.AppConfig.Database.Driver, credKey); migErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] %v", migErr))
-			os.Exit(1)
-		}
-
-		// Registers then starts the scheduled tasks via the registry.
-		driver := global.AppConfig.Database.Driver
-		service.StartScheduledTasks(ctx, dbConn, driver, app.NewSchedulerRecorder(dbConn, driver), app.BuildScheduledTasks(dbConn, repoSettings))
-
-		if global.AppConfig.SAML.Enabled {
-			logs.WriteLogFile(fmt.Sprintf("INFO [SAML] SAML Authentication activated (EntityID: %s)", global.AppConfig.SAML.EntityID))
-			if global.AppConfig.SAML.LaxMode {
-				logs.WriteLogFile("WARN [SAML][LAX] saml.lax_mode is ENABLED: legacy SAML accounts not yet bound to a stable identity will be auto-bound to the subject of the current assertion at login (audited). This re-opens the low-privilege email-reassignment vector for the switched accounts. Prefer the explicit, audited migrate-saml-account transition; disable lax_mode (default) unless you need the automatic switch.")
-			}
-		} else {
-			logs.WriteLogFile("INFO [SAML] SAML Authentication deactivated (local auth)")
-		}
-
-		// Checks whether the users table is empty and guides the operator. The
-		// initial admin account is no longer created with a default password
-		// (vulnerability C1): it must be generated via "init-bootstrap-admin".
-		{
-			var count int
-			err := dbConn.QueryRow("SELECT COUNT(*) FROM users").Scan(&count)
-			if err == nil && count == 0 {
-				exeName := "DSC-Admin-Console.exe"
-				if p, pathErr := utils.ExePath(); pathErr == nil {
-					exeName = filepath.Base(p)
-				}
-				logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] No user in the database: create the initial admin account via \"%s init-bootstrap-admin\" (random password). The server no longer creates a default admin account.", exeName))
-			}
-		}
-
-		// Resolve the web UI assets. They are embedded in the binary; a
-		// configured web_ui.ui_dir overlays them for customization. The
-		// templates filesystem is handed to the page renderer and the web subtree
-		// to the static handler and the cache-busting indexer.
-		assetFS, overrideActive := assets.Overlay(global.AppConfig.WebUI.UIPath)
-		templatesFS, err := fs.Sub(assetFS, "templates")
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [WEB] embedded templates missing: %v", err))
-			os.Exit(1)
-		}
-		web.SetTemplateFS(templatesFS)
-		web.SetUIOverrideActive(overrideActive)
-		webFS, err := fs.Sub(assetFS, "web")
-		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [WEB] embedded web assets missing: %v", err))
-			os.Exit(1)
-		}
-		// Pre-compute the content hash of every file under web/ so the {{asset}}
-		// template function can append a cache-busting version to asset URLs and
-		// the static handler can serve them immutable. A failure to index the web
-		// dir is not fatal: {{asset}} degrades to the plain path and pages still
-		// render (non-versioned assets just keep re-validating).
-		if initErr := staticassets.Init(webFS); initErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [WEB] static assets cache-busting disabled: %v", initErr))
-		}
-
-		// --- DSC mux (MS-DSCPM endpoints) ---
-		dscMux := http.NewServeMux()
-		routes.RegisterDSCRoutes(dscMux, dbConn)
-		// Middleware to log the DSC client certificate
-		dscCertLogMiddleware := func(next http.Handler) http.Handler {
-			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.TLS != nil && len(r.TLS.PeerCertificates) > 0 {
-					clientCert := r.TLS.PeerCertificates[0]
-					h := sha1.New()
-					h.Write(clientCert.Raw)
-					sha1sum := hex.EncodeToString(h.Sum(nil))
-					sha1sumLower := strings.ToLower(sha1sum)
-					// Neutralizes control characters (line feeds, tabs...) in the
-					// client certificate Subject before writing it to the log, to
-					// prevent any log injection.
-					subject := logs.SanitizeLogMessage(clientCert.Subject.String())
-					logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Client certificate received: Subject=%s, Thumbprint=%s", subject, sha1sumLower))
-					// Thumbprint verification if client certificate validation is enabled
-					// We do NOT perform this check for the DSC registration route (PUT /PSDSCPullServer.svc/{node})
-					isRegister := r.Method == "PUT" && strings.HasPrefix(r.URL.Path, "/PSDSCPullServer.svc/") && len(strings.Split(r.URL.Path, "/")) == 3
-					if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() && !isRegister {
-						// Checks the presence of the thumbprint in the database (thumbprints
-						// are stored in lowercase, the comparison stays index-friendly).
-						registered, err := db.IsCertificateThumbprintRegistered(dbConn, sha1sumLower)
-						if err != nil {
-							logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Error verifying thumbprint: %v", err))
-							http.Error(w, "Internal error verifying certificate", http.StatusInternalServerError)
-							return
-						}
-						if !registered {
-							logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Certificate thumbprint not recognized: %s", sha1sumLower))
-							http.Error(w, "Certificate unauthorized", http.StatusUnauthorized)
-							return
-						}
-					}
-				}
-				next.ServeHTTP(w, r)
-			})
-		}
-		// --- Web/API/GUI mux ---
-		webMux := http.NewServeMux()
-		routes.RegisterWebRoutes(webMux, dbConn, auth.JwtOrAPITokenAuthMiddleware(dbConn), samlMiddleware, webFS)
-
-		// Add the logging middleware. The category routes each HTTP access line
-		// to the dedicated file: the core DSC server (endpoints
-		// /PSDSCPullServer.svc/...) to dsc-pull-server-dsc.log, the Web UI/API
-		// to dsc-pull-server-ui.log.
-		// Security headers (nosniff, X-Frame-Options, minimal CSP, HSTS when
-		// the client-facing scheme is HTTPS). See internal/platform/middleware.
-		securityHeaders := middleware.SecurityHeaders(global.AppConfig.WebUI.TrustedProxies)
-
-		dscHandler := securityHeaders(logs.LoggingMiddleware(monitor.StatusCodeMiddleware(dscCertLogMiddleware(dscMux)), logs.CategoryDSC))
-
-		// Gzip is the outermost middleware so it wraps the writer that reaches the
-		// network: the vendored CSS/JS and the API JSON are transferred compressed
-		// instead of in full, which matters most on the first page load. The DSC
-		// protocol handler is left uncompressed (binary module downloads and a
-		// machine-to-machine client that need not advertise gzip).
-		webHandler := middleware.Gzip()(securityHeaders(logs.LoggingMiddleware(monitor.StatusCodeMiddleware(webMux), logs.CategoryUI)))
-
-		// The listener goroutines report their errors here instead of calling
-		// os.Exit, so they can be propagated and a clean shutdown (servers, DB
-		// pool, log flush) is performed. Capacity 2 so each server can emit its
-		// error without blocking.
-		srvErr := make(chan error, 2)
-
-		// --- HTTP servers with clean shutdown (driven by ctx.Done()) ---
-		// Each server is started in a goroutine. Upon receiving a
-		// Stop/Shutdown from the Windows service (context cancellation), runApp
-		// triggers a graceful Shutdown of both servers then returns, which allows
-		// the service layer to finalize the shutdown without killing requests.
-
-		// DSC server (MS-DSCPM endpoints)
-		dscReadHeader, dscRead, dscWrite, dscIdle := httpServerTimeouts(global.AppConfig.DSCPullServer)
-		dscServer := &http.Server{
-			Addr:              fmt.Sprintf(":%d", global.AppConfig.DSCPullServer.Port),
-			Handler:           dscHandler,
-			ReadHeaderTimeout: dscReadHeader,
-			ReadTimeout:       dscRead,
-			WriteTimeout:      dscWrite,
-			IdleTimeout:       dscIdle,
-		}
-		if global.AppConfig.DSCPullServer.EnableHTTPS {
-			certFile, keyFile := resolveCertKeyPath(global.AppConfig.DSCPullServer.CertFile, global.AppConfig.DSCPullServer.KeyFile)
-			// Bypass CA verification: accept any presented client certificate
-			tlsConfig := &tls.Config{
-				MinVersion: tls.VersionTLS12,
-			}
-			// Checks whether client certificate validation is enabled.
-			if global.AppConfig.DSCPullServer.ClientCertValidationEnabled() {
-				// Always require a client certificate: the thumbprint middleware
-				// (node enrollment) only runs if a certificate is presented.
-				// bypass_ca_validation only conditions the CA chain validation,
-				// not the requirement of a certificate.
-				if global.AppConfig.DSCPullServer.BypassCAValidation {
-					// No CA/signature validation: only the certificate thumbprint
-					// (node enrollment) matters. DSC model with potentially
-					// self-signed certificates.
-					tlsConfig.ClientAuth = tls.RequireAnyClientCert
-				} else {
-					// Validate the chain/signature against the system authority
-					// store, in addition to the thumbprint check (enrollment).
-					tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
-				}
-			} else {
-				logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] Client certificate validation is disabled."))
-			}
-			dscServer.TLSConfig = tlsConfig
-			go func() {
-				logs.WriteLogFile(fmt.Sprintf("INFO [DSC Core Server] DSC Server (HTTPS) on :%d ...", global.AppConfig.DSCPullServer.Port))
-				if err := dscServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
-					logs.WriteLogFile(fmt.Sprintf("ERROR [DSC Core Server] Error starting HTTPS server: %v", err))
-					srvErr <- err
-				}
-			}()
-		} else {
-			logs.WriteLogFile(fmt.Sprintf("WARN [DSC Core Server] DSC Server is listening in HTTP (no TLS) on :%d ...", global.AppConfig.DSCPullServer.Port))
-			go func() {
-				if err := dscServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-					logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUi] Error starting HTTP server: %v", err))
-					srvErr <- err
-				}
-			}()
-		}
-
-		// WebUI / API server
-		webReadHeader, webRead, webWrite, webIdle := httpServerTimeouts(global.AppConfig.WebUI)
-		webServer := &http.Server{
-			Addr:              fmt.Sprintf(":%d", global.AppConfig.WebUI.Port),
-			Handler:           webHandler,
-			ReadHeaderTimeout: webReadHeader,
-			ReadTimeout:       webRead,
-			WriteTimeout:      webWrite,
-			IdleTimeout:       webIdle,
-		}
-		if global.AppConfig.WebUI.EnableHTTPS {
-			certFile, keyFile := resolveCertKeyPath(global.AppConfig.WebUI.CertFile, global.AppConfig.WebUI.KeyFile)
-			go func() {
-				logs.WriteLogFile(fmt.Sprintf("INFO [DSC WebUI] UI/API (HTTPS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
-				if err := webServer.ListenAndServeTLS(certFile, keyFile); err != nil && err != http.ErrServerClosed {
-					logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUI] Error starting HTTPS server: %v", err))
-					srvErr <- err
-				}
-			}()
-		} else {
-			logs.WriteLogFile(fmt.Sprintf("WARN [DSC WebUI] UI/API is listening in HTTP (no TLS) on :%d ... (UI on /web/)", global.AppConfig.WebUI.Port))
-			logs.WriteLogFile("WARN [SECURITY] The Web UI / API is served over plain HTTP. Credentials and JWT tokens transit unencrypted. Use HTTPS (enable_https: true) in production.")
-			go func() {
-				if err := webServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-					logs.WriteLogFile(fmt.Sprintf("ERROR [DSC WebUI] Error starting HTTP server: %v", err))
-					srvErr <- err
-				}
-			}()
-		}
-
-		// Blocks until shutdown, then gracefully closes both servers.
-		return shutdownServers(ctx, srvErr, dscServer, webServer)
 	}
 
 	if runtime.GOOS == "windows" {
