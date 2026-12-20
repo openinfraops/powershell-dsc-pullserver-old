@@ -114,23 +114,7 @@ func TestMigrate_FreshInstallAppliesBaseline(t *testing.T) {
 // would error on an existing SQLite column).
 func TestMigrate_LegacyDatabaseStampsBaseline(t *testing.T) {
 	conn := openTestSQLite(t)
-	schemaSQL, err := ReadSchemaFile("schema_sqlite.sql")
-	if err != nil {
-		t.Fatalf("ReadSchemaFile: %v", err)
-	}
-	if _, err := conn.Exec(string(schemaSQL)); err != nil {
-		t.Fatalf("apply legacy schema: %v", err)
-	}
-	for _, fn := range []func(*sql.DB, string) error{
-		EnsureAuditSchema, EnsureSecurityNotificationsSchema, EnsureInfraSchema,
-		EnsureAgentSchema, EnsureConfigurationRepoSettingsSchema, EnsureDscSettingsSchema,
-		EnsureAPITokenSchema, EnsureRolloutSchema, EnsureSAMLUsersSchema,
-		EnsureDriftSchema, EnsureErrorGroupsSchema,
-	} {
-		if err := fn(conn, "sqlite"); err != nil {
-			t.Fatalf("legacy ensure: %v", err)
-		}
-	}
+	applyLegacySchema(t, conn)
 
 	if err := Migrate(conn, "sqlite"); err != nil {
 		t.Fatalf("Migrate(legacy): %v", err)
@@ -241,23 +225,7 @@ func TestMigrate_SafeUpgradeDefaults(t *testing.T) {
 
 	// Upgrade: an agent already exists → quarantine off, lax validation.
 	legacy := openTestSQLite(t)
-	schemaSQL, err := ReadSchemaFile("schema_sqlite.sql")
-	if err != nil {
-		t.Fatalf("ReadSchemaFile: %v", err)
-	}
-	if _, err := legacy.Exec(string(schemaSQL)); err != nil {
-		t.Fatalf("apply legacy schema: %v", err)
-	}
-	for _, fn := range []func(*sql.DB, string) error{
-		EnsureAuditSchema, EnsureSecurityNotificationsSchema, EnsureInfraSchema,
-		EnsureAgentSchema, EnsureConfigurationRepoSettingsSchema, EnsureDscSettingsSchema,
-		EnsureAPITokenSchema, EnsureRolloutSchema, EnsureSAMLUsersSchema,
-		EnsureDriftSchema, EnsureErrorGroupsSchema,
-	} {
-		if err := fn(legacy, "sqlite"); err != nil {
-			t.Fatalf("legacy ensure: %v", err)
-		}
-	}
+	applyLegacySchema(t, legacy)
 	if _, err := legacy.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('a1', 'node1')`); err != nil {
 		t.Fatalf("insert an agent: %v", err)
 	}
@@ -333,26 +301,19 @@ func TestMigrate_SamlMutableNameIDUpgradeDefault(t *testing.T) {
 	}
 }
 
-// applyLegacySchema builds a database the way the old code did (schema_sqlite.sql
-// + every start-up *_schema_ensure.go function), for the upgrade tests.
+// applyLegacySchema builds a database shaped exactly like the one the old
+// schema+ensure code produced (== the 0001_initial baseline), without the
+// schema_migrations bookkeeping table. The runner's compatibility step
+// recognises it as a legacy database (core tables present, empty bookkeeping)
+// and stamps the baseline instead of re-running it.
 func applyLegacySchema(t *testing.T, conn *sql.DB) {
 	t.Helper()
-	schemaSQL, err := ReadSchemaFile("schema_sqlite.sql")
+	base, err := readMigrationSQL(Migration{Version: 1, Name: "initial"}, "sqlite")
 	if err != nil {
-		t.Fatalf("ReadSchemaFile: %v", err)
+		t.Fatalf("readMigrationSQL baseline: %v", err)
 	}
-	if _, err := conn.Exec(string(schemaSQL)); err != nil {
-		t.Fatalf("apply legacy schema: %v", err)
-	}
-	for _, fn := range []func(*sql.DB, string) error{
-		EnsureAuditSchema, EnsureSecurityNotificationsSchema, EnsureInfraSchema,
-		EnsureAgentSchema, EnsureConfigurationRepoSettingsSchema, EnsureDscSettingsSchema,
-		EnsureAPITokenSchema, EnsureRolloutSchema, EnsureSAMLUsersSchema,
-		EnsureDriftSchema, EnsureErrorGroupsSchema,
-	} {
-		if err := fn(conn, "sqlite"); err != nil {
-			t.Fatalf("legacy ensure: %v", err)
-		}
+	if _, err := conn.Exec(string(base)); err != nil {
+		t.Fatalf("apply legacy baseline: %v", err)
 	}
 }
 

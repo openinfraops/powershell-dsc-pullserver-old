@@ -14,25 +14,13 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// setupRolloutAPIDB builds a DB with the deployment-group + rollout schema and
-// both an admin token and a non-admin (user) token, ready to exercise the
-// progressive rollout API (read for user, actions admin-only).
+// setupRolloutAPIDB builds a DB with the full production schema (via the
+// migration runner) and both an admin token and a non-admin (user) token, ready
+// to exercise the progressive rollout API (read for user, actions admin-only).
 func setupRolloutAPIDB(t *testing.T) (*sql.DB, string, string) {
 	t.Helper()
-	database := testutil.SetupReregDB(t)
-	for _, stmt := range []string{
-		`CREATE TABLE deployment_groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, description TEXT, position INTEGER DEFAULT 0)`,
-		`CREATE TABLE group_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, match_on TEXT NOT NULL DEFAULT 'name', name_pattern TEXT, tag_key TEXT, tag_value TEXT, priority INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1)`,
-		`CREATE TABLE agent_group_assignments (agent_id TEXT PRIMARY KEY, group_id INTEGER NOT NULL, reason TEXT, forced_by TEXT, forced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE TABLE agent_tags (agent_id TEXT, tag_key TEXT NOT NULL, tag_value TEXT NOT NULL, PRIMARY KEY (agent_id, tag_key, tag_value))`,
-	} {
-		if _, err := database.Exec(stmt); err != nil {
-			t.Fatalf("create table: %v", err)
-		}
-	}
-	if err := db.EnsureRolloutSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureRolloutSchema: %v", err)
-	}
+	database := testutil.SetupMigratedDB(t)
+	testutil.InjectShared(t, database, false)
 	adminToken := testutil.SeedAPIToken(t, database, "admin")
 	userToken := seedNonAdminToken(t, database)
 	return database, adminToken, userToken

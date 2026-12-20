@@ -11,15 +11,11 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// setupDriftHandlerDB creates a DB with the agents table plus the drift tables
-// needed by the drift endpoints.
+// setupDriftHandlerDB creates a DB with the full production schema (via the
+// migration runner), so the drift tables exist as on any real install.
 func setupDriftHandlerDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database := testutil.SetupAgentsDB(t)
-	if err := db.EnsureDriftSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureDriftSchema: %v", err)
-	}
-	return database
+	return testutil.SetupMigratedDB(t)
 }
 
 func seedDriftEvent(t *testing.T, database *sql.DB, id int64, agentID, resourceID, driftType, status string) {

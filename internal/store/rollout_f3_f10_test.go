@@ -6,20 +6,8 @@ import (
 	"time"
 )
 
-// addObsColumns adds the FN2/F10 observation columns to group_gate. setupRolloutDB
-// creates the schema via EnsureRolloutSchema (pre-2.0), so a test that exercises
-// the observation window must add them manually.
-func addObsColumns(t *testing.T, database *sql.DB) {
-	t.Helper()
-	for _, q := range []string{
-		`ALTER TABLE group_gate ADD COLUMN satisfied_since TIMESTAMP NULL`,
-		`ALTER TABLE group_gate ADD COLUMN satisfied_version TEXT NULL`,
-	} {
-		if _, err := database.Exec(q); err != nil {
-			t.Fatalf("add observation column: %v", err)
-		}
-	}
-}
+// The FN2/F10 observation columns (satisfied_since / satisfied_version) are part
+// of the 0002_v2_0_0 migration, so setupRolloutDB→Migrate already provides them.
 
 func setGroupPolicy(t *testing.T, database *sql.DB, groupID int64, obs int) {
 	t.Helper()
@@ -152,7 +140,6 @@ func TestEvaluateGroupGate_ManualWaitBlocksDependents(t *testing.T) {
 // satisfied the threshold for that long.
 func TestRolloutObservation_WindowEnforced(t *testing.T) {
 	database := setupRolloutDB(t)
-	addObsColumns(t, database)
 	setRolloutMaster(t, database, true)
 	seedGroup(t, database, 1, "A")
 	seedGroup(t, database, 2, "B")
@@ -198,7 +185,6 @@ func TestRolloutObservation_WindowEnforced(t *testing.T) {
 // opens the ring immediately, exactly as before.
 func TestRolloutObservation_ZeroBehavesAsToday(t *testing.T) {
 	database := setupRolloutDB(t)
-	addObsColumns(t, database)
 	setRolloutMaster(t, database, true)
 	seedGroup(t, database, 1, "A")
 	seedGroup(t, database, 2, "B")
@@ -226,7 +212,6 @@ func TestRolloutObservation_ZeroBehavesAsToday(t *testing.T) {
 // a flapping ring cannot accumulate soak time; a later recovery restarts it.
 func TestRolloutObservation_ClockRestartsAfterDropAndRecover(t *testing.T) {
 	database := setupRolloutDB(t)
-	addObsColumns(t, database)
 	setRolloutMaster(t, database, true)
 	seedGroup(t, database, 1, "A")
 	seedGroup(t, database, 2, "B")
@@ -302,7 +287,6 @@ func TestRolloutObservation_ClockRestartsAfterDropAndRecover(t *testing.T) {
 // version restarts the soak even when the dependency is still satisfied.
 func TestRolloutObservation_ClockRestartsOnVersionChange(t *testing.T) {
 	database := setupRolloutDB(t)
-	addObsColumns(t, database)
 	setRolloutMaster(t, database, true)
 	seedGroup(t, database, 1, "A")
 	seedGroup(t, database, 2, "B")
@@ -373,7 +357,6 @@ func TestRolloutObservation_ClockRestartsOnVersionChange(t *testing.T) {
 // forced open (an administrator expediting a canary) bypasses the soak time.
 func TestRolloutObservation_ForcedOpenIgnoresDelay(t *testing.T) {
 	database := setupRolloutDB(t)
-	addObsColumns(t, database)
 	setRolloutMaster(t, database, true)
 	seedGroup(t, database, 1, "A")
 	seedGroup(t, database, 2, "B")

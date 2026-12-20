@@ -87,6 +87,23 @@ func SetupAgentsDB(t *testing.T) *sql.DB {
 	return database
 }
 
+// SetupMigratedDB opens an in-memory SQLite database with the full production
+// schema applied via the migration runner (the single source of truth). It is
+// used by tests that need the complete schema (all tables/columns) rather than a
+// hand-built subset.
+func SetupMigratedDB(t *testing.T) *sql.DB {
+	t.Helper()
+	database, err := sql.Open("sqlite", UniqueMemoryDSN(t))
+	if err != nil {
+		t.Fatalf("open sqlite: %v", err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := db.Migrate(database, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	return database
+}
+
 // InjectShared installs `database` as the shared DB and sets the app config
 // used by the production handlers, restoring both on test teardown.
 func InjectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
@@ -396,7 +413,7 @@ func ForceFlag(t *testing.T, db *sql.DB, agentID string) int {
 // CreateAuthTables creates the users and user_api_tokens tables required by auth.IsAdmin.
 func CreateAuthTables(t *testing.T, dbConn *sql.DB) {
 	t.Helper()
-	if _, err := dbConn.Exec(`CREATE TABLE users (
+	if _, err := dbConn.Exec(`CREATE TABLE IF NOT EXISTS users (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		first_name TEXT NOT NULL,
 		last_name TEXT NOT NULL,
@@ -409,7 +426,7 @@ func CreateAuthTables(t *testing.T, dbConn *sql.DB) {
 		source TEXT DEFAULT 'local')`); err != nil {
 		t.Fatalf("create users table: %v", err)
 	}
-	if _, err := dbConn.Exec(`CREATE TABLE user_api_tokens (
+	if _, err := dbConn.Exec(`CREATE TABLE IF NOT EXISTS user_api_tokens (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		user_id INTEGER NOT NULL,
 		token_sha256 TEXT NULL,

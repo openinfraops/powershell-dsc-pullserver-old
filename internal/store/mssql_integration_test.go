@@ -9,12 +9,15 @@ package db
 // runner and sets these variables to prove the schema + migration on a real
 // engine — the only thing a unit test of the statement strings cannot do.
 //
-// It validates the token_sha256 migration for BOTH cases:
-//   - fresh database  : schema_mssql.sql then EnsureAPITokenSchema add the column
-//     and the idx_user_api_tokens_sha256 index;
-//   - pre-existing DB : a user_api_tokens table created BEFORE token_sha256 must
-//     survive schema_mssql.sql (the original drift bug failed here with
-//     "Invalid column name 'token_sha256'"), then migrate to column+index.
+// It validates the token_sha256 migration for BOTH cases via the migration
+// runner (the single source of truth):
+//   - fresh database  : Migrate builds the whole schema, including token_sha256
+//     and the idx_user_api_tokens_sha256 index (folded from the old
+//     EnsureAPITokenSchema);
+//   - legacy database : a database that started as a pre-2.0 install (the
+//     0001_initial baseline applied directly, schema_migrations empty) is
+//     stamped at v1 by the compatibility step, then upgraded to v2, keeping the
+//     token_sha256 column + index.
 //
 // Beyond the schema/migration DDL, the suite also executes the report
 // write-path queries (drift_state UPDATE and error-group upsert) against the
@@ -30,8 +33,6 @@ import (
 	"net"
 	"net/url"
 	"os"
-	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -116,16 +117,6 @@ func connectWithRetry(dsn string, timeout time.Duration) (*sql.DB, error) {
 	}
 }
 
-func mssqlSchemaPath(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("runtime.Caller failed")
-	}
-	// internal/store/mssql_integration_test.go -> migrations/ is a sibling subdir.
-	return filepath.Join(filepath.Dir(file), "migrations", "schema_mssql.sql")
-}
-
 func columnCount(t *testing.T, database *sql.DB, col string) int {
 	t.Helper()
 	var n int
@@ -159,89 +150,9 @@ func assertTokenSHA256Present(t *testing.T, database *sql.DB) {
 	}
 }
 
-func TestMSSQL_TokenSHA256SchemaFreshAndMigration(t *testing.T) {
-	host, port, user, pass := mssqlTestConfig(t)
-
-	schema, err := os.ReadFile(mssqlSchemaPath(t))
-	if err != nil {
-		t.Fatalf("read schema_mssql.sql: %v", err)
-	}
-
-	master, err := connectWithRetry(mssqlDSN(user, pass, host, port, "master"), 90*time.Second)
-	if err != nil {
-		t.Fatalf("connect to master: %v", err)
-	}
-	defer master.Close()
-
-	// Create two throwaway databases: one fresh, one "old" (no token_sha256).
-	dbName := fmt.Sprintf("mssql_ci_%d", time.Now().UnixNano())
-	oldName := dbName + "_old"
-	for _, name := range []string{dbName, oldName} {
-		if _, err := master.Exec(fmt.Sprintf("CREATE DATABASE [%s]", name)); err != nil {
-			t.Fatalf("create database %s: %v", name, err)
-		}
-	}
-	t.Cleanup(func() {
-		for _, name := range []string{oldName, dbName} {
-			// Terminate any lingering connection then drop.
-			_, _ = master.Exec(fmt.Sprintf("ALTER DATABASE [%s] SET SINGLE_USER WITH ROLLBACK IMMEDIATE", name))
-			_, _ = master.Exec(fmt.Sprintf("IF DB_ID(N'%s') IS NOT NULL DROP DATABASE [%s]", name, name))
-		}
-	})
-
-	// 1. FRESH database: schema then EnsureAPITokenSchema add column+index.
-	fresh, err := connectWithRetry(mssqlDSN(user, pass, host, port, dbName), 30*time.Second)
-	if err != nil {
-		t.Fatalf("connect to fresh db: %v", err)
-	}
-	defer fresh.Close()
-	if _, err := fresh.Exec(string(schema)); err != nil {
-		t.Fatalf("apply schema_mssql.sql (fresh): %v", err)
-	}
-	if err := EnsureAPITokenSchema(fresh, "mssql"); err != nil {
-		t.Fatalf("EnsureAPITokenSchema (fresh): %v", err)
-	}
-	assertTokenSHA256Present(t, fresh)
-
-	// 2. OLD database: user_api_tokens WITHOUT token_sha256 must survive the
-	// schema file (this is the drift bug), then migrate to column+index.
-	old, err := connectWithRetry(mssqlDSN(user, pass, host, port, oldName), 30*time.Second)
-	if err != nil {
-		t.Fatalf("connect to old db: %v", err)
-	}
-	defer old.Close()
-	if _, err := old.Exec(`CREATE TABLE user_api_tokens (
-		id INT IDENTITY(1,1) PRIMARY KEY,
-		user_id INT NOT NULL,
-		token_hash NVARCHAR(255) NOT NULL,
-		label NVARCHAR(255),
-		is_active BIT DEFAULT 1,
-		created_at DATETIME DEFAULT GETUTCDATE(),
-		revoked_at DATETIME)`); err != nil {
-		t.Fatalf("create legacy user_api_tokens: %v", err)
-	}
-
-	// Schema must apply without error on the pre-existing table (regression:
-	// previously it created the index on the absent column -> "Invalid column
-	// name 'token_sha256'").
-	if _, err := old.Exec(string(schema)); err != nil {
-		t.Fatalf("apply schema_mssql.sql (old): %v", err)
-	}
-	if got := columnCount(t, old, "token_sha256"); got != 0 {
-		t.Fatalf("token_sha256 column present before migration (got %d)", got)
-	}
-
-	if err := EnsureAPITokenSchema(old, "mssql"); err != nil {
-		t.Fatalf("EnsureAPITokenSchema (old): %v", err)
-	}
-	assertTokenSHA256Present(t, old)
-}
-
-// mssqlFreshTestDB creates a throwaway database on the CI SQL Server instance,
-// applies schema_mssql.sql, and registers cleanup to drop it afterwards. It is
-// used by the report write-path tests, which need the real tables (drift_state,
-// drift_events, error_groups, error_occurrences).
-func mssqlFreshTestDB(t *testing.T, user, pass, host string, port int, schema []byte) *sql.DB {
+// openMssqlTestDB creates a throwaway database on the CI SQL Server instance and
+// returns the connection (without applying any schema). Cleanup drops it.
+func openMssqlTestDB(t *testing.T, user, pass, host string, port int) *sql.DB {
 	t.Helper()
 	master, err := connectWithRetry(mssqlDSN(user, pass, host, port, "master"), 90*time.Second)
 	if err != nil {
@@ -262,10 +173,50 @@ func mssqlFreshTestDB(t *testing.T, user, pass, host string, port int, schema []
 		t.Fatalf("connect to fresh db: %v", err)
 	}
 	t.Cleanup(func() { db.Close() })
-	if _, err := db.Exec(string(schema)); err != nil {
-		t.Fatalf("apply schema_mssql.sql: %v", err)
+	return db
+}
+
+// mssqlFreshTestDB creates a throwaway database and applies the migration runner
+// (the single source of truth) to produce the current production schema.
+func mssqlFreshTestDB(t *testing.T, user, pass, host string, port int) *sql.DB {
+	t.Helper()
+	db := openMssqlTestDB(t, user, pass, host, port)
+	if err := Migrate(db, "mssql"); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 	return db
+}
+
+func TestMSSQL_TokenSHA256SchemaFreshAndMigration(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+
+	// 1. FRESH database: the migration runner builds the full schema, including
+	// token_sha256 and its unique index (folded from the old EnsureAPITokenSchema).
+	fresh := mssqlFreshTestDB(t, user, pass, host, port)
+	assertTokenSHA256Present(t, fresh)
+
+	// 2. LEGACY database: a pre-2.0 install (the 0001_initial baseline applied
+	// directly, schema_migrations empty) is stamped at v1 by the compatibility
+	// step and then upgraded to v2, keeping token_sha256 + its index.
+	legacy := openMssqlTestDB(t, user, pass, host, port)
+	base, err := readMigrationSQL(Migration{Version: 1, Name: "initial"}, "mssql")
+	if err != nil {
+		t.Fatalf("read baseline: %v", err)
+	}
+	if _, err := legacy.Exec(string(base)); err != nil {
+		t.Fatalf("apply baseline: %v", err)
+	}
+	if err := Migrate(legacy, "mssql"); err != nil {
+		t.Fatalf("Migrate(legacy): %v", err)
+	}
+	assertTokenSHA256Present(t, legacy)
+	var dbVersion string
+	if err := legacy.QueryRow(`SELECT db_version FROM dsc_infra_info WHERE id = 1`).Scan(&dbVersion); err != nil {
+		t.Fatalf("read db_version: %v", err)
+	}
+	if dbVersion != "2.0.0" {
+		t.Fatalf("db_version = %q, want 2.0.0", dbVersion)
+	}
 }
 
 // TestMSSQL_DriftStateUpdate proves the drift_state UPDATE runs on a real SQL
@@ -276,11 +227,7 @@ func mssqlFreshTestDB(t *testing.T, user, pass, host string, port int, schema []
 // last_flip in Go.
 func TestMSSQL_DriftStateUpdate(t *testing.T) {
 	host, port, user, pass := mssqlTestConfig(t)
-	schema, err := os.ReadFile(mssqlSchemaPath(t))
-	if err != nil {
-		t.Fatalf("read schema_mssql.sql: %v", err)
-	}
-	db := mssqlFreshTestDB(t, user, pass, host, port, schema)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
 
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	const agent, checksum, resID = "drift-agent", "AABBCCDD00112233", "R1"
@@ -315,11 +262,7 @@ func TestMSSQL_DriftStateUpdate(t *testing.T) {
 // fails before the fix that split the reappear logic into two UPDATEs.
 func TestMSSQL_ErrorGroupUpsertReappear(t *testing.T) {
 	host, port, user, pass := mssqlTestConfig(t)
-	schema, err := os.ReadFile(mssqlSchemaPath(t))
-	if err != nil {
-		t.Fatalf("read schema_mssql.sql: %v", err)
-	}
-	db := mssqlFreshTestDB(t, user, pass, host, port, schema)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
 
 	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	msg := "Failed on n1 accessing C:\\data\\file.txt guid 12345678-1234-1234-1234-123456789012"

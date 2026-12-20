@@ -2,7 +2,6 @@ package db
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 )
 
@@ -35,49 +34,6 @@ func createSAMLTestDB(t *testing.T) *sql.DB {
 		t.Fatalf("create users: %v", err)
 	}
 	return database
-}
-
-func TestEnsureSAMLUsersSchema_AddsColumnsIdempotently(t *testing.T) {
-	database := createSAMLTestDB(t)
-	// First run adds the columns/index (they already exist here, so it is a
-	// no-op and must not error).
-	if err := EnsureSAMLUsersSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureSAMLUsersSchema: %v", err)
-	}
-	// Run again to prove idempotency.
-	if err := EnsureSAMLUsersSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureSAMLUsersSchema (2nd): %v", err)
-	}
-}
-
-func TestSAMLFederationSchemaStatements_MSSQLGuarded(t *testing.T) {
-	stmts := samlUsersSchemaStatements("mssql")
-	if len(stmts) != 6 {
-		t.Fatalf("expected 6 statements, got %d", len(stmts))
-	}
-	for _, s := range stmts {
-		if !strings.Contains(s, "IF NOT EXISTS") {
-			t.Errorf("mssql statement must be guarded with IF NOT EXISTS: %q", s)
-		}
-	}
-	// The pending columns must be added before the index.
-	if !strings.Contains(stmts[3], "saml_subject_pending") {
-		t.Errorf("mssql must add saml_subject_pending before the index: %q", stmts[3])
-	}
-	// The index must be filtered to non-NULL rows so local users are unconstrained.
-	if !strings.Contains(stmts[5], "WHERE saml_issuer IS NOT NULL AND saml_subject IS NOT NULL") {
-		t.Errorf("mssql index must be filtered on non-NULL federated identity: %q", stmts[5])
-	}
-}
-
-func TestSAMLFederationSchemaStatements_SQLite(t *testing.T) {
-	stmts := samlUsersSchemaStatements("sqlite")
-	if len(stmts) != 6 {
-		t.Fatalf("expected 6 statements, got %d", len(stmts))
-	}
-	if !strings.Contains(stmts[5], "IF NOT EXISTS") {
-		t.Errorf("sqlite index should be idempotent: %q", stmts[5])
-	}
 }
 
 func TestGetSamlUserByFederation_ResolvesByImmutableIdentity(t *testing.T) {

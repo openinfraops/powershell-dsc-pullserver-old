@@ -1,13 +1,13 @@
 # Database Schema Reference
 
-This page documents the database schema for the DSC Pull Server. The same data model is supported on both backends (SQLite and MSSQL); the canonical definitions are the SQL files below. Use this reference to understand the data model — for the authoritative DDL always refer to the schema files.
+This page documents the database schema for the DSC Pull Server. The same data model is supported on both backends (SQLite and MSSQL); the canonical definitions are the embedded migration files in `internal/store/migrations/`. The migration runner (`db.Migrate`) is the single source of truth for the schema: it applies the ordered migration list (currently `0001_initial` + `0002_v2_0_0`), each with a SQLite and an MSSQL variant. Use this reference to understand the data model — for the authoritative DDL always refer to the migrations.
 
-## Supported Databases & Schema Files
+## Supported Databases & Migration Files
 
-| Backend | Schema file | Notes |
-|---------|-------------|-------|
-| SQLite  | `internal/store/migrations/schema_sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
-| MSSQL   | `internal/store/migrations/schema_mssql.sql`  | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
+| Backend | Migration files | Notes |
+|---------|-----------------|-------|
+| SQLite  | `internal/store/migrations/0001_initial.sqlite.sql`, `0002_v2_0_0.sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
+| MSSQL   | `internal/store/migrations/0001_initial.mssql.sql`, `0002_v2_0_0.mssql.sql`  | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
 
 > Type mapping (SQLite → MSSQL): `TEXT`→`NVARCHAR`, `INTEGER`→`INT`, `BOOLEAN`→`BIT`, `TIMESTAMP`→`DATETIME`, `BLOB`→`VARBINARY(MAX)`, auto-increment `INTEGER PRIMARY KEY AUTOINCREMENT`→`INT IDENTITY(1,1) PRIMARY KEY`.
 
@@ -301,7 +301,10 @@ Single-row table holding the configuration-repository sync settings.
 
 ## Schema Evolution
 
-- **SQLite**: update `internal/store/migrations/schema_sqlite.sql`. Schema is created with `CREATE TABLE IF NOT EXISTS`; the server also calls `Ensure*Schema` helpers at startup to add columns missing on older databases.
-- **MSSQL**: update `internal/store/migrations/schema_mssql.sql`. MSSQL uses `IF NOT EXISTS` guards for idempotent creation and `ALTER TABLE ... ADD` migrations for new columns.
+The migration runner is the single source of truth (F26/FN3): the old `schema_*.sql` files, the manual `migration_v*.sql` scripts and the start-up `*_schema_ensure.go` functions are folded into the ordered migration list, so the three sources can no longer disagree. To change the schema:
+
+- **New columns/tables** are added to a migration (currently `0001_initial` for the base schema, `0002_v2_0_0` for the 2.0.0 changes). Each migration carries a SQLite and an MSSQL variant.
+- **SQLite** uses `CREATE TABLE IF NOT EXISTS` / `ALTER TABLE ... ADD COLUMN`, both idempotent.
+- **MSSQL** uses `IF NOT EXISTS` guards for idempotent creation and `ALTER TABLE ... ADD` migrations for new columns.
 
 > Always back up your database before applying schema changes or upgrading.

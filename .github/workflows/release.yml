@@ -57,16 +57,21 @@ jobs:
             echo "::error::build/version.json (${VERSION}) does not match the release tag (${GITHUB_REF_NAME}). Bump the version before tagging."
             exit 1
           fi
-          for f in internal/store/migrations/schema_sqlite.sql internal/store/migrations/schema_mssql.sql; do
-            if ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
+          # The migration runner is the single source of truth for the schema
+          # (F26/FN3): the old schema_*.sql files, the manual migration_v*.sql
+          # scripts and the start-up *_schema_ensure.go functions are folded into
+          # the embedded migrations, and the highest-numbered migration owns the
+          # db_version bump the About page reports. Verify that the current
+          # (highest) migration stamps db_version to the release version, else the
+          # binary would report a schema version that does not match the tag.
+          CUR_MIGRATION=$(ls internal/store/migrations/ | grep -E '^[0-9]+_[^.]+\.(sqlite|mssql)\.sql$' | sed -E 's/^([0-9]+_[^.]+)\.(sqlite|mssql)\.sql$/\1/' | sort -V | tail -1)
+          for variant in sqlite mssql; do
+            f="internal/store/migrations/${CUR_MIGRATION}.${variant}.sql"
+            if [ ! -f "$f" ] || ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
               echo "::error::$f does not stamp db_version to ${VERSION}"
               exit 1
             fi
           done
-          if [ ! -f "internal/store/migrations/migration_v${VERSION}.sql" ] || ! grep -qE "'${VERSION}'" "internal/store/migrations/migration_v${VERSION}.sql"; then
-            echo "::error::internal/store/migrations/migration_v${VERSION}.sql missing or does not stamp ${VERSION}"
-            exit 1
-          fi
           if [ ! -f "doc/releases/release_v${VERSION}.md" ]; then
             echo "::error::doc/releases/release_v${VERSION}.md not found"
             exit 1

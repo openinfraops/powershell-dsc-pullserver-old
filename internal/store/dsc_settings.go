@@ -107,8 +107,9 @@ func GetDscSettings(database *sql.DB) (DscSettings, error) {
 		return settings, err
 	}
 	// F2 — quarantine_enabled may be absent on a legacy database (the column is
-	// added by EnsureDscSettingsSchema on upgrade). Read it separately so a
-	// missing column reads as "off" instead of failing the whole settings read.
+	// added by the 0001_initial baseline migration on upgrade). Read it separately
+	// so a missing column reads as "off" instead of failing the whole settings
+	// read.
 	settings.QuarantineEnabled, err = quarantineEnabled(database)
 	if err != nil {
 		return settings, err
@@ -201,7 +202,8 @@ func SamlAllowMutableNameID(database *sql.DB) bool {
 // saveQuarantineEnabled writes the F2 quarantine switch. It runs after the main
 // dsc_settings write so a legacy database that does not yet have the
 // quarantine_enabled column does not fail the whole save: on such a database the
-// feature is off and the column is added later by EnsureDscSettingsSchema.
+// feature is off and the column is added later by the 0001_initial baseline
+// migration.
 func saveQuarantineEnabled(database *sql.DB, enabled bool) error {
 	if _, err := database.Exec(`UPDATE dsc_settings SET quarantine_enabled = ? WHERE id = 1`, enabled); err != nil && !isMissingColumn(err) {
 		return err

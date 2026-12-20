@@ -13,19 +13,14 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
-
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// setupSoftDeleteTestDB wires an in-memory SQLite DB with the agents table and
-// the security_notifications table, and installs an AppConfig whose client
-// certificate validation mode is controlled by the caller.
+// setupSoftDeleteTestDB wires an in-memory SQLite DB with the full production
+// schema (including agents and security_notifications), and installs an
+// AppConfig whose client certificate validation mode is controlled by the caller.
 func setupSoftDeleteTestDB(t *testing.T, enableCertValidation bool) *sql.DB {
 	t.Helper()
-	database := testutil.SetupAgentsDB(t)
-	if err := db.EnsureSecurityNotificationsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("ensure security notifications schema: %v", err)
-	}
+	database := testutil.SetupMigratedDB(t)
 	testutil.InjectShared(t, database, enableCertValidation)
 	config.Current.Database.Driver = "sqlite"
 	return database

@@ -752,62 +752,6 @@ func TestDscSettingsRegistrationValidationDefault(t *testing.T) {
 	}
 }
 
-// TestEnsureDscSettingsSchema_UpgradeAddsRegistrationValidationMode simulates an
-// EXISTING database whose dsc_settings table predates the
-// registration_validation_mode column (the drift columns are all present). It
-// verifies that EnsureDscSettingsSchema adds the missing column AND still
-// proceeds past the pre-existing columns (a short-circuit here would leave the
-// new column absent and GetDscSettings would fail with "no such column").
-func TestEnsureDscSettingsSchema_UpgradeAddsRegistrationValidationMode(t *testing.T) {
-	database, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	database.SetMaxOpenConns(1)
-	// Pre-existing table WITHOUT registration_validation_mode.
-	if _, err := database.Exec(`CREATE TABLE dsc_settings (
-		id INTEGER PRIMARY KEY CHECK (id = 1),
-		certificate_rotation_enabled INTEGER NOT NULL DEFAULT 0,
-		certificate_renewal_days INTEGER NOT NULL DEFAULT 30,
-		legacy_imported INTEGER NOT NULL DEFAULT 0,
-		reregistration_mode TEXT NOT NULL DEFAULT 'deny',
-		ephemeral_reregistration_mode TEXT NOT NULL DEFAULT 'approval',
-		default_persistent INTEGER NOT NULL DEFAULT 1,
-		persistent_name_regex TEXT NULL,
-		non_persistent_name_regex TEXT NULL,
-		drift_enabled INTEGER NULL,
-		drift_detection_interval_mins INTEGER NULL,
-		drift_transition_threshold INTEGER NULL,
-		drift_period_hours INTEGER NULL,
-		drift_alert_repeat_minutes INTEGER NULL,
-		drift_max_resources_per_report INTEGER NULL,
-		updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`INSERT INTO dsc_settings (id) VALUES (1)`); err != nil {
-		t.Fatal(err)
-	}
-
-	// The upgrade adds the missing column (idempotent across the existing ones).
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureDscSettingsSchema: %v", err)
-	}
-	settings, err := GetDscSettings(database)
-	if err != nil {
-		t.Fatalf("GetDscSettings after ensure: %v", err)
-	}
-	if settings.RegistrationValidationMode != "strict" {
-		t.Fatalf("expected default 'strict' after upgrade, got %q", settings.RegistrationValidationMode)
-	}
-
-	// Running it again must be idempotent (no duplicate error, column kept).
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureDscSettingsSchema (2nd run): %v", err)
-	}
-	if settings, err = GetDscSettings(database); err != nil {
-		t.Fatalf("GetDscSettings after re-ensure: %v", err)
-	} else if settings.RegistrationValidationMode != "strict" {
-		t.Fatalf("expected 'strict' preserved after re-ensure, got %q", settings.RegistrationValidationMode)
-	}
-}
+// (removed: TestEnsureDscSettingsSchema_UpgradeAddsRegistrationValidationMode
+// tested the now-folded EnsureDscSettingsSchema; the upgrade-default behaviour
+// it covered is verified by TestMigrate_SafeUpgradeDefaults.)

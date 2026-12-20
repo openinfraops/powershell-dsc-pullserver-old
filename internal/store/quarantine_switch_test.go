@@ -48,8 +48,8 @@ func TestQuarantineEnabled_MissingSettingsTable_Off(t *testing.T) {
 // quarantined (never served).
 func TestResolveAgentMembership_SwitchOn_Quarantined(t *testing.T) {
 	database := setupRolloutDB(t)
-	// setupRolloutDB runs EnsureDscSettingsSchema with no agents, so the switch
-	// defaults ON (fresh install secure default).
+	// setupRolloutDB is a fresh install (no agents), so the switch defaults ON
+	// (secure fresh-install default from the migration).
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, deleted_at) VALUES ('a1', 'NODE', NULL)`); err != nil {
 		t.Fatal(err)
 	}
@@ -79,68 +79,6 @@ func TestResolveAgentMembership_SwitchOff_Orphan(t *testing.T) {
 	}
 	if q {
 		t.Fatalf("expected a tagless node NOT to be quarantined when the switch is OFF")
-	}
-}
-
-// TestEnsureDscSettingsSchema_QuarantineDefault_NoAgents verifies that adding the
-// quarantine_enabled column to a database with no agents defaults it ON (fresh
-// install secure default).
-func TestEnsureDscSettingsSchema_QuarantineDefault_NoAgents(t *testing.T) {
-	database, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	database.SetMaxOpenConns(1)
-	if _, err := database.Exec(`CREATE TABLE dsc_settings (id INTEGER PRIMARY KEY CHECK (id = 1))`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`INSERT INTO dsc_settings (id) VALUES (1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
-	var v int
-	if err := database.QueryRow(`SELECT quarantine_enabled FROM dsc_settings WHERE id = 1`).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	if v != 1 {
-		t.Fatalf("expected quarantine_enabled=1 (fresh/secure) with no agents, got %d", v)
-	}
-}
-
-// TestEnsureDscSettingsSchema_QuarantineDefault_AgentsPresent verifies that adding
-// the quarantine_enabled column to a database that already holds agents defaults
-// it OFF, preserving the pre-2.0.0 behaviour (tagless nodes served as Orphans).
-func TestEnsureDscSettingsSchema_QuarantineDefault_AgentsPresent(t *testing.T) {
-	database, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer database.Close()
-	database.SetMaxOpenConns(1)
-	if _, err := database.Exec(`CREATE TABLE agents (agent_id TEXT PRIMARY KEY)`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`INSERT INTO agents (agent_id) VALUES ('a1')`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`CREATE TABLE dsc_settings (id INTEGER PRIMARY KEY CHECK (id = 1))`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := database.Exec(`INSERT INTO dsc_settings (id) VALUES (1)`); err != nil {
-		t.Fatal(err)
-	}
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("ensure: %v", err)
-	}
-	var v int
-	if err := database.QueryRow(`SELECT quarantine_enabled FROM dsc_settings WHERE id = 1`).Scan(&v); err != nil {
-		t.Fatal(err)
-	}
-	if v != 0 {
-		t.Fatalf("expected quarantine_enabled=0 (upgrade with existing agents) got %d", v)
 	}
 }
 

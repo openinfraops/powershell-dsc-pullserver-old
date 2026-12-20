@@ -123,34 +123,15 @@ func TestLoadRollout_LargeFleet(t *testing.T) {
 	}
 }
 
-// ensureLoadSchema builds the rollout tables for the load test (mirrors the
-// production schema enough to exercise the monitor + pull path).
+// ensureLoadSchema builds the production schema via the migration runner (the
+// single source of truth) so the load test exercises the real tables/columns.
 func ensureLoadSchema(database *sql.DB) error {
-	stmts := []string{
-		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, registered_at TIMESTAMP NULL, deleted_at TIMESTAMP NULL, node_name TEXT NULL, state TEXT NULL, maintenance INTEGER NOT NULL DEFAULT 0, needs_recompile INTEGER NOT NULL DEFAULT 0, effective_group_id INTEGER NULL, applied_config_checksum TEXT NULL)`,
-		`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT, PRIMARY KEY (agent_id, configuration_name))`,
-		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, mof_file BLOB NOT NULL)`,
-		`CREATE TABLE deployment_groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, description TEXT, position INTEGER NOT NULL DEFAULT 0)`,
-		`CREATE TABLE agent_group_assignments (agent_id TEXT PRIMARY KEY, group_id INTEGER NOT NULL, reason TEXT, forced_by TEXT, forced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE TABLE group_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, match_on TEXT NOT NULL DEFAULT 'name', name_pattern TEXT, tag_key TEXT, tag_value TEXT, priority INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1)`,
-		`CREATE TABLE agent_tags (agent_id TEXT, tag_key TEXT, tag_value TEXT, PRIMARY KEY (agent_id, tag_key, tag_value))`,
-		`CREATE TABLE dsc_settings (id INTEGER PRIMARY KEY CHECK (id = 1))`,
-		`INSERT INTO dsc_settings (id) VALUES (1)`,
-	}
-	for _, s := range stmts {
-		if _, err := database.Exec(s); err != nil {
-			return err
-		}
-	}
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		return err
-	}
-	return EnsureRolloutSchema(database, "sqlite")
+	return Migrate(database, "sqlite")
 }
 
 func loadConfig(database *sql.DB, t *testing.T, name, content string) string {
 	t.Helper()
-	if _, err := database.Exec(`INSERT INTO configuration_model (name, mof_file) VALUES (?, ?)`, name, []byte(content)); err != nil {
+	if _, err := database.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, 'test', ?)`, name, []byte(content)); err != nil {
 		t.Fatalf("seed config: %v", err)
 	}
 	// Reuse currentChecksumForConfig to compute the canonical checksum.

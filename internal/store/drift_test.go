@@ -10,37 +10,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// setupDriftDB creates an in-memory SQLite database with the tables needed for
-// drift detection (agents + reports + the drift tables).
+// setupDriftDB creates an in-memory SQLite database with the full production
+// schema applied via the migration runner (the single source of truth), so the
+// drift tables exist as on any real install.
 func setupDriftDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", ":memory:")
+	database, err := sql.Open("sqlite", uniqueMemoryDBDSN(t))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	database.SetMaxOpenConns(1)
 	t.Cleanup(func() { database.Close() })
-
-	stmts := []string{
-		`CREATE TABLE agents (
-			agent_id TEXT PRIMARY KEY,
-			registered_at TIMESTAMP NULL,
-			deleted_at TIMESTAMP NULL,
-			node_name TEXT NULL
-		)`,
-		`CREATE TABLE reports (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			agent_id TEXT,
-			job_id TEXT
-		)`,
-	}
-	for _, s := range stmts {
-		if _, err := database.Exec(s); err != nil {
-			t.Fatalf("exec %q: %v", s, err)
-		}
-	}
-	if err := EnsureDriftSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureDriftSchema: %v", err)
+	if err := Migrate(database, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 	return database
 }

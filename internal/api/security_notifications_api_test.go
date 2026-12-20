@@ -11,64 +11,12 @@ import (
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// setupSecurityNotifAPIDB creates an in-memory SQLite DB with the tables needed
-// by the security-notification API: users + tokens (auth), audit (source of the
-// generated notifications), security_notifications and error_groups (for the
-// summary's open_errors count).
+// setupSecurityNotifAPIDB creates a DB with the full production schema (via the
+// migration runner), so the security_notifications, audit, error_groups and
+// error_occurrences tables exist as on any real install.
 func setupSecurityNotifAPIDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", testutil.UniqueMemoryDSN(t))
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() { database.Close() })
-
-	stmts := []string{
-		`CREATE TABLE audit (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			user_email TEXT,
-			action TEXT,
-			target TEXT,
-			details TEXT,
-			before_value TEXT,
-			after_value TEXT,
-			ip_address TEXT,
-			created_at TIMESTAMP
-		)`,
-		`CREATE TABLE error_groups (
-			fingerprint TEXT PRIMARY KEY,
-			category TEXT,
-			resource_type TEXT,
-			sample_message TEXT,
-			first_seen TIMESTAMP,
-			last_seen TIMESTAMP,
-			first_config_version TEXT,
-			status TEXT DEFAULT 'open',
-			status_changed_by TEXT,
-			status_changed_at TIMESTAMP,
-			note TEXT,
-			last_alerted_at TIMESTAMP,
-			archived INTEGER DEFAULT 0
-		)`,
-		`CREATE TABLE error_occurrences (
-			fingerprint TEXT,
-			node_id TEXT,
-			first_seen TIMESTAMP,
-			last_seen TIMESTAMP,
-			count INTEGER DEFAULT 1,
-			last_report_id INTEGER,
-			PRIMARY KEY (fingerprint, node_id)
-		)`,
-	}
-	for _, s := range stmts {
-		if _, err := database.Exec(s); err != nil {
-			t.Fatalf("setup table: %v", err)
-		}
-	}
-	if err := internaldb.EnsureSecurityNotificationsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("ensure security notifications schema: %v", err)
-	}
-	return database
+	return testutil.SetupMigratedDB(t)
 }
 
 func TestSecurityNotificationsGeneratedFromAudit(t *testing.T) {

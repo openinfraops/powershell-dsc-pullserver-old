@@ -8,18 +8,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// setupSecurityNotifDB creates an in-memory SQLite database with the
-// security_notifications table (via EnsureSecurityNotificationsSchema).
+// setupSecurityNotifDB creates an in-memory SQLite database with the full
+// production schema applied via the migration runner (the single source of
+// truth), so the security_notifications table exists as on any real install.
 func setupSecurityNotifDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", ":memory:")
+	database, err := sql.Open("sqlite", uniqueMemoryDBDSN(t))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	database.SetMaxOpenConns(1)
 	t.Cleanup(func() { database.Close() })
-	if err := EnsureSecurityNotificationsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("ensure schema: %v", err)
+	if err := Migrate(database, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 	return database
 }

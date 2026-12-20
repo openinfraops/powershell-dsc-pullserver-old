@@ -10,82 +10,19 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// setupRolloutDB creates an in-memory SQLite database with the tables the
-// progressive-rollout logic depends on (agents, configs, groups, settings) and
-// applies both the settings and rollout schema ensures.
+// setupRolloutDB creates an in-memory SQLite database with the full production
+// schema applied via the migration runner (the single source of truth), so the
+// progressive-rollout tables/columns exist as on any real install.
 func setupRolloutDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", ":memory:")
+	database, err := sql.Open("sqlite", uniqueMemoryDBDSN(t))
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	database.SetMaxOpenConns(1)
 	t.Cleanup(func() { database.Close() })
-
-	stmts := []string{
-		`CREATE TABLE agents (
-			agent_id TEXT PRIMARY KEY,
-			registered_at TIMESTAMP NULL,
-			deleted_at TIMESTAMP NULL,
-			node_name TEXT NULL,
-			state TEXT NULL,
-			maintenance INTEGER NOT NULL DEFAULT 0,
-			needs_recompile INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE agent_configurations (
-			agent_id TEXT,
-			configuration_name TEXT,
-			PRIMARY KEY (agent_id, configuration_name)
-		)`,
-		`CREATE TABLE configuration_model (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL,
-			mof_file BLOB NOT NULL
-		)`,
-		`CREATE TABLE deployment_groups (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL,
-			description TEXT,
-			position INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE agent_group_assignments (
-			agent_id TEXT PRIMARY KEY,
-			group_id INTEGER NOT NULL,
-			reason TEXT,
-			forced_by TEXT,
-			forced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-		)`,
-		`CREATE TABLE group_rules (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			group_id INTEGER NOT NULL,
-			match_on TEXT NOT NULL DEFAULT 'name',
-			name_pattern TEXT,
-			tag_key TEXT,
-			tag_value TEXT,
-			priority INTEGER DEFAULT 0,
-			enabled INTEGER DEFAULT 1
-		)`,
-		`CREATE TABLE agent_tags (
-			agent_id TEXT,
-			tag_key TEXT,
-			tag_value TEXT,
-			PRIMARY KEY (agent_id, tag_key, tag_value)
-		)`,
-		`CREATE TABLE dsc_settings (
-			id INTEGER PRIMARY KEY CHECK (id = 1)
-		)`,
-		`INSERT INTO dsc_settings (id) VALUES (1)`,
-	}
-	for _, s := range stmts {
-		if _, err := database.Exec(s); err != nil {
-			t.Fatalf("exec %q: %v", s, err)
-		}
-	}
-	if err := EnsureDscSettingsSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureDscSettingsSchema: %v", err)
-	}
-	if err := EnsureRolloutSchema(database, "sqlite"); err != nil {
-		t.Fatalf("EnsureRolloutSchema: %v", err)
+	if err := Migrate(database, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
 	}
 	return database
 }
@@ -110,7 +47,7 @@ func seedConfig(t *testing.T, database *sql.DB, name, content string) string {
 	if _, err := database.Exec(`DELETE FROM configuration_model WHERE name = ?`, name); err != nil {
 		t.Fatalf("clear config %s: %v", name, err)
 	}
-	if _, err := database.Exec(`INSERT INTO configuration_model (name, mof_file) VALUES (?, ?)`, name, []byte(content)); err != nil {
+	if _, err := database.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, 'test', ?)`, name, []byte(content)); err != nil {
 		t.Fatalf("seed config %s: %v", name, err)
 	}
 	return checksum
