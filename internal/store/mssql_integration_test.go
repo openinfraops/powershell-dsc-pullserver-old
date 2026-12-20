@@ -748,6 +748,23 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 		t.Fatalf("read deployment_group id: %v", err)
 	}
 
+	// Seed an agent + config to exercise the LIMIT 1 / TOP 1 read in
+	// AgentConfigName on SQL Server (T-SQL has no LIMIT keyword).
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('n-conf', 'node-conf')`); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('n-conf', 'cfg-1')`); err != nil {
+		t.Fatalf("seed agent_configuration: %v", err)
+	}
+	if got := AgentConfigName(db, "n-conf"); got != "cfg-1" {
+		t.Fatalf("AgentConfigName = %q, want %q", got, "cfg-1")
+	}
+	// An unknown agent has no config and no node name: must return "" without a
+	// LIMIT syntax error on SQL Server.
+	if got := AgentConfigName(db, "unknown-agent"); got != "" {
+		t.Fatalf("AgentConfigName(unknown) = %q, want \"\"", got)
+	}
+
 	// 1. SaveRolloutPolicy (MERGE upsert).
 	if err := SaveRolloutPolicy(db, "mssql", RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 50, FailureTolerancePct: 10, ObservationMinutes: 30}); err != nil {
 		t.Fatalf("SaveRolloutPolicy: %v", err)
@@ -796,5 +813,19 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 	}
 	if g.State != GateStateOpen {
 		t.Fatalf("final gate state = %q, want %q", g.State, GateStateOpen)
+	}
+
+	// 7. ListGroupGateEvents reads the history with a row limit; on SQL Server
+	// that is OFFSET/FETCH, not LIMIT. After force + freeze + unfreeze the newest
+	// event is the unfreeze's "open".
+	events, err := ListGroupGateEvents(db, gid, 10)
+	if err != nil {
+		t.Fatalf("ListGroupGateEvents: %v", err)
+	}
+	if len(events) == 0 {
+		t.Fatalf("expected at least one gate event, got none")
+	}
+	if events[0].Action != GateEventOpen {
+		t.Fatalf("newest gate event action = %q, want %q", events[0].Action, GateEventOpen)
 	}
 }

@@ -145,7 +145,13 @@ func AgentConfigName(database *sql.DB, agentID string) string {
 // GetDscAction path uses).
 func agentConfigName(database *sql.DB, agentID string) string {
 	var name string
-	if err := database.QueryRow(`SELECT configuration_name FROM agent_configurations WHERE agent_id = ? ORDER BY configuration_name LIMIT 1`, agentID).Scan(&name); err == nil && name != "" {
+	// The "first linked configuration" is a row-limit query: LIMIT 1 on SQLite,
+	// TOP 1 on SQL Server (no LIMIT keyword in T-SQL).
+	cfgQuery := `SELECT configuration_name FROM agent_configurations WHERE agent_id = ? ORDER BY configuration_name LIMIT 1`
+	if isMSSQL() {
+		cfgQuery = `SELECT TOP 1 configuration_name FROM agent_configurations WHERE agent_id = ? ORDER BY configuration_name`
+	}
+	if err := database.QueryRow(cfgQuery, agentID).Scan(&name); err == nil && name != "" {
 		return name
 	}
 	var nodeName string
@@ -1578,7 +1584,15 @@ func ListGroupGateEvents(database *sql.DB, groupID int64, limit int) ([]GateEven
 	if limit <= 0 || limit > 500 {
 		limit = 100
 	}
-	rows, err := database.Query(`SELECT id, group_id, action, COALESCE(reason, ''), COALESCE(actor, ''), COALESCE(version, ''), COALESCE(percent, 0), COALESCE(created_at, '') FROM group_gate_events WHERE group_id = ? ORDER BY id DESC LIMIT ?`, groupID, limit)
+	base := `SELECT id, group_id, action, COALESCE(reason, ''), COALESCE(actor, ''), COALESCE(version, ''), COALESCE([percent], 0), COALESCE(created_at, '') FROM group_gate_events WHERE group_id = ?`
+	var rows *sql.Rows
+	var err error
+	if isMSSQL() {
+		// SQL Server has no LIMIT: OFFSET/FETCH requires an ORDER BY (present).
+		rows, err = database.Query(base+" ORDER BY id DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY", groupID, 0, limit)
+	} else {
+		rows, err = database.Query(base+" ORDER BY id DESC LIMIT ?", groupID, limit)
+	}
 	if err != nil {
 		return nil, err
 	}
