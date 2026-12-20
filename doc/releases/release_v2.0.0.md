@@ -186,7 +186,10 @@ The default of a setting differs between a **fresh 2.0.0 install** and an
 
 **Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
 or later. To upgrade from an older version, first upgrade to the most recent
-v1.16.x release, then to 2.0.0.
+v1.16.x release, then to 2.0.0. `go-dsc-pull migrate` (and the server at start-up)
+refuses a database whose recorded schema version is older than v1.16.0, with an
+explicit "upgrade to the most recent v1.16.x release first" message, and leaves it
+untouched.
 
 1. Back up the database (all three SQLite files if you use WAL).
 2. Run the migrations — automatic on start-up, or `go-dsc-pull migrate` for SQL

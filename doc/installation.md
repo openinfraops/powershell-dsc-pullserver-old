@@ -122,7 +122,7 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 
 ## Upgrade/Migration
 
-- **Minimum supported source version:** you can upgrade to 2.0.0 from **v1.16.0** or later. To upgrade from an older version, first upgrade to the most recent v1.16.x release, then to 2.0.0. See the [2.0.0 release note](releases/release_v2.0.0.md) for the supported versions matrix.
+- **Minimum supported source version:** you can upgrade to 2.0.0 from **v1.16.0** or later. To upgrade from an older version, first upgrade to the most recent v1.16.x release, then to 2.0.0. `migrate` (and the server at start-up) refuses a database whose recorded schema version is older than v1.16.0 with an explicit message, leaving it untouched. See the [2.0.0 release note](releases/release_v2.0.0.md) for the supported versions matrix.
 - **Backup** your database (and the configuration-repository checkout if used) before upgrading.
 - **Apply the migration:** replace the executable, then run the `migrate` subcommand (or simply start the server, which applies any pending migration on start):
   ```sh

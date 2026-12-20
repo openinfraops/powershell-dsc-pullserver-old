@@ -173,6 +173,12 @@ func Migrate(database *sql.DB, driver string) error {
 	if err != nil {
 		return err
 	}
+	// F32: refuse an upgrade from a source schema older than the minimum supported
+	// version (the "upgrade to X first" path). A fresh install has no recorded
+	// db_version yet, so it is never refused; this only guards a real upgrade.
+	if err := refuseOlderSourceVersion(database); err != nil {
+		return err
+	}
 	if err := ensureMigrationsTable(database, drv); err != nil {
 		return fmt.Errorf("ensure schema_migrations table: %w", err)
 	}
@@ -180,6 +186,28 @@ func Migrate(database *sql.DB, driver string) error {
 		return err
 	}
 	return migrateSet(database, drv, ms)
+}
+
+// MinSupportedSourceVersion is the oldest schema version an operator may upgrade
+// to 2.0.0 from. The 0001 baseline represents the pre-2.0 schema; a database
+// whose recorded db_version is older than this must first be upgraded to the most
+// recent supported release of that line, then to 2.0.0. See doc/installation.md
+// and the 2.0.0 release note.
+const MinSupportedSourceVersion = "1.16.0"
+
+// refuseOlderSourceVersion returns an error when the database already records a
+// schema version that is older than MinSupportedSourceVersion. It is read before
+// the baseline / migrations run, so the pre-upgrade version is still intact. A
+// database with no recorded version (a fresh install) is never refused.
+func refuseOlderSourceVersion(database *sql.DB) error {
+	stored := readDBVersion(database)
+	if stored == "" {
+		return nil
+	}
+	if versionIsOlder(stored, MinSupportedSourceVersion) {
+		return fmt.Errorf("database schema version %s is older than the minimum supported source version %s; upgrade to the most recent v1.16.x release first, then to 2.0.0", stored, MinSupportedSourceVersion)
+	}
+	return nil
 }
 
 // stampLegacyBaseline is the "thin compatibility step" (F26/FN3): it recognises a

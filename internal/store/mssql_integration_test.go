@@ -390,3 +390,139 @@ func TestMSSQL_ErrorGroupUpsertReappear(t *testing.T) {
 		t.Fatalf("group still archived after reappearing, want reopened")
 	}
 }
+
+// mssqlSchemaDump returns a canonical, sorted textual dump of a SQL Server
+// database's structure: tables, their columns (name, type, nullability), and the
+// named indexes with their uniqueness/primary-key flags. Like the SQLite dump it
+// compares SHAPE only, so it is the right tool for the F32 schema-equality
+// assertion.
+func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
+	t.Helper()
+	var b strings.Builder
+
+	tables, err := db.Query(`SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_TYPE='BASE TABLE' ORDER BY TABLE_NAME`)
+	if err != nil {
+		t.Fatalf("mssql dump: list tables: %v", err)
+	}
+	for tables.Next() {
+		var tbl string
+		if err := tables.Scan(&tbl); err != nil {
+			tables.Close()
+			t.Fatalf("mssql dump: scan table: %v", err)
+		}
+		cols, err := db.Query(`SELECT COLUMN_NAME, DATA_TYPE, IS_NULLABLE FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME=? ORDER BY ORDINAL_POSITION`, tbl)
+		if err != nil {
+			tables.Close()
+			t.Fatalf("mssql dump: columns of %s: %v", tbl, err)
+		}
+		fmt.Fprintf(&b, "TABLE %s\n", tbl)
+		for cols.Next() {
+			var name, dtype, nullable string
+			if err := cols.Scan(&name, &dtype, &nullable); err != nil {
+				cols.Close()
+				tables.Close()
+				t.Fatalf("mssql dump: scan column %s: %v", tbl, err)
+			}
+			fmt.Fprintf(&b, "  col %s:%s nullable=%s\n", name, dtype, nullable)
+		}
+		if err := cols.Err(); err != nil {
+			cols.Close()
+			tables.Close()
+			t.Fatalf("mssql dump: columns iter %s: %v", tbl, err)
+		}
+		cols.Close()
+	}
+	if err := tables.Err(); err != nil {
+		tables.Close()
+		t.Fatalf("mssql dump: tables iter: %v", err)
+	}
+	tables.Close()
+
+	idxs, err := db.Query(`SELECT i.name, OBJECT_NAME(i.object_id), i.is_unique, i.is_primary_key FROM sys.indexes i WHERE i.name IS NOT NULL ORDER BY i.name`)
+	if err != nil {
+		t.Fatalf("mssql dump: list indexes: %v", err)
+	}
+	for idxs.Next() {
+		var name, tbl string
+		var unique, pk bool
+		if err := idxs.Scan(&name, &tbl, &unique, &pk); err != nil {
+			idxs.Close()
+			t.Fatalf("mssql dump: scan index: %v", err)
+		}
+		fmt.Fprintf(&b, "INDEX %s on %s unique=%v pk=%v\n", name, tbl, unique, pk)
+	}
+	if err := idxs.Err(); err != nil {
+		idxs.Close()
+		t.Fatalf("mssql dump: indexes iter: %v", err)
+	}
+	idxs.Close()
+
+	return b.String()
+}
+
+// seedMSSQLLegacyDB applies the 0001 baseline (a pre-2.0 database, no
+// schema_migrations bookkeeping) and seeds representative data, so the runner's
+// compatibility step upgrades it exactly like a real pre-2.0 install.
+func seedMSSQLLegacyDB(t *testing.T, user, pass, host string, port int) *sql.DB {
+	t.Helper()
+	db := openMssqlTestDB(t, user, pass, host, port)
+	base, err := readMigrationSQL(Migration{Version: 1, Name: "initial"}, "mssql")
+	if err != nil {
+		t.Fatalf("read baseline: %v", err)
+	}
+	if _, err := db.Exec(string(base)); err != nil {
+		t.Fatalf("apply baseline: %v", err)
+	}
+	// Mixed-case agent_id -> must be canonicalised by the 0002 preflight.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('AbC-123', 'node-1')`); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	// Mutable (email) SAML NameID -> sets saml_allow_mutable_nameid to 1.
+	if _, err := db.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format)
+		VALUES ('A', 'B', 'a@example.test', 'x', 'user', 'saml', 'https://idp', 'bound-1', 'urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress')`); err != nil {
+		t.Fatalf("seed saml user: %v", err)
+	}
+	return db
+}
+
+// TestMSSQL_UpgradeSchemaEqualsFresh is the F32 schema-equality assertion on a
+// real SQL Server: a database upgraded from the pre-2.0 baseline must end up with
+// the exact same table/column/index shape as a fresh 2.0.0 install. It also
+// re-checks the safe-upgrade defaults, the agent_id canonicalisation and the
+// db_version stamp on the upgraded database.
+func TestMSSQL_UpgradeSchemaEqualsFresh(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+
+	fresh := mssqlFreshTestDB(t, user, pass, host, port)
+	upgraded := seedMSSQLLegacyDB(t, user, pass, host, port)
+	if err := Migrate(upgraded, "mssql"); err != nil {
+		t.Fatalf("Migrate(upgrade): %v", err)
+	}
+
+	if got, want := mssqlSchemaDump(t, fresh), mssqlSchemaDump(t, upgraded); got != want {
+		t.Fatalf("upgraded schema differs from a fresh 2.0.0 install\n--- fresh ---\n%s\n--- upgraded ---\n%s", got, want)
+	}
+
+	// Safe-upgrade defaults + canonicalisation on the upgraded database.
+	var id string
+	if err := upgraded.QueryRow(`SELECT agent_id FROM agents`).Scan(&id); err != nil {
+		t.Fatalf("read canonical agent_id: %v", err)
+	}
+	if id != "abc-123" {
+		t.Fatalf("agent_id = %q, want 'abc-123'", id)
+	}
+	var quarantine int
+	if err := upgraded.QueryRow(`SELECT quarantine_enabled FROM dsc_settings WHERE id = 1`).Scan(&quarantine); err != nil {
+		t.Fatalf("read quarantine_enabled: %v", err)
+	}
+	if quarantine != 0 {
+		t.Fatalf("quarantine_enabled = %d, want 0 (upgrade)", quarantine)
+	}
+	var dbVersion string
+	if err := upgraded.QueryRow(`SELECT db_version FROM dsc_infra_info WHERE id = 1`).Scan(&dbVersion); err != nil {
+		t.Fatalf("read db_version: %v", err)
+	}
+	if dbVersion != "2.0.0" {
+		t.Fatalf("db_version = %q, want 2.0.0", dbVersion)
+	}
+}

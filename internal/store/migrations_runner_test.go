@@ -317,6 +317,49 @@ func applyLegacySchema(t *testing.T, conn *sql.DB) {
 	}
 }
 
+// TestMigrate_RefusesOlderSourceVersion verifies the F32 minimum-supported-source
+// guard: a database that records a schema version older than v1.16.0 is refused
+// with an explicit "upgrade to X first" message, and nothing is changed. A fresh
+// install (no recorded version) is never refused.
+func TestMigrate_RefusesOlderSourceVersion(t *testing.T) {
+	// An upgrade from an unsupported source (e.g. v1.15.x) is refused.
+	old := openTestSQLite(t)
+	applyLegacySchema(t, old)
+	mustExecUpgrade(t, old, `UPDATE dsc_infra_info SET db_version = '1.15.1' WHERE id = 1`)
+	err := Migrate(old, "sqlite")
+	if err == nil {
+		t.Fatalf("expected a refusal for an unsupported source version")
+	}
+	if !strings.Contains(err.Error(), "minimum supported source version") {
+		t.Fatalf("wrong error text: %v", err)
+	}
+	if !strings.Contains(err.Error(), MinSupportedSourceVersion) {
+		t.Fatalf("error must name the minimum source version (%s): %v", MinSupportedSourceVersion, err)
+	}
+	// The refusal must not have applied anything: the db_version is unchanged and
+	// the schema_migrations bookkeeping was not created.
+	if got := readDBVersion(old); got != "1.15.1" {
+		t.Fatalf("db_version changed on refusal = %q, want 1.15.1", got)
+	}
+	var name string
+	if err := old.QueryRow(`SELECT name FROM sqlite_master WHERE type='table' AND name='schema_migrations'`).Scan(&name); err == nil {
+		t.Fatalf("refused migrate must not create schema_migrations")
+	}
+
+	// A supported source (>= v1.16.0) and a fresh install are not refused.
+	supported := openTestSQLite(t)
+	applyLegacySchema(t, supported)
+	mustExecUpgrade(t, supported, `UPDATE dsc_infra_info SET db_version = '1.16.0' WHERE id = 1`)
+	if err := Migrate(supported, "sqlite"); err != nil {
+		t.Fatalf("Migrate from v1.16.0 must be allowed: %v", err)
+	}
+
+	fresh := openTestSQLite(t)
+	if err := Migrate(fresh, "sqlite"); err != nil {
+		t.Fatalf("Migrate(fresh) must be allowed: %v", err)
+	}
+}
+
 // TestMigrate_AgentIdNoCaseIndex verifies the SEC2/F13 case-insensitive unique
 // index on agents.agent_id (COLLATE NOCASE): it exists after a fresh migration and
 // rejects a duplicate that differs only by case, matching SQL Server's
