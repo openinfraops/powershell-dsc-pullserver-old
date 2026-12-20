@@ -40,7 +40,7 @@ func tagOverlapResponse(w http.ResponseWriter, matched []schema.ResolvedGroup) {
 func assertTagOverlapAllowed(w http.ResponseWriter, database *sql.DB, nodeName string, tags map[string][]string, confirm bool) bool {
 	matched, err := store.MatchingGroups(database, nodeName, tags)
 	if err != nil {
-		logs.WriteLogFile("assertTagOverlapAllowed: DB query error: " + err.Error())
+		logs.Errorf("assertTagOverlapAllowed: DB query error: %s", err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
 		return false
 	}
@@ -74,7 +74,7 @@ func tagOverlapResponseBulk(w http.ResponseWriter, agents []string, key, value s
 func assertTagOverlapForAgent(w http.ResponseWriter, database *sql.DB, agentID, key, value string, confirm bool) bool {
 	matched, err := store.MatchingGroupsAfterTagAdd(database, agentID, key, value)
 	if err != nil {
-		logs.WriteLogFile("assertTagOverlapForAgent: DB query error: " + err.Error())
+		logs.Errorf("assertTagOverlapForAgent: DB query error: %s", err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
 		return false
 	}
@@ -170,14 +170,14 @@ func sameResolvedGroup(a, b *schema.ResolvedGroup) bool {
 func applyGroupChangeWithMovePreview(w http.ResponseWriter, r *http.Request, database *sql.DB, action, detail string, confirm bool, apply, revert func() error) bool {
 	ids, err := listActiveAgentIDs(database)
 	if err != nil {
-		logs.WriteLogFile("applyGroupChangeWithMovePreview: DB query error: " + err.Error())
+		logs.Errorf("applyGroupChangeWithMovePreview: DB query error: %s", err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
 		return false
 	}
 	before := snapshotResolvedGroups(database, ids)
 
 	if err := apply(); err != nil {
-		logs.WriteLogFile("applyGroupChangeWithMovePreview: apply: " + err.Error())
+		logs.Errorf("applyGroupChangeWithMovePreview: apply: %s", err.Error())
 		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 		return false
 	}

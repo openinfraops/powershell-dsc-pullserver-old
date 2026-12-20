@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
@@ -128,7 +127,7 @@ JOIN properties p ON p.id = np.property_id
 	if err := propertyRows.Err(); err != nil {
 		return nil, err
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Node properties resolved; agent_id=%q count=%d tags=%v", agentID, resolvedProperties, compilationTags))
+	logs.Infof("[CONFIGURATION REPO] Node properties resolved; agent_id=%q count=%d tags=%v", agentID, resolvedProperties, compilationTags)
 	return compilationTags, nil
 }
 

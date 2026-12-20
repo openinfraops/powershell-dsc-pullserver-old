@@ -208,8 +208,8 @@ func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newT
 	// gated decision, INCLUDING the ephemeral-allow case that the audit skips, so
 	// a real double registration can be correlated regardless of the mode/audit
 	// rules. Temporary; remove once the trace is validated.
-	logs.WriteLogFile(fmt.Sprintf("[REREG][DECISION] node_name=%s agent_id=%s mode=%s outcome=%s certificate_thumbprint %q -> %q registration_type %q -> %q ip=%s persistent=%v",
-		nodeName, agentId, mode, dec.Outcome, oldThumb, newThumb, oldRegType, regType, ip, persistent))
+	logs.Infof("[REREG][DECISION] node_name=%s agent_id=%s mode=%s outcome=%s certificate_thumbprint %q -> %q registration_type %q -> %q ip=%s persistent=%v",
+		nodeName, agentId, mode, dec.Outcome, oldThumb, newThumb, oldRegType, regType, ip, persistent)
 	return dec
 }
 
@@ -243,5 +243,5 @@ func auditReregistration(database *sql.DB, driver, agentId, nodeName, oldThumb, 
 		nodeName, agentId, mode, outcome, oldThumb, newThumb, oldRegType, regType, ip,
 	)
 	_ = store.InsertAudit(database, driver, NodeActor(agentId), "agent.reregistration", "agent", details, ip)
-	logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] %s", details))
+	logs.Infof("[REREGISTRATION] %s", details)
 }

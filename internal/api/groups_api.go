@@ -31,7 +31,7 @@ func GroupListHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		groups, err := s.ListGroups()
 		if err != nil {
-			logs.WriteLogFile("GroupListHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -54,7 +54,7 @@ func GroupOverlapsHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		overlaps, err := s.ListOverlapNodes()
 		if err != nil {
-			logs.WriteLogFile("GroupOverlapsHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupOverlapsHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -77,7 +77,7 @@ func GroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		g, err := s.GetGroup(id)
 		if err != nil {
-			logs.WriteLogFile("GroupGetHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupGetHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -112,7 +112,7 @@ func GroupSyncHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		members, err := s.ListGroupMembers(id)
 		if err != nil {
-			logs.WriteLogFile("GroupSyncHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupSyncHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -146,16 +146,16 @@ func GroupCreateHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 			if err != nil {
-				logs.WriteLogFile("GroupCreateHandler: Invalid payload: " + err.Error())
+				logs.Errorf("GroupCreateHandler: Invalid payload: %s", err.Error())
 			} else {
-				logs.WriteLogFile("GroupCreateHandler: Invalid payload: missing name")
+				logs.Errorf("GroupCreateHandler: Invalid payload: missing name")
 			}
 			http.Error(w, "Invalid payload: name is required", http.StatusBadRequest)
 			return
 		}
 		id, err := s.CreateGroup(req.Name, req.Description, req.Position)
 		if err != nil {
-			logs.WriteLogFile("GroupCreateHandler: DB insert error: " + err.Error())
+			logs.Errorf("GroupCreateHandler: DB insert error: %s", err.Error())
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -187,9 +187,9 @@ func GroupUpdateHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 			if err != nil {
-				logs.WriteLogFile("GroupUpdateHandler: Invalid payload: " + err.Error())
+				logs.Errorf("GroupUpdateHandler: Invalid payload: %s", err.Error())
 			} else {
-				logs.WriteLogFile("GroupUpdateHandler: Invalid payload: missing name")
+				logs.Errorf("GroupUpdateHandler: Invalid payload: missing name")
 			}
 			http.Error(w, "Invalid payload: name is required", http.StatusBadRequest)
 			return
@@ -199,7 +199,7 @@ func GroupUpdateHandler(s *store.GroupStore) http.HandlerFunc {
 		// confirmation above zero (409 otherwise); the move is audited.
 		old, err := s.GetGroup(id)
 		if err != nil {
-			logs.WriteLogFile("GroupUpdateHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupUpdateHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -240,7 +240,7 @@ func GroupDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		g, err := s.GetGroup(id)
 		if err != nil {
-			logs.WriteLogFile("GroupDeleteHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupDeleteHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -249,7 +249,7 @@ func GroupDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 			return
 		}
 		if err := s.DeleteGroup(id); err != nil {
-			logs.WriteLogFile("GroupDeleteHandler: DB delete error: " + err.Error())
+			logs.Errorf("GroupDeleteHandler: DB delete error: %s", err.Error())
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -276,7 +276,7 @@ func GroupMembersListHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		members, err := s.ListGroupMembers(id)
 		if err != nil {
-			logs.WriteLogFile("GroupMembersListHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupMembersListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -297,7 +297,7 @@ func OrphanedGroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		g, err := s.OrphanedGroup()
 		if err != nil {
-			logs.WriteLogFile("OrphanedGroupGetHandler: DB query error: " + err.Error())
+			logs.Errorf("OrphanedGroupGetHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -317,7 +317,7 @@ func OrphanedMembersListHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		members, err := s.ListOrphanedAgents()
 		if err != nil {
-			logs.WriteLogFile("OrphanedMembersListHandler: DB query error: " + err.Error())
+			logs.Errorf("OrphanedMembersListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -344,7 +344,7 @@ func GroupRulesListHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		rules, err := s.ListGroupRules(id)
 		if err != nil {
-			logs.WriteLogFile("GroupRulesListHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupRulesListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -372,7 +372,7 @@ func GroupRuleCreateHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		ruleID, err := s.CreateGroupRule(id, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Priority, rule.Enabled)
 		if err != nil {
-			logs.WriteLogFile("GroupRuleCreateHandler: DB insert error: " + err.Error())
+			logs.Errorf("GroupRuleCreateHandler: DB insert error: %s", err.Error())
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -396,12 +396,12 @@ func warnEmptyRule(s *store.GroupStore, r *http.Request, matchOn, namePattern, t
 	}
 	n, err := s.CountAgentsMatchingGroupRule(matchOn, namePattern, tagKey, tagValue)
 	if err != nil {
-		logs.WriteLogFile("GroupRule: failed to count matching nodes: " + err.Error())
+		logs.Errorf("GroupRule: failed to count matching nodes: %s", err.Error())
 		return
 	}
 	if n == 0 {
 		msg := fmt.Sprintf("membership rule (match_on=%s, name_pattern=%q) matches no node; the ring will be empty and block downstream rings", matchOn, namePattern)
-		logs.WriteLogFile("WARN [GROUPS] " + msg)
+		logs.Warnf("[GROUPS] %s", msg)
 		if resp != nil {
 			resp["warning"] = "rule matches no node; the ring will be empty and block every dependent ring (empty_dependency=block)"
 		}
@@ -430,7 +430,7 @@ func GroupRuleUpdateHandler(s *store.GroupStore) http.HandlerFunc {
 		// would move and require confirmation above zero (409 otherwise).
 		old, err := s.GetGroupRule(ruleID)
 		if err != nil {
-			logs.WriteLogFile("GroupRuleUpdateHandler: DB query error: " + err.Error())
+			logs.Errorf("GroupRuleUpdateHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -471,7 +471,7 @@ func GroupRuleDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 			return
 		}
 		if err := s.DeleteGroupRule(ruleID); err != nil {
-			logs.WriteLogFile("GroupRuleDeleteHandler: DB delete error: " + err.Error())
+			logs.Errorf("GroupRuleDeleteHandler: DB delete error: %s", err.Error())
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -500,13 +500,13 @@ func AgentGroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 		agentID := r.PathValue("id")
 		resolved, err := s.ResolveAgentGroup(agentID)
 		if err != nil {
-			logs.WriteLogFile("AgentGroupGetHandler: DB query error: " + err.Error())
+			logs.Errorf("AgentGroupGetHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
 		assignment, err := s.GetAgentGroupAssignment(agentID)
 		if err != nil {
-			logs.WriteLogFile("AgentGroupGetHandler: DB query error: " + err.Error())
+			logs.Errorf("AgentGroupGetHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -531,7 +531,7 @@ func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 			Reason  string `json:"reason"`
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-			logs.WriteLogFile("AgentGroupSetHandler: Invalid payload: " + err.Error())
+			logs.Errorf("AgentGroupSetHandler: Invalid payload: %s", err.Error())
 			http.Error(w, "Invalid payload", http.StatusBadRequest)
 			return
 		}
@@ -542,7 +542,7 @@ func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 
 		if req.GroupID == nil || *req.GroupID == 0 {
 			if err := s.ClearAgentGroup(agentID); err != nil {
-				logs.WriteLogFile("AgentGroupSetHandler: DB update error: " + err.Error())
+				logs.Errorf("AgentGroupSetHandler: DB update error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -556,12 +556,12 @@ func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 				return
 			}
 			if _, err := s.GetGroup(*req.GroupID); err != nil {
-				logs.WriteLogFile("AgentGroupSetHandler: DB query error: " + err.Error())
+				logs.Errorf("AgentGroupSetHandler: DB query error: %s", err.Error())
 				http.Error(w, "DB query error", http.StatusInternalServerError)
 				return
 			}
 			if err := s.SetAgentGroup(agentID, *req.GroupID, req.Reason, actor); err != nil {
-				logs.WriteLogFile("AgentGroupSetHandler: DB update error: " + err.Error())
+				logs.Errorf("AgentGroupSetHandler: DB update error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -604,7 +604,7 @@ func decodeRule(w http.ResponseWriter, r *http.Request) (*schema.GroupRule, bool
 		ConfirmChange bool   `json:"confirm_change"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		logs.WriteLogFile("decodeRule: Invalid payload: " + err.Error())
+		logs.Errorf("decodeRule: Invalid payload: %s", err.Error())
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
 		return nil, false, false
 	}

@@ -23,7 +23,7 @@ func AgentTagsListHandler(s *store.TagStore) http.HandlerFunc {
 		agentId := r.PathValue("id")
 		tags, err := s.GetAgentTags(agentId)
 		if err != nil {
-			logs.WriteLogFile("AgentTagsListHandler: DB query error: " + err.Error())
+			logs.Errorf("AgentTagsListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -51,9 +51,9 @@ func AgentTagsSetHandler(s *store.TagStore) http.HandlerFunc {
 		}
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key == "" || req.Value == "" {
 			if err != nil {
-				logs.WriteLogFile("AgentTagsSetHandler: Invalid key/value: " + err.Error())
+				logs.Errorf("AgentTagsSetHandler: Invalid key/value: %s", err.Error())
 			} else {
-				logs.WriteLogFile("AgentTagsSetHandler: Invalid key/value: missing key or value")
+				logs.Errorf("AgentTagsSetHandler: Invalid key/value: missing key or value")
 			}
 			http.Error(w, "Invalid key/value", http.StatusBadRequest)
 			return
@@ -71,7 +71,7 @@ func AgentTagsSetHandler(s *store.TagStore) http.HandlerFunc {
 		before, _ := s.ResolveAgentGroup(agentId)
 		beforeQuarantined := s.IsAgentQuarantined(agentId)
 		if err := s.SetAgentTag(agentId, req.Key, req.Value); err != nil {
-			logs.WriteLogFile("AgentTagsSetHandler: DB update error: " + err.Error())
+			logs.Errorf("AgentTagsSetHandler: DB update error: %s", err.Error())
 			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -114,7 +114,7 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 				key = req.Key
 				value = req.Value
 			} else if err != io.EOF {
-				logs.WriteLogFile("AgentTagsDeleteHandler: Invalid payload: " + err.Error())
+				logs.Errorf("AgentTagsDeleteHandler: Invalid payload: %s", err.Error())
 				http.Error(w, "Invalid key/value", http.StatusBadRequest)
 				return
 			}
@@ -122,7 +122,7 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 
 		if key != "" || value != "" {
 			if key == "" || value == "" {
-				logs.WriteLogFile("AgentTagsDeleteHandler: Invalid key/value: missing key or value")
+				logs.Errorf("AgentTagsDeleteHandler: Invalid key/value: missing key or value")
 				http.Error(w, "Invalid key/value", http.StatusBadRequest)
 				return
 			}
@@ -130,7 +130,7 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 			before, _ := s.ResolveAgentGroup(agentId)
 			beforeQuarantined := s.IsAgentQuarantined(agentId)
 			if err := s.DeleteAgentTag(agentId, key, value); err != nil {
-				logs.WriteLogFile("AgentTagsDeleteHandler: DB delete error: " + err.Error())
+				logs.Errorf("AgentTagsDeleteHandler: DB delete error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
@@ -146,7 +146,7 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 			before, _ := s.ResolveAgentGroup(agentId)
 			beforeQuarantined := s.IsAgentQuarantined(agentId)
 			if err := s.DeleteAllAgentTags(agentId); err != nil {
-				logs.WriteLogFile("AgentTagsDeleteHandler: DB delete-all error: " + err.Error())
+				logs.Errorf("AgentTagsDeleteHandler: DB delete-all error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}

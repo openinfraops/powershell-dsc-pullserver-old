@@ -89,13 +89,13 @@ func SecurityNotificationListHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		items, err := store.ListSecurityNotifications(database, f)
 		if err != nil {
-			logs.WriteLogFile("SecurityNotificationListHandler: DB query error: " + err.Error())
+			logs.Errorf("SecurityNotificationListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
 		total, err := store.CountSecurityNotifications(database, f)
 		if err != nil {
-			logs.WriteLogFile("SecurityNotificationListHandler: DB count error: " + err.Error())
+			logs.Errorf("SecurityNotificationListHandler: DB count error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -145,7 +145,7 @@ func SecurityNotificationAcknowledgeHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		n, err := store.SetSecurityNotificationStatus(database, id, status, currentUserEmail(r, database), time.Now())
 		if err != nil {
-			logs.WriteLogFile("SecurityNotificationAcknowledgeHandler: DB update error: " + err.Error())
+			logs.Errorf("SecurityNotificationAcknowledgeHandler: DB update error: %s", err.Error())
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
@@ -169,7 +169,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		openErrors, err := store.CountErrorGroups(database, store.ErrorGroupFilter{Status: store.ErrorGroupStatusOpen})
 		if err != nil {
-			logs.WriteLogFile("SecurityNotificationSummaryHandler: error count: " + err.Error())
+			logs.Errorf("SecurityNotificationSummaryHandler: error count: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -177,7 +177,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 		// every authenticated user).
 		openGroupItems, err := store.ListErrorGroups(database, store.ErrorGroupFilter{Status: store.ErrorGroupStatusOpen, Limit: 8})
 		if err != nil {
-			logs.WriteLogFile("SecurityNotificationSummaryHandler: error list: " + err.Error())
+			logs.Errorf("SecurityNotificationSummaryHandler: error list: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -194,7 +194,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 		if auth.IsAdmin(r, database) {
 			openSecurity, err := store.CountOpenSecurityNotifications(database)
 			if err != nil {
-				logs.WriteLogFile("SecurityNotificationSummaryHandler: security count: " + err.Error())
+				logs.Errorf("SecurityNotificationSummaryHandler: security count: %s", err.Error())
 				http.Error(w, "DB query error", http.StatusInternalServerError)
 				return
 			}
@@ -203,7 +203,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 				Limit:  8,
 			})
 			if err != nil {
-				logs.WriteLogFile("SecurityNotificationSummaryHandler: recent list: " + err.Error())
+				logs.Errorf("SecurityNotificationSummaryHandler: recent list: %s", err.Error())
 				http.Error(w, "DB query error", http.StatusInternalServerError)
 				return
 			}

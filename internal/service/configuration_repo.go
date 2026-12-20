@@ -86,22 +86,22 @@ func RunConfigurationRepoSyncForNode(config ConfigurationRepoConfig, names []str
 func RunConfigurationRepoSyncForNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string, process func([]CompiledConfiguration) (int, error)) (int, error) {
 	configurationRepoSyncMu.Lock()
 	defer configurationRepoSyncMu.Unlock()
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Sync and compile started")
+	logs.Infof("[CONFIGURATION REPO] Sync and compile started")
 	compiled, err := SyncAndCompileConfigurationsForNodeContext(config, names, nodeName, tags, certDER)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Sync or compilation failed: %v", err))
+		logs.Errorf("[CONFIGURATION REPO] Sync or compilation failed: %v", err)
 		return 0, err
 	}
 	if process == nil {
 		return 0, fmt.Errorf("configuration importer is required")
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Importing %d compiled MOF(s)", len(compiled)))
+	logs.Infof("[CONFIGURATION REPO] Importing %d compiled MOF(s)", len(compiled))
 	changed, err := process(compiled)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Database import failed: %v", err))
+		logs.Errorf("[CONFIGURATION REPO] Database import failed: %v", err)
 		return 0, err
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Sync completed; changed configurations=%d", changed))
+	logs.Infof("[CONFIGURATION REPO] Sync completed; changed configurations=%d", changed)
 	return changed, nil
 }
 
@@ -301,10 +301,10 @@ func runPowerShellCompilation(ctx context.Context, cmd *exec.Cmd) error {
 			output.WriteString(line)
 			output.WriteByte('\n')
 			outputMu.Unlock()
-			_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] PowerShell %s: %s", name, line))
+			logs.Infof("[CONFIGURATION REPO] PowerShell %s: %s", name, line)
 		}
 		if scanErr := scanner.Err(); scanErr != nil {
-			_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Reading PowerShell %s: %v", name, scanErr))
+			logs.Errorf("[CONFIGURATION REPO] Reading PowerShell %s: %v", name, scanErr)
 		}
 	}
 	outputReaders.Add(2)
@@ -319,7 +319,7 @@ func runPowerShellCompilation(ctx context.Context, cmd *exec.Cmd) error {
 		for {
 			select {
 			case <-ticker.C:
-				_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] PowerShell compilation still running")
+				logs.Infof("[CONFIGURATION REPO] PowerShell compilation still running")
 			case <-stopHeartbeat:
 				return
 			}
@@ -336,7 +336,7 @@ func runPowerShellCompilation(ctx context.Context, cmd *exec.Cmd) error {
 		}
 		return fmt.Errorf("PowerShell compilation failed: %w: %s", err, strings.TrimSpace(output.String()))
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] PowerShell compilation completed in %s", time.Since(compileStarted).Round(time.Second)))
+	logs.Infof("[CONFIGURATION REPO] PowerShell compilation completed in %s", time.Since(compileStarted).Round(time.Second))
 	return nil
 }
 
@@ -392,19 +392,19 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 	if err != nil {
 		return nil, err
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Git sync started; branch=%q directory=%q", config.Branch, repoDir))
+	logs.Infof("[CONFIGURATION REPO] Git sync started; branch=%q directory=%q", config.Branch, repoDir)
 	gitContext, cancelGit := context.WithTimeout(context.Background(), configurationGitSyncTimeout)
 	defer cancelGit()
 	gitChanged, err := syncGitRepositoryContext(gitContext, repoDir, config.URL, config.Branch, config.RepositoryUsername, config.RepositoryPassword)
 	if err != nil {
 		return nil, err
 	}
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Git sync completed")
+	logs.Infof("[CONFIGURATION REPO] Git sync completed")
 	if !gitChanged && nodeName == "" && len(tags) == 0 {
-		_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Git repository is up to date; skipping compilation")
+		logs.Infof("[CONFIGURATION REPO] Git repository is up to date; skipping compilation")
 		return []CompiledConfiguration{}, nil
 	}
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] PowerShell compilation starting")
+	logs.Infof("[CONFIGURATION REPO] PowerShell compilation starting")
 	return compileNodeContext(config, names, nodeName, tags, certDER, repoDir)
 }
 

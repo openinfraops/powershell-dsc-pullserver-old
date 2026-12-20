@@ -348,7 +348,7 @@ func isMissingColumn(err error) bool {
 // "error" state and a reason, and logs the error. The rolling monitor raises a
 // single tray alert per ring on the transition into this state (never per pull).
 func gateErrorDecision(groupName, context string, err error) GateDecision {
-	_ = logs.WriteLogFile(fmt.Sprintf("WARN [ROLLOUT] Gate evaluation error for group %q (%s): %v", groupName, context, err))
+	logs.Warnf("[ROLLOUT] Gate evaluation error for group %q (%s): %v", groupName, context, err)
 	return GateDecision{Blocked: true, State: GateStateError, GroupName: groupName,
 		Reason: fmt.Sprintf("gate evaluation error (%s): %v", context, err)}
 }
@@ -359,7 +359,7 @@ func gateErrorDecision(groupName, context string, err error) GateDecision {
 func RolloutEnabled(database *sql.DB) bool {
 	enabled, err := rolloutEnabled(database)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("WARN [ROLLOUT] Failed to read rollout master switch: %v", err))
+		logs.Warnf("[ROLLOUT] Failed to read rollout master switch: %v", err)
 		return false
 	}
 	return enabled
@@ -387,7 +387,7 @@ func quarantineEnabled(database *sql.DB) (bool, error) {
 func QuarantineEnabled(database *sql.DB) bool {
 	on, err := quarantineEnabled(database)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("WARN [ROLLOUT] Failed to read quarantine switch: %v", err))
+		logs.Warnf("[ROLLOUT] Failed to read quarantine switch: %v", err)
 		return false
 	}
 	return on
@@ -1660,7 +1660,7 @@ func RunRolloutMonitor(database *sql.DB, driver string) (string, error) {
 			// A single ring failing must not leave the rest of the fleet stale
 			// (R10): record the error and keep refreshing the other rings.
 			evalErrors++
-			logs.WriteLogFile(fmt.Sprintf("WARN [ROLLOUT] monitor evaluation error for group %q (id=%d): %v", g.Name, g.ID, err))
+			logs.Warnf("[ROLLOUT] monitor evaluation error for group %q (id=%d): %v", g.Name, g.ID, err)
 			continue
 		}
 		// Persist the live decision so the tracking screen / API are consistent

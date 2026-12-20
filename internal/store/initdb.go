@@ -67,7 +67,7 @@ func versionIsOlder(dbVersion, appVersion string) bool {
 func InitDB(cfg *config.DBConfig) {
 	database, err := OpenDB(cfg)
 	if err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to open DB: " + err.Error())
+		logs.Errorf("[INITDB] Failed to open DB: %s", err.Error())
 		os.Exit(1)
 	}
 	defer database.Close()
@@ -84,7 +84,7 @@ func InitDB(cfg *config.DBConfig) {
 	// applies only the migrations after it. It refuses to start on an invalid or
 	// library-mismatched schema (a modified migration or a newer database).
 	if err := Migrate(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to apply migrations: " + err.Error())
+		logs.Errorf("[INITDB] Failed to apply migrations: %s", err.Error())
 		os.Exit(1)
 	}
 
@@ -93,28 +93,28 @@ func InitDB(cfg *config.DBConfig) {
 	// such tokens can never be validated; deactivating them makes the cutover
 	// visible and forces the user to create a new token.
 	if n, affected, err := RevokeLegacyAPITokens(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to revoke legacy API tokens: " + err.Error())
+		logs.Errorf("[INITDB] Failed to revoke legacy API tokens: %s", err.Error())
 		os.Exit(1)
 	} else if n > 0 {
-		logs.WriteLogFile("INFO [INITDB] Revoked " + strconv.Itoa(n) + " legacy API token(s) without a SHA-256 digest (the bcrypt verification path was retired); users must create new tokens.")
+		logs.Infof("[INITDB] Revoked %d legacy API token(s) without a SHA-256 digest (the bcrypt verification path was retired); users must create new tokens.", n)
 		// Surface a reviewable security notification so the operator is warned in
 		// the web console that those tokens were invalidated and must be recreated.
 		// It identifies each affected token (label) and its owner (user email).
 		target, actor, details := describeLegacyAPITokens(n, affected)
 		if secErr := InsertOrBumpSecurityNotification(database, cfg.Driver, "api_token.legacy.invalidated", target, actor, "high", details, time.Now().UTC()); secErr != nil {
-			logs.WriteLogFile("WARN [INITDB] Failed to raise legacy API token notification: " + secErr.Error())
+			logs.Warnf("[INITDB] Failed to raise legacy API token notification: %s", secErr.Error())
 		}
 	}
 
 	// Drop the retired bcrypt token_hash column (dead since the SHA-256 lookup
 	// replaced the bcrypt verification path). Idempotent per database/driver.
 	if err := DropLegacyAPITokenHashColumn(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to drop the legacy token_hash column: " + err.Error())
+		logs.Errorf("[INITDB] Failed to drop the legacy token_hash column: %s", err.Error())
 		os.Exit(1)
 	}
 
 	if _, err := InitializeDscSettings(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to initialize dsc_settings: " + err.Error())
+		logs.Errorf("[INITDB] Failed to initialize dsc_settings: %s", err.Error())
 		os.Exit(1)
 	}
 
@@ -124,12 +124,12 @@ func InitDB(cfg *config.DBConfig) {
 	// exactly once per deployment and never overrides an operator's DB choice.
 	if origDBVersion != "" && versionIsOlder(origDBVersion, buildinfo.Version) && config.Current != nil {
 		if err := ImportDriftSettingsFromConfig(database, cfg.Driver, config.Current.DSCPullServer); err != nil {
-			logs.WriteLogFile("ERROR [INITDB] Failed to migrate drift settings: " + err.Error())
+			logs.Errorf("[INITDB] Failed to migrate drift settings: %s", err.Error())
 			os.Exit(1)
 		}
 	}
 
-	logs.WriteLogFile("INFO [INITDB] DB schema checked/created.")
+	logs.Infof("[INITDB] DB schema checked/created.")
 }
 
 // describeLegacyAPITokens builds the target, actor and details fields for the

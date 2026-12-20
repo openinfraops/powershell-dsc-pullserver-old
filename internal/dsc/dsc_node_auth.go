@@ -161,7 +161,7 @@ func verifyNodeCertBinding(r *http.Request, dbConn *sql.DB, agentId string) (boo
 		softDeleted, err := agentIsSoftDeleted(dbConn, agentId)
 		if err != nil {
 			// Best effort: on a query error we cannot determine the lifecycle state.
-			_ = logs.WriteLogFile(fmt.Sprintf("[ERROR][DSC][AUTH] Failed to check soft-delete state for agentId=%q: %v", agentId, err))
+			logs.Errorf("[DSC][AUTH] Failed to check soft-delete state for agentId=%q: %v", agentId, err)
 		} else if softDeleted {
 			_ = notifySoftDeletedAgentContact(dbConn, agentId)
 			return false, "agent is soft-deleted"
@@ -215,7 +215,7 @@ func refreshAgentCertificateDER(dbConn *sql.DB, agentId, presentedDER string) {
 		return
 	}
 	if _, err := dbConn.Exec(`UPDATE agents SET certificate_der = ? WHERE agent_id = ?`, presentedDER, agentId); err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[ERROR][DSC][CERT] Error refreshing agent certificate DER: %v (agentId=%s)", err, agentId))
+		logs.Errorf("[DSC][CERT] Error refreshing agent certificate DER: %v (agentId=%s)", err, agentId)
 	}
 }
 

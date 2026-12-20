@@ -39,5 +39,3 @@ os.RemoveAll
 os.MkdirAll
 mime.AddExtensionType
 
-# --- logging (WriteLogFile is migrated to log/slog in OPT4/F25) ---
-github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs.WriteLogFile

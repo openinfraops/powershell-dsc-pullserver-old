@@ -2,7 +2,6 @@ package store
 
 import (
 	"database/sql"
-	"fmt"
 	"regexp"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -193,7 +192,7 @@ func samlAllowMutableNameID(database *sql.DB) (bool, error) {
 func SamlAllowMutableNameID(database *sql.DB) bool {
 	on, err := samlAllowMutableNameID(database)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("WARN [SAML] Failed to read saml_allow_mutable_nameid: %v", err))
+		logs.Warnf("[SAML] Failed to read saml_allow_mutable_nameid: %v", err)
 		return false
 	}
 	return on
@@ -392,7 +391,7 @@ func ImportDriftSettingsFromConfig(database *sql.DB, driver string, cfg config.H
 	if err := SaveDscSettings(database, driver, settings); err != nil {
 		return err
 	}
-	logs.WriteLogFile("INFO [INITDB] Migrated drift-detection settings from config.json into dsc_settings (values already present in the database were left untouched).")
+	logs.Infof("[INITDB] Migrated drift-detection settings from config.json into dsc_settings (values already present in the database were left untouched).")
 	return nil
 }
 
@@ -437,7 +436,7 @@ func InitializeDscSettings(database *sql.DB, driver string) (DscSettings, error)
 	// The "allow" mode permits any re-registration of a persistent node:
 	// it is the most permissive mode, so it is clearly flagged at startup.
 	if settings.ReregistrationMode == "allow" {
-		_ = logs.WriteLogFile("WARNING [INITDB] dsc_settings.reregistration_mode=allow: re-registration of persistent nodes is permitted (no proof, no approval). This weakens the identity guarantee.")
+		logs.Warnf("[INITDB] dsc_settings.reregistration_mode=allow: re-registration of persistent nodes is permitted (no proof, no approval). This weakens the identity guarantee.")
 	}
 	return settings, nil
 }

@@ -149,7 +149,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 	}
 	settings, err := store.GetDscSettings(dbConn)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Failed to load dsc_settings: %v", err))
+		logs.Errorf("[CERTROTATION] Failed to load dsc_settings: %v", err)
 		return
 	}
 	if !settings.CertificateRotationEnabled {
@@ -157,7 +157,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 	}
 	needs, err := certNeedsRotation(notAfter, settings.CertificateRenewalDays, time.Now().UTC())
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Failed to evaluate certificate renewal for agentId=%q: %v", agentId, err))
+		logs.Errorf("[CERTROTATION] Failed to evaluate certificate renewal for agentId=%q: %v", agentId, err)
 		return
 	}
 	if needs {
@@ -219,12 +219,12 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Start for agentId=%q (raw=%s)", agentId, rawId))
+	logs.Infof("[CERTROTATION] Start for agentId=%q (raw=%s)", agentId, rawId)
 
 	// Identity binding: the presented client certificate (the CURRENT one) must
 	// match the node requesting the rotation.
 	if ok, cause := verifyNodeCertBinding(r, database, agentId); !ok {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause))
+		logs.Warnf("[CERTROTATION] Certificate-to-node binding refused for agentId=%q: %s", agentId, cause)
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
@@ -237,8 +237,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	// accept an unsolicited rotation without any identity check — an attacker who
 	// can reach the endpoint could replace a node's certificate. Fail closed.
 	if config.Current == nil || !config.Current.DSCPullServer.ClientCertValidationEnabled() {
-		msg := fmt.Sprintf("[CERTROTATION] Refusing node-initiated certificate rotation for agentId=%q: client-certificate validation is disabled (enable_client_cert_validation=false), the node identity cannot be established", agentId)
-		_ = logs.WriteLogFile(msg)
+		logs.Warnf("[CERTROTATION] Refusing node-initiated certificate rotation for agentId=%q: client-certificate validation is disabled (enable_client_cert_validation=false), the node identity cannot be established", agentId)
 		http.Error(w, "Forbidden: certificate rotation requires client-certificate validation", http.StatusForbidden)
 		return
 	}
@@ -251,7 +250,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	// OPT3/F20: a DB error on this serving path must not silently read as
 	// "force=0" (which would then answer 403); fail closed with 500.
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading rotation flag for agentId=%q: %v", agentId, err))
+		logs.Errorf("[CERTROTATION] Error reading rotation flag for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -266,7 +265,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		// allows the server to reject such a request; 403 Forbidden is the
 		// spec-appropriate code (409 Conflict is reserved for "rotation already in
 		// progress", see §3.12).
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Certificate rotation not enabled for agentId=%q: rejecting", agentId))
+		logs.Warnf("[CERTROTATION] Certificate rotation not enabled for agentId=%q: rejecting", agentId)
 		http.Error(w, "Forbidden: certificate rotation is not enabled", http.StatusForbidden)
 		return
 	}
@@ -289,7 +288,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 		certInfo = asObject(req, "CertificateInformation")
 	}
 	if certInfo == nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Bad request for agentId=%q: CertificateInformation missing (body=%s)", agentId, string(body)))
+		logs.Warnf("[CERTROTATION] Bad request for agentId=%q: CertificateInformation missing (body=%s)", agentId, string(body))
 		http.Error(w, "Bad request: CertificateInformation missing", http.StatusBadRequest)
 		return
 	}
@@ -325,7 +324,7 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	// a DB error here is fail-closed (500) rather than silently reading "".
 	oldThumb, _, err := s.NodeThumbprint(agentId)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Error reading old thumbprint for agentId=%q: %v", agentId, err))
+		logs.Errorf("[CERTROTATION] Error reading old thumbprint for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
@@ -333,11 +332,11 @@ func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *ht
 	// Updates the certificate and clears the forced renewal flag: the rotation
 	// succeeded, the node must no longer be solicited "ASAP".
 	if err := s.RotateCertificate(agentId, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo); err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Failed to update certificate for agentId=%q: %v", agentId, err))
+		logs.Errorf("[CERTROTATION] Failed to update certificate for agentId=%q: %v", agentId, err)
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Rotated certificate for agentId=%q: new thumbprint=%s", agentId, thumbprint))
+	logs.Infof("[CERTROTATION] Rotated certificate for agentId=%q: new thumbprint=%s", agentId, thumbprint)
 
 	// The node's certificate was replaced: the MOF compiled with the previous
 	// certificate (the credentials are encrypted with it) is now stale and must

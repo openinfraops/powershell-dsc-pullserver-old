@@ -2,7 +2,6 @@ package dsc
 
 import (
 	"database/sql"
-	"fmt"
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -85,11 +84,11 @@ func TriggerNodeRecompileAsync(dbConn *sql.DB, agentId, nodeName string) {
 			return
 		}
 		if err := compileNodeConfig(dbConn, agentId, nodeName); err != nil {
-			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", nodeName, err))
+			logs.Errorf("[RECOMPILE] Compilation failed for %s: %v", nodeName, err)
 			return
 		}
 		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, agentId)
-		_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", nodeName))
+		logs.Infof("[RECOMPILE] Compilation completed for %s", nodeName)
 	}()
 }
 
@@ -115,12 +114,12 @@ func TriggerNodeRecompilesAsync(dbConn *sql.DB, targets []RecompileTarget) {
 		for _, t := range targets {
 			finish := service.MarkNodeCompileStart(t.NodeName)
 			if err := compileNodeConfig(dbConn, t.AgentID, t.NodeName); err != nil {
-				_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation failed for %s: %v", t.NodeName, err))
+				logs.Errorf("[RECOMPILE] Compilation failed for %s: %v", t.NodeName, err)
 				finish()
 				continue
 			}
 			_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.AgentID)
-			_ = logs.WriteLogFile(fmt.Sprintf("[RECOMPILE] Compilation completed for %s", t.NodeName))
+			logs.Infof("[RECOMPILE] Compilation completed for %s", t.NodeName)
 			finish()
 		}
 	}()

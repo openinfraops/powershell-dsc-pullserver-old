@@ -76,7 +76,7 @@ func (f *registerFlow) readRequest() bool {
 	// Load the config to get the registration key
 	registrationKeyPlain := config.Current.DSCPullServer.RegistrationKey
 	if registrationKeyPlain == "" {
-		logs.WriteLogFile(fmt.Sprintf("[REGISTER][CONFIG] registrationKey missing in config file, server stopped."))
+		logs.Errorf("[REGISTER][CONFIG] registrationKey missing in config file, server stopped.")
 		http.Error(f.w, "Server configuration error: registrationKey missing", http.StatusInternalServerError)
 		return false
 	}
@@ -117,7 +117,7 @@ func (f *registerFlow) loadPersistencePolicy() {
 			if re, rErr := regexp.Compile(strings.TrimSpace(*settings.PersistentNameRegex)); rErr == nil {
 				nameRegex = re
 			} else {
-				logs.WriteLogFile(fmt.Sprintf("[REGISTER][CONFIG] invalid persistent_name_regex %q ignored: %v", *settings.PersistentNameRegex, rErr))
+				logs.Warnf("[REGISTER][CONFIG] invalid persistent_name_regex %q ignored: %v", *settings.PersistentNameRegex, rErr)
 			}
 		}
 		// "Non-persistent" name rule (#2): a regex stored in
@@ -127,7 +127,7 @@ func (f *registerFlow) loadPersistencePolicy() {
 			if re, rErr := regexp.Compile(strings.TrimSpace(*settings.NonPersistentNameRegex)); rErr == nil {
 				nonPersistentNameRegex = re
 			} else {
-				logs.WriteLogFile(fmt.Sprintf("[REGISTER][CONFIG] invalid non_persistent_name_regex %q ignored: %v", *settings.NonPersistentNameRegex, rErr))
+				logs.Warnf("[REGISTER][CONFIG] invalid non_persistent_name_regex %q ignored: %v", *settings.NonPersistentNameRegex, rErr)
 			}
 		}
 	}
@@ -146,7 +146,7 @@ func (f *registerFlow) resolveRegistration() bool {
 	// OPT3/F20: a DB error on this registration path is fail-closed (500), not a
 	// silent "count=0" that would create a duplicate node.
 	if _, err := store.QueryOptional(f.database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, f.agentId), &existingAgentCount); err != nil {
-		logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error checking existing agent agentId=%q: %v", f.agentId, err))
+		logs.Errorf("[REGISTER] Error checking existing agent agentId=%q: %v", f.agentId, err)
 		http.Error(f.w, "Internal server error", http.StatusInternalServerError)
 		return false
 	}
@@ -236,7 +236,7 @@ func (f *registerFlow) validateRegistration() bool {
 		validationMode = settings.RegistrationValidationMode
 	}
 	if rejected, msg := validateRegistrationFields(f.database, f.driver, f.agentId, f.nodeName, f.ip, validationMode); rejected {
-		logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] REJECTED (mode=%s): %s", validationMode, msg))
+		logs.Warnf("[REGISTER][VALIDATION] REJECTED (mode=%s): %s", validationMode, msg)
 		// SEC2/F5: a strict rejection is audited so an operator can see why a
 		// node was refused (unsafe name / malformed GUID / empty name).
 		if f.database != nil {
@@ -252,8 +252,8 @@ func (f *registerFlow) validateRegistration() bool {
 	// ReportServerWeb) and confirm which fields actually differ between the two
 	// calls. Kept deliberately verbose; use this [REREG][OBS] tag to tail the
 	// trace.
-	logs.WriteLogFile(fmt.Sprintf("[REREG][OBS] incoming registration: node_name=%s agent_id=%s ip=%s registration_type=%q thumbprint=%s is_new_node=%v temp_agent_id=%q",
-		f.nodeName, f.agentId, f.ip, f.registrationType, f.thumbprint, f.isNewNode, f.tempAgentId))
+	logs.Infof("[REREG][OBS] incoming registration: node_name=%s agent_id=%s ip=%s registration_type=%q thumbprint=%s is_new_node=%v temp_agent_id=%q",
+		f.nodeName, f.agentId, f.ip, f.registrationType, f.thumbprint, f.isNewNode, f.tempAgentId)
 	return true
 }
 
@@ -271,7 +271,7 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 	// row (the merge target): see mergeTargetID below.
 	dec := ApplyReregistrationPolicy(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.ip, f.isNewNode, f.tempAgentId, f.registrationType)
 	if dec.Action == ReregReject {
-		logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Rejected re-registration of node agent_id=%s node_name=%s (mode=%s)", f.agentId, f.nodeName, dec.Mode))
+		logs.Warnf("[REREGISTRATION] Rejected re-registration of node agent_id=%s node_name=%s (mode=%s)", f.agentId, f.nodeName, dec.Mode)
 		http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 		return false
 	}
@@ -288,7 +288,7 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 		// OPT3/F20: a DB error looking up a merge target is fail-closed (500), not
 		// a silent "no target" that could create a duplicate ephemeral row.
 		if _, qerr := store.QueryOptional(f.database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, f.nodeName, f.agentId), &mergeTargetID); qerr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error looking up ephemeral merge target for node_name=%q: %v", f.nodeName, qerr))
+			logs.Errorf("[REGISTER] Error looking up ephemeral merge target for node_name=%q: %v", f.nodeName, qerr)
 			http.Error(f.w, "Internal server error", http.StatusInternalServerError)
 			return false
 		}
@@ -298,7 +298,7 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 		// agent_id (which is unknown: verdict not_applicable).
 		dec = ApplyReregistrationPolicy(f.database, f.driver, mergeTargetID, f.nodeName, f.thumbprint, f.ip, false, "", f.registrationType)
 		if dec.Action == ReregReject {
-			logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Rejected merged re-registration of ephemeral node agent_id=%s node_name=%s (mode=%s)", mergeTargetID, f.nodeName, dec.Mode))
+			logs.Warnf("[REREGISTRATION] Rejected merged re-registration of ephemeral node agent_id=%s node_name=%s (mode=%s)", mergeTargetID, f.nodeName, dec.Mode)
 			http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 			return false
 		}
@@ -326,7 +326,7 @@ func (f *registerFlow) createOrUpdateNode() {
 		// new row with the real ID, re-attach the child rows, then delete the TEMP
 		// row, all within a transaction.
 		if migrateErr := replaceAgentIdentity(f.database, f.driver, f.tempAgentId, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, f.newNodePersistent); migrateErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Migration of TEMP agent %s to %s failed: %v", f.tempAgentId, f.agentId, migrateErr))
+			logs.Errorf("[REGISTER][DB] Migration of TEMP agent %s to %s failed: %v", f.tempAgentId, f.agentId, migrateErr)
 		} else {
 			agentOK = true
 		}
@@ -335,7 +335,7 @@ func (f *registerFlow) createOrUpdateNode() {
 		// thumbprint) with the new one while keeping tags/configs/ips/properties.
 		mergeErr := replaceAgentIdentity(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, false)
 		if mergeErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Identity merge of ephemeral agent %s to %s failed: %v", f.mergeTargetID, f.agentId, mergeErr))
+			logs.Errorf("[REGISTER][DB] Identity merge of ephemeral agent %s to %s failed: %v", f.mergeTargetID, f.agentId, mergeErr)
 		} else {
 			agentOK = true
 			// Explicit audit of the identity merge.
@@ -343,9 +343,9 @@ func (f *registerFlow) createOrUpdateNode() {
 			if f.dec.Action == ReregPending {
 				// Approval mode (#87) applied to the ephemeral target.
 				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
-					logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting pending_reregistration state: %v", stateErr))
+					logs.Errorf("[REGISTER][DB] Error setting pending_reregistration state: %v", stateErr)
 				} else {
-					logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Ephemeral node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId))
+					logs.Infof("[REREGISTRATION] Ephemeral node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId)
 				}
 			}
 		}
@@ -354,7 +354,7 @@ func (f *registerFlow) createOrUpdateNode() {
 		// certificate renewal).
 		err := upsertAgent(f.database, f.driver, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, f.isNewNode, f.newNodePersistent)
 		if err != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error upserting agent: %v", err))
+			logs.Errorf("[REGISTER][DB] Error upserting agent: %v", err)
 		} else {
 			agentOK = true
 			if f.dec.Action == ReregPending {
@@ -362,9 +362,9 @@ func (f *registerFlow) createOrUpdateNode() {
 				// awaiting approval. The configuration is no longer served until an
 				// admin validates the re-registration.
 				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
-					logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting pending_reregistration state: %v", stateErr))
+					logs.Errorf("[REGISTER][DB] Error setting pending_reregistration state: %v", stateErr)
 				} else {
-					logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Persistent node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId))
+					logs.Infof("[REREGISTRATION] Persistent node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId)
 				}
 			}
 		}
@@ -384,9 +384,9 @@ func (f *registerFlow) applyPostRegistration() {
 	// forced into quarantine here (the monitor recomputes membership periodically).
 	if store.QuarantineEnabled(f.database) && f.agentOK && f.isNewNode && f.tempAgentId == "" && f.mergeTargetID == "" {
 		if qErr := store.SetAgentQuarantine(f.database, f.agentId, true); qErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting quarantine on new node: %v (agentId=%s)", qErr, f.agentId))
+			logs.Errorf("[REGISTER][DB] Error setting quarantine on new node: %v (agentId=%s)", qErr, f.agentId)
 		} else {
-			logs.WriteLogFile(fmt.Sprintf("[REGISTER][QUARANTINE] New node agent_id=%s has no tag and is quarantined", f.agentId))
+			logs.Warnf("[REGISTER][QUARANTINE] New node agent_id=%s has no tag and is quarantined", f.agentId)
 		}
 	}
 
@@ -399,7 +399,7 @@ func (f *registerFlow) applyPostRegistration() {
 	// certificate_rotation.go).
 	if f.agentOK && f.certDER != "" {
 		if _, derErr := f.database.Exec(`UPDATE agents SET certificate_der = ? WHERE agent_id = ?`, f.certDER, f.agentId); derErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error storing agent certificate DER: %v (agentId=%s)", derErr, f.agentId))
+			logs.Errorf("[REGISTER][DB] Error storing agent certificate DER: %v (agentId=%s)", derErr, f.agentId)
 		}
 	}
 }
@@ -422,7 +422,7 @@ func (f *registerFlow) linkConfigurations() {
 						// safe-name validator; an unsafe entry is skipped (logged),
 						// never written.
 						if !validNodeName(s) {
-							logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, s))
+							logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, s)
 							continue
 						}
 						extractedConfigNames = append(extractedConfigNames, s)
@@ -431,7 +431,7 @@ func (f *registerFlow) linkConfigurations() {
 			case string:
 				if vv != "" {
 					if !validNodeName(vv) {
-						logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, vv))
+						logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, vv)
 					} else {
 						extractedConfigNames = append(extractedConfigNames, vv)
 					}
@@ -440,7 +440,7 @@ func (f *registerFlow) linkConfigurations() {
 		}
 
 		if len(extractedConfigNames) == 0 {
-			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][DB] No ConfigurationNames provided, keeping existing links for agentId=%s", f.agentId))
+			logs.Infof("[REGISTER][DB] No ConfigurationNames provided, keeping existing links for agentId=%s", f.agentId)
 		} else {
 			// Only bump the config revision when the link set actually changes: a
 			// re-registration that sends the same ConfigurationNames rewrites the
@@ -488,7 +488,7 @@ func (f *registerFlow) linkConfigurations() {
 				return nil
 			})
 			if rewriteErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error rewriting configurations (rolled back): %v (agentId=%s)", rewriteErr, f.agentId))
+				logs.Errorf("[REGISTER][DB] Error rewriting configurations (rolled back): %v (agentId=%s)", rewriteErr, f.agentId)
 			}
 		}
 	}
@@ -507,7 +507,7 @@ func (f *registerFlow) linkConfigurations() {
 				return err
 			})
 			if assignErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][CONFIG] Failed to assign node configuration %s: %v", f.nodeName, assignErr))
+				logs.Errorf("[REGISTER][CONFIG] Failed to assign node configuration %s: %v", f.nodeName, assignErr)
 			}
 		}
 	}
@@ -532,11 +532,11 @@ func (f *registerFlow) auditAndRespond() {
 		if f.isNewNode {
 			_ = store.InsertAudit(f.database, f.driver, NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node enrollment: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType), f.ip)
-			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node enrolled: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType))
+			logs.Infof("[REGISTER][SUCCESS] Node enrolled: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType)
 		} else {
 			_ = store.InsertAudit(f.database, f.driver, NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node re-registration (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint), f.ip)
-			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node re-registered (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint))
+			logs.Infof("[REGISTER][SUCCESS] Node re-registered (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint)
 		}
 	}
 
@@ -755,12 +755,12 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 		if agentId != "" && !isValidGUID(agentId) {
 			details := fmt.Sprintf("AgentId is not a valid GUID (accepted, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
 			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
-			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
+			logs.Warnf("[REGISTER][VALIDATION] %s", details)
 		}
 		if strings.TrimSpace(nodeName) == "" {
 			details := fmt.Sprintf("NodeName is empty/whitespace (accepted, lax validation): agent_id=%s", agentId)
 			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
-			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
+			logs.Warnf("[REGISTER][VALIDATION] %s", details)
 		}
 		if nodeName != "" && !validNodeName(nodeName) {
 			// SEC2/F5 (R7): the name is accepted (lax) but marked unsafe, so it is
@@ -768,7 +768,7 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 			// observational audit records it.
 			details := fmt.Sprintf("NodeName is not a safe name (accepted, not compiled, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
 			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
-			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
+			logs.Warnf("[REGISTER][VALIDATION] %s", details)
 		}
 		return false, ""
 	}

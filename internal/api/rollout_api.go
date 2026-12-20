@@ -33,7 +33,7 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 		admin := auth.IsAdmin(r, database)
 		groups, err := s.ListGroups()
 		if err != nil {
-			logs.WriteLogFile("RolloutOverviewHandler: DB query error: " + err.Error())
+			logs.Errorf("RolloutOverviewHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -171,7 +171,7 @@ func RolloutGateEventsHandler(s *store.RolloutStore) http.HandlerFunc {
 		}
 		events, err := s.ListGroupGateEvents(id, limit)
 		if err != nil {
-			logs.WriteLogFile("RolloutGateEventsHandler: DB query error: " + err.Error())
+			logs.Errorf("RolloutGateEventsHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -314,7 +314,7 @@ func RolloutPolicyHandler(s *store.RolloutStore) http.HandlerFunc {
 		}
 		policy, err := s.GetRolloutPolicy(id)
 		if err != nil {
-			logs.WriteLogFile("RolloutPolicyHandler: DB query error: " + err.Error())
+			logs.Errorf("RolloutPolicyHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
@@ -362,7 +362,7 @@ func RolloutDependenciesHandler(s *store.RolloutStore) http.HandlerFunc {
 		}
 		deps, err := s.ListGroupDependencies(id)
 		if err != nil {
-			logs.WriteLogFile("RolloutDependenciesHandler: DB query error: " + err.Error())
+			logs.Errorf("RolloutDependenciesHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}

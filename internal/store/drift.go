@@ -168,9 +168,9 @@ func ApplyDriftTx(tx *sql.Tx, in DriftInput) error {
 	// pathological configuration) is truncated so a single report cannot create
 	// an unbounded number of drift rows in one transaction.
 	if in.MaxResources > 0 && len(resources) > in.MaxResources {
-		logs.WriteLogFile(fmt.Sprintf(
-			"WARN [DRIFT] Report %d for agent %s carries %d resource(s); capping drift recording at %d (drift_max_resources_per_report). Increase the cap if this is a legitimate large configuration.",
-			in.ReportID, in.AgentID, len(resources), in.MaxResources))
+		logs.Warnf(
+			"[DRIFT] Report %d for agent %s carries %d resource(s); capping drift recording at %d (drift_max_resources_per_report). Increase the cap if this is a legitimate large configuration.",
+			in.ReportID, in.AgentID, len(resources), in.MaxResources)
 		resources = resources[:in.MaxResources]
 	}
 	now := formatDBTime(in.Now.UTC())

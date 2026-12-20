@@ -43,7 +43,7 @@ func auditNodeIdentityOverwrite(database *sql.DB, driver, agentId, nodeName, old
 		nodeName, agentId, oldThumb, newThumb, regType,
 	)
 	_ = store.InsertAuditBeforeAfter(database, driver, NodeActor(agentId), "agent.overwrite", "agent", details, oldThumb, newThumb, ip)
-	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] %s", details))
+	logs.Infof("[IDENTITY] %s", details)
 }
 
 // auditNodeNameCollision records a name collision: a node_name is claimed by a
@@ -55,7 +55,7 @@ func auditNodeNameCollision(database *sql.DB, driver, agentId, nodeName, existin
 		nodeName, existingAgentId, existingThumb, agentId, newThumb,
 	)
 	_ = store.InsertAudit(database, driver, NodeActor(agentId), "agent.collision", "agent", details, ip)
-	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] ALERT %s", details))
+	logs.Warnf("[IDENTITY] %s", details)
 }
 
 // AuditAgentIdentityMerge records the identity merge of an ephemeral node: an
@@ -69,7 +69,7 @@ func AuditAgentIdentityMerge(database *sql.DB, driver, oldAgentID, newAgentID, n
 		nodeName, oldAgentID, newAgentID, newThumb,
 	)
 	_ = store.InsertAudit(database, driver, NodeActor(newAgentID), "agent.identity_merge", "agent", details, ip)
-	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] %s", details))
+	logs.Infof("[IDENTITY] %s", details)
 }
 
 // DetectAndAuditIdentityChange analyzes the incoming registration and records

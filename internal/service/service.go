@@ -5,8 +5,8 @@ import (
 )
 
 // WriteServiceLog writes a message to a log file next to the binary
-func WriteServiceLog(message string) error {
-	return logs.WriteLogFile(message)
+func WriteServiceLog(message string) {
+	logs.Infof("%s", message)
 }
 
 // ServiceName is the Windows SCM service name registered by the executable.

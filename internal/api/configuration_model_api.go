@@ -75,7 +75,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			newName = name + "-" + safeDate
 			_, errUpdate := dbConn.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", newName, existingId)
 			if errUpdate != nil {
-				logs.WriteLogFile("[ERROR] Error updating configuration_model versioning: " + errUpdate.Error())
+				logs.Errorf("Error updating configuration_model versioning: %s", errUpdate.Error())
 				w.WriteHeader(http.StatusInternalServerError)
 				w.Write([]byte("Versioning error"))
 				return
@@ -122,7 +122,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			if previousID != nil {
 				_, _ = dbConn.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", name, *previousID)
 			}
-			logs.WriteLogFile("[ERROR] Error creating configuration_model: " + err.Error())
+			logs.Errorf("Error creating configuration_model: %s", err.Error())
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("Creation error"))
 			return
@@ -139,11 +139,10 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		var res sql.Result
 		res, err = dbConn.Exec("UPDATE agents SET state = 'pending_apply' WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')", name)
 		if err != nil {
-			logs.WriteLogFile("[ERROR] Error updating agents pending_apply: " + err.Error())
+			logs.Errorf("Error updating agents pending_apply: %s", err.Error())
 		} else {
 			n, _ := res.RowsAffected()
-			msg := fmt.Sprintf("[INFO] New configuration uploaded, impacted nodes: %d", n)
-			logs.WriteLogFile(msg)
+			logs.Infof("New configuration uploaded, impacted nodes: %d", n)
 		}
 		w.WriteHeader(http.StatusCreated)
 	}

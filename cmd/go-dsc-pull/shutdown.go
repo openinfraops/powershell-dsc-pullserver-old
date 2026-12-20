@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"time"
 
@@ -26,18 +25,18 @@ func shutdownServers(ctx context.Context, srvErr <-chan error, servers ...*http.
 	case <-ctx.Done():
 		runErr = nil
 	case err := <-srvErr:
-		logs.WriteLogFile(fmt.Sprintf("ERROR [SERVER] A listener failed, shutting down: %v", err))
+		logs.Errorf("[SERVER] A listener failed, shutting down: %v", err)
 		runErr = err
 	}
 	// Signals to consumers (GET /health) that the process is stopping: during the
 	// graceful shutdown window, workers.alive becomes false.
 	monitor.SetShutdown()
-	logs.WriteLogFile("INFO [SHUTDOWN] Shutdown requested, closing HTTP servers ...")
+	logs.Infof("[SHUTDOWN] Shutdown requested, closing HTTP servers ...")
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer shutdownCancel()
 	for _, srv := range servers {
 		_ = srv.Shutdown(shutdownCtx)
 	}
-	logs.WriteLogFile("INFO [SHUTDOWN] HTTP servers stopped cleanly.")
+	logs.Infof("[SHUTDOWN] HTTP servers stopped cleanly.")
 	return runErr
 }

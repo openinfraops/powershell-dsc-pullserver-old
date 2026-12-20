@@ -81,12 +81,12 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		if err != nil {
 			slog.Error(fmt.Sprintf("[API][DB] Error inserting agent: %v", err))
-			_ = logs.WriteLogFile(fmt.Sprintf("ERROR [API][PRE-ENROLL] Error inserting agent: %v (NodeName=%s)", err, req.NodeName))
+			logs.Errorf("[API][PRE-ENROLL] Error inserting agent: %v (NodeName=%s)", err, req.NodeName)
 			http.Error(w, "DB insert error", http.StatusInternalServerError)
 			return
 		}
 
-		_ = logs.WriteLogFile(fmt.Sprintf("INFO [API][PRE-ENROLL] Agent pre-enrolled: NodeName=%s, AgentId=%s", req.NodeName, tempAgentId))
+		logs.Infof("[API][PRE-ENROLL] Agent pre-enrolled: NodeName=%s, AgentId=%s", req.NodeName, tempAgentId)
 
 		// Applies the tags supplied at pre-enrollment (the initial compile needs them).
 		for _, tag := range req.Tags {
@@ -94,7 +94,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 				continue
 			}
 			if err := store.SetAgentTag(database, config.Current.Database.Driver, tempAgentId, tag.Key, tag.Value); err != nil {
-				_ = logs.WriteLogFile(fmt.Sprintf("ERROR [API][PRE-ENROLL] Error applying tag %s=%s: %v", tag.Key, tag.Value, err))
+				logs.Errorf("[API][PRE-ENROLL] Error applying tag %s=%s: %v", tag.Key, tag.Value, err)
 			}
 		}
 

@@ -23,7 +23,7 @@ func DriftEventsListHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		events, err := store.ListDriftEvents(dbConn, f)
 		if err != nil {
-			logs.WriteLogFile("DriftEventsListHandler: DB query error: " + err.Error())
+			logs.Errorf("DriftEventsListHandler: DB query error: %s", err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}

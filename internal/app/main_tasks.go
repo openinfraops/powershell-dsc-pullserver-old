@@ -96,10 +96,10 @@ func reportCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	interval := intervalFromMins(cfg.ReportCleanupIntervalMins, 1440)
 	retentionDays := cfg.ReportRetentionDays
 	if enabled && retentionDays <= 0 {
-		logs.WriteLogFile("WARN [REPORT CLEANUP] Disabled: report_retention_days must be > 0")
+		logs.Warnf("[REPORT CLEANUP] Disabled: report_retention_days must be > 0")
 		enabled = false
 	} else if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [REPORT CLEANUP] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute))
+		logs.Infof("[REPORT CLEANUP] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskReportCleanup,
@@ -109,15 +109,15 @@ func reportCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			deleted, err := store.CleanupOldReports(dbConn, driver, retentionDays)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [REPORT CLEANUP] %v", err))
+				logs.Errorf("[REPORT CLEANUP] %v", err)
 				return "", err
 			}
 			occPurged, occErr := store.PurgeErrorOccurrences(dbConn, driver, retentionDays)
 			if occErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("WARN [REPORT CLEANUP] Error purging error occurrences: %v", occErr))
+				logs.Warnf("[REPORT CLEANUP] Error purging error occurrences: %v", occErr)
 			}
 			msg := fmt.Sprintf("Deleted %d old report(s), %d stale error occurrence(s)", deleted, occPurged)
-			logs.WriteLogFile(fmt.Sprintf("INFO [REPORT CLEANUP] %s", msg))
+			logs.Infof("[REPORT CLEANUP] %s", msg)
 			return msg, nil
 		},
 	}
@@ -130,10 +130,10 @@ func agentPurgeTask(cfg config.HTTPConfig) service.ScheduledTask {
 	interval := intervalFromMins(cfg.AgentPurgeIntervalMins, 1440)
 	retentionDays := cfg.AgentPurgeRetentionDays
 	if enabled && retentionDays <= 0 {
-		logs.WriteLogFile("WARN [AGENT PURGE] Disabled: agent_purge_retention_days must be > 0")
+		logs.Warnf("[AGENT PURGE] Disabled: agent_purge_retention_days must be > 0")
 		enabled = false
 	} else if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [AGENT PURGE] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute))
+		logs.Infof("[AGENT PURGE] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskAgentPurge,
@@ -143,15 +143,15 @@ func agentPurgeTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			purged, err := store.PurgeDeletedAgents(dbConn, driver, retentionDays)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [AGENT PURGE] %v", err))
+				logs.Errorf("[AGENT PURGE] %v", err)
 				return "", err
 			}
 			occPurged, occErr := store.PurgeEphemeralErrorOccurrences(dbConn)
 			if occErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("WARN [AGENT PURGE] Error purging ephemeral error occurrences: %v", occErr))
+				logs.Warnf("[AGENT PURGE] Error purging ephemeral error occurrences: %v", occErr)
 			}
 			msg := fmt.Sprintf("Purged %d trashed agent(s), %d ephemeral error occurrence(s)", purged, occPurged)
-			logs.WriteLogFile(fmt.Sprintf("INFO [AGENT PURGE] %s", msg))
+			logs.Infof("[AGENT PURGE] %s", msg)
 			return msg, nil
 		},
 	}
@@ -164,10 +164,10 @@ func configurationVersionCleanupTask(cfg config.HTTPConfig) service.ScheduledTas
 	interval := intervalFromMins(cfg.ConfigurationVersionCleanupIntervalMins, 1440)
 	maxKeep := cfg.ConfigurationVersionMaxKeep
 	if enabled && maxKeep < 1 {
-		logs.WriteLogFile("WARN [CONFIG VERSION CLEANUP] Disabled: configuration_version_max_keep must be >= 1")
+		logs.Warnf("[CONFIG VERSION CLEANUP] Disabled: configuration_version_max_keep must be >= 1")
 		enabled = false
 	} else if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [CONFIG VERSION CLEANUP] Enabled: max_keep=%d version(s), interval=%d minute(s)", maxKeep, interval/time.Minute))
+		logs.Infof("[CONFIG VERSION CLEANUP] Enabled: max_keep=%d version(s), interval=%d minute(s)", maxKeep, interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskConfigurationVersionCleanup,
@@ -177,11 +177,11 @@ func configurationVersionCleanupTask(cfg config.HTTPConfig) service.ScheduledTas
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			pruned, err := store.PruneOldConfigurationVersions(dbConn, maxKeep)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIG VERSION CLEANUP] %v", err))
+				logs.Errorf("[CONFIG VERSION CLEANUP] %v", err)
 				return "", err
 			}
 			msg := fmt.Sprintf("Pruned %d old configuration version(s)", pruned)
-			logs.WriteLogFile(fmt.Sprintf("INFO [CONFIG VERSION CLEANUP] %s", msg))
+			logs.Infof("[CONFIG VERSION CLEANUP] %s", msg)
 			return msg, nil
 		},
 	}
@@ -196,10 +196,10 @@ func ephemeralNodeCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	interval := intervalFromMins(cfg.EphemeralNodeCleanupIntervalMins, 1440)
 	inactiveDays := cfg.EphemeralNodeInactiveDays
 	if enabled && inactiveDays <= 0 {
-		logs.WriteLogFile("WARN [EPHEMERAL NODE CLEANUP] Disabled: ephemeral_node_inactive_days must be > 0")
+		logs.Warnf("[EPHEMERAL NODE CLEANUP] Disabled: ephemeral_node_inactive_days must be > 0")
 		enabled = false
 	} else if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [EPHEMERAL NODE CLEANUP] Enabled: inactive=%d day(s), interval=%d minute(s)", inactiveDays, interval/time.Minute))
+		logs.Infof("[EPHEMERAL NODE CLEANUP] Enabled: inactive=%d day(s), interval=%d minute(s)", inactiveDays, interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskEphemeralNodeCleanup,
@@ -209,11 +209,11 @@ func ephemeralNodeCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			trashed, err := store.TrashInactiveEphemeralNodes(dbConn, driver, inactiveDays)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [EPHEMERAL NODE CLEANUP] %v", err))
+				logs.Errorf("[EPHEMERAL NODE CLEANUP] %v", err)
 				return "", err
 			}
 			msg := fmt.Sprintf("Trashed %d inactive ephemeral node(s)", trashed)
-			logs.WriteLogFile(fmt.Sprintf("INFO [EPHEMERAL NODE CLEANUP] %s", msg))
+			logs.Infof("[EPHEMERAL NODE CLEANUP] %s", msg)
 			return msg, nil
 		},
 	}
@@ -251,7 +251,7 @@ func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 		detParams.GracePeriod = time.Duration(cfg.ErrorDetectionGraceMinutes) * time.Minute
 	}
 	if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [ERROR DETECTION] Enabled: interval=%d minute(s), spike=%d node(s)/%d%%, new=%dh, deploy=%dm", interval/time.Minute, detParams.SpikeMinNodes, int(detParams.SpikePercent), cfg.ErrorNewWindowHours, cfg.ErrorDeploymentWindowMins))
+		logs.Infof("[ERROR DETECTION] Enabled: interval=%d minute(s), spike=%d node(s)/%d%%, new=%dh, deploy=%dm", interval/time.Minute, detParams.SpikeMinNodes, int(detParams.SpikePercent), cfg.ErrorNewWindowHours, cfg.ErrorDeploymentWindowMins)
 	}
 	return service.ScheduledTask{
 		Key:         taskErrorDetection,
@@ -261,14 +261,14 @@ func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			results, err := store.RunErrorDetection(dbConn, detParams)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [ERROR DETECTION] %v", err))
+				logs.Errorf("[ERROR DETECTION] %v", err)
 				return "", err
 			}
 			alerted := 0
 			for _, r := range results {
 				if r.Alerted {
 					alerted++
-					logs.WriteLogFile("ALERT [ERROR DETECTION] " + r.Message)
+					logs.Warnf("[ERROR DETECTION] %s", r.Message)
 				}
 			}
 
@@ -279,14 +279,14 @@ func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 			if archiveDays := cfg.ErrorArchiveResolvedAfterDays; archiveDays > 0 {
 				archived, err = store.ArchiveResolvedErrorGroups(dbConn, driver, archiveDays, time.Now())
 				if err != nil {
-					logs.WriteLogFile(fmt.Sprintf("ERROR [ERROR DETECTION] auto-archive: %v", err))
+					logs.Errorf("[ERROR DETECTION] auto-archive: %v", err)
 				} else if archived > 0 {
-					logs.WriteLogFile(fmt.Sprintf("INFO [ERROR DETECTION] Archived %d resolved error group(s) idle > %d day(s)", archived, archiveDays))
+					logs.Infof("[ERROR DETECTION] Archived %d resolved error group(s) idle > %d day(s)", archived, archiveDays)
 				}
 			}
 
 			msg := fmt.Sprintf("Evaluated error groups: %d alert(s), %d archived", alerted, archived)
-			logs.WriteLogFile(fmt.Sprintf("INFO [ERROR DETECTION] %s", msg))
+			logs.Infof("[ERROR DETECTION] %s", msg)
 			return msg, nil
 		},
 	}
@@ -316,7 +316,7 @@ func driftDetectionTask(dbConn *sql.DB, cfg config.HTTPConfig) service.Scheduled
 		Threshold: dcfg.Threshold,
 	}
 	if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [DRIFT DETECTION] Enabled: interval=%d minute(s), threshold=%d, period=%dh, repeat=%dm", interval/time.Minute, detParams.Threshold, int(detParams.Period/time.Hour), int(detParams.Repeat/time.Minute)))
+		logs.Infof("[DRIFT DETECTION] Enabled: interval=%d minute(s), threshold=%d, period=%dh, repeat=%dm", interval/time.Minute, detParams.Threshold, int(detParams.Period/time.Hour), int(detParams.Repeat/time.Minute))
 	}
 	return service.ScheduledTask{
 		Key:         taskDriftDetection,
@@ -326,15 +326,15 @@ func driftDetectionTask(dbConn *sql.DB, cfg config.HTTPConfig) service.Scheduled
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			events, err := store.RunDriftDetection(dbConn, detParams)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [DRIFT DETECTION] %v", err))
+				logs.Errorf("[DRIFT DETECTION] %v", err)
 				return "", err
 			}
 			alerted := len(events)
 			for _, e := range events {
-				logs.WriteLogFile(fmt.Sprintf("ALERT [DRIFT DETECTION] node=%s resource=%s type=%s transitions=%d", e.NodeName, e.ResourceID, e.DriftType, e.TransitionCount))
+				logs.Warnf("[DRIFT DETECTION] node=%s resource=%s type=%s transitions=%d", e.NodeName, e.ResourceID, e.DriftType, e.TransitionCount)
 			}
 			msg := fmt.Sprintf("Evaluated drift events: %d open (alert repeat window)", alerted)
-			logs.WriteLogFile(fmt.Sprintf("INFO [DRIFT DETECTION] %s", msg))
+			logs.Infof("[DRIFT DETECTION] %s", msg)
 			return msg, nil
 		},
 	}
@@ -360,10 +360,10 @@ func rolloutMonitorTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			msg, err := store.RunRolloutMonitor(dbConn, driver)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [ROLLOUT MONITOR] %v", err))
+				logs.Errorf("[ROLLOUT MONITOR] %v", err)
 				return "", err
 			}
-			logs.WriteLogFile(fmt.Sprintf("INFO [ROLLOUT MONITOR] %s", msg))
+			logs.Infof("[ROLLOUT MONITOR] %s", msg)
 			return msg, nil
 		},
 	}
@@ -377,10 +377,10 @@ func driftRetentionTask(cfg config.HTTPConfig) service.ScheduledTask {
 	interval := intervalFromMins(cfg.DriftRetentionIntervalMins, 1440)
 	retentionDays := cfg.DriftRetentionDays
 	if enabled && retentionDays <= 0 {
-		logs.WriteLogFile("WARN [DRIFT RETENTION] Disabled: drift_retention_days must be > 0")
+		logs.Warnf("[DRIFT RETENTION] Disabled: drift_retention_days must be > 0")
 		enabled = false
 	} else if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [DRIFT RETENTION] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute))
+		logs.Infof("[DRIFT RETENTION] Enabled: retention=%d day(s), interval=%d minute(s)", retentionDays, interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskDriftRetention,
@@ -390,11 +390,11 @@ func driftRetentionTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			deleted, err := store.PurgeOldDriftEvents(dbConn, driver, retentionDays)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [DRIFT RETENTION] %v", err))
+				logs.Errorf("[DRIFT RETENTION] %v", err)
 				return "", err
 			}
 			msg := fmt.Sprintf("Deleted %d resolved drift event(s)", deleted)
-			logs.WriteLogFile(fmt.Sprintf("INFO [DRIFT RETENTION] %s", msg))
+			logs.Infof("[DRIFT RETENTION] %s", msg)
 			return msg, nil
 		},
 	}
@@ -405,7 +405,7 @@ func releaseCheckTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableReleaseCheck
 	interval := intervalFromMins(cfg.ReleaseCheckIntervalMins, 1440)
 	if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [RELEASE CHECK] Enabled: interval=%d minute(s)", interval/time.Minute))
+		logs.Infof("[RELEASE CHECK] Enabled: interval=%d minute(s)", interval/time.Minute)
 	}
 	return service.ScheduledTask{
 		Key:         taskReleaseCheck,
@@ -415,20 +415,20 @@ func releaseCheckTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			result, err := service.CheckLatestRelease(buildinfo.Version)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] %v", err))
+				logs.Warnf("[RELEASE CHECK] %v", err)
 				if persistErr := store.PersistReleaseCheckFailure(dbConn, driver); persistErr != nil {
-					logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] Failed to persist failure: %v", persistErr))
+					logs.Warnf("[RELEASE CHECK] Failed to persist failure: %v", persistErr)
 				}
 				return "", err
 			}
 			if persistErr := store.PersistReleaseCheckSuccess(dbConn, driver, result.LatestRelease, result.LatestReleaseURL, result.UpdateAvailable); persistErr != nil {
-				logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] Failed to persist result: %v", persistErr))
+				logs.Warnf("[RELEASE CHECK] Failed to persist result: %v", persistErr)
 			}
 			if result.UpdateAvailable {
-				logs.WriteLogFile(fmt.Sprintf("INFO [RELEASE CHECK] Update available: current=%s latest=%s", result.CurrentVersion, result.LatestRelease))
+				logs.Infof("[RELEASE CHECK] Update available: current=%s latest=%s", result.CurrentVersion, result.LatestRelease)
 				return fmt.Sprintf("Update available: %s", result.LatestRelease), nil
 			}
-			logs.WriteLogFile(fmt.Sprintf("INFO [RELEASE CHECK] Up to date: current=%s", result.CurrentVersion))
+			logs.Infof("[RELEASE CHECK] Up to date: current=%s", result.CurrentVersion)
 			return "Already up to date", nil
 		},
 	}
@@ -447,9 +447,9 @@ func indexMaintenanceTask(cfg config.HTTPConfig) service.ScheduledTask {
 		if vacuum {
 			mode = "optimize+reindex+vacuum"
 		}
-		logs.WriteLogFile(fmt.Sprintf("INFO [INDEX MAINTENANCE] Enabled: interval=%d minute(s), mode=%s", interval/time.Minute, mode))
+		logs.Infof("[INDEX MAINTENANCE] Enabled: interval=%d minute(s), mode=%s", interval/time.Minute, mode)
 	} else {
-		logs.WriteLogFile("INFO [INDEX MAINTENANCE] Disabled (opt-in, use index_maintenance_vacuum for SQLite VACUUM)")
+		logs.Infof("[INDEX MAINTENANCE] Disabled (opt-in, use index_maintenance_vacuum for SQLite VACUUM)")
 	}
 	return service.ScheduledTask{
 		Key:         taskIndexMaintenance,
@@ -459,10 +459,10 @@ func indexMaintenanceTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			message, err := store.RunIndexMaintenance(dbConn, driver, vacuum)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [INDEX MAINTENANCE] %v", err))
+				logs.Errorf("[INDEX MAINTENANCE] %v", err)
 				return "", err
 			}
-			logs.WriteLogFile(fmt.Sprintf("INFO [INDEX MAINTENANCE] %s", message))
+			logs.Infof("[INDEX MAINTENANCE] %s", message)
 			return message, nil
 		},
 	}
@@ -472,7 +472,7 @@ func indexMaintenanceTask(cfg config.HTTPConfig) service.ScheduledTask {
 func logCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableLogRotation
 	if enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [LOG ROTATION] Enabled: maintenance interval=%s", logMaintenanceInterval))
+		logs.Infof("[LOG ROTATION] Enabled: maintenance interval=%s", logMaintenanceInterval)
 	}
 	return service.ScheduledTask{
 		Key:         taskLogCleanup,
@@ -482,11 +482,11 @@ func logCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			deleted, err := logs.RunLogBackupCleanupNow()
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [LOG ROTATION] %v", err))
+				logs.Errorf("[LOG ROTATION] %v", err)
 				return "", err
 			}
 			msg := fmt.Sprintf("Deleted %d backup(s)", deleted)
-			logs.WriteLogFile(fmt.Sprintf("INFO [LOG ROTATION] %s", msg))
+			logs.Infof("[LOG ROTATION] %s", msg)
 			return msg, nil
 		},
 	}
@@ -509,9 +509,9 @@ func configurationRepoSyncTask(repoSettings store.ConfigurationRepoSettings) ser
 		SecretCertificateThumbprint: config.SecretCertThumbprint(),
 	}
 	if repoSettings.Enabled {
-		logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Enabled: interval=%d minute(s)", interval/time.Minute))
+		logs.Infof("[CONFIGURATION REPO] Enabled: interval=%d minute(s)", interval/time.Minute)
 	} else {
-		logs.WriteLogFile("INFO [CONFIGURATION REPO] Synchronization disabled")
+		logs.Infof("[CONFIGURATION REPO] Synchronization disabled")
 	}
 	return service.ScheduledTask{
 		Key:         taskConfigurationRepoSync,
@@ -539,7 +539,7 @@ func configurationRepoSyncTask(repoSettings store.ConfigurationRepoSettings) ser
 			}
 			changed, err := service.RunConfigurationRepoSync(runConfig, process)
 			if err != nil {
-				logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] %v", err))
+				logs.Errorf("[CONFIGURATION REPO] %v", err)
 				return "", err
 			}
 			return fmt.Sprintf("Updated configurations: %d", changed), nil

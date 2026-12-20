@@ -66,7 +66,7 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		driver := config.Current.Database.Driver
 		if err := store.SetAgentMaintenance(database, driver, agentId, req.Maintenance, req.Reason); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [API][MAINTENANCE] Error setting maintenance on %s: %v", agentId, err))
+			logs.Errorf("[API][MAINTENANCE] Error setting maintenance on %s: %v", agentId, err)
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}

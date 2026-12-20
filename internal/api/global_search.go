@@ -91,7 +91,7 @@ func GlobalSearchHandler(dbConn *sql.DB) http.HandlerFunc {
 		 ORDER BY COALESCE(node_name, '')
 		 `+limitClause, pattern, pattern, pattern, maxSearchResults)
 		if err != nil {
-			logs.WriteLogFile("WARN [SEARCH] agents query: " + err.Error())
+			logs.Warnf("[SEARCH] agents query: %s", err.Error())
 		} else {
 			defer agentRows.Close()
 			for agentRows.Next() {
@@ -111,7 +111,7 @@ func GlobalSearchHandler(dbConn *sql.DB) http.HandlerFunc {
 		 ORDER BY name
 		 `+limitClause, pattern, pattern, maxSearchResults)
 		if err != nil {
-			logs.WriteLogFile("WARN [SEARCH] configurations query: " + err.Error())
+			logs.Warnf("[SEARCH] configurations query: %s", err.Error())
 		} else {
 			defer configRows.Close()
 			for configRows.Next() {
@@ -127,7 +127,7 @@ func GlobalSearchHandler(dbConn *sql.DB) http.HandlerFunc {
 			`SELECT id, name, COALESCE(version, '') FROM modules WHERE name LIKE ? ORDER BY name `+limitClause,
 			pattern, maxSearchResults)
 		if err != nil {
-			logs.WriteLogFile("WARN [SEARCH] modules query: " + err.Error())
+			logs.Warnf("[SEARCH] modules query: %s", err.Error())
 		} else {
 			defer moduleRows.Close()
 			for moduleRows.Next() {

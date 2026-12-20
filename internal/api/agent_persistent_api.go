@@ -55,7 +55,7 @@ func SetAgentPersistentHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		driver := config.Current.Database.Driver
 		if err := store.SetAgentPersistent(database, driver, agentId, req.Persistent); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [API][PERSISTENT] Error setting persistent on %s: %v", agentId, err))
+			logs.Errorf("[API][PERSISTENT] Error setting persistent on %s: %v", agentId, err)
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
@@ -111,12 +111,12 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Switches back to the normal processing state; the configuration will be
 		// recalculated and served again.
 		if err := store.SetAgentState(database, driver, agentId, "pending_apply"); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [API][APPROVE-REREG] Error clearing pending_reregistration on %s: %v", agentId, err))
+			logs.Errorf("[API][APPROVE-REREG] Error clearing pending_reregistration on %s: %v", agentId, err)
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
 		if _, err := database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [API][APPROVE-REREG] Error marking needs_recompile on %s: %v", agentId, err))
+			logs.Errorf("[API][APPROVE-REREG] Error marking needs_recompile on %s: %v", agentId, err)
 		}
 		_ = store.CloseAgentReregistrationWindow(database, driver, agentId)
 
@@ -201,7 +201,7 @@ func SetReregistrationWindowHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		driver := config.Current.Database.Driver
 		if err := store.OpenAgentReregistrationWindow(database, driver, agentId, until); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("ERROR [API][REREG-WINDOW] Error opening window on %s: %v", agentId, err))
+			logs.Errorf("[API][REREG-WINDOW] Error opening window on %s: %v", agentId, err)
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
