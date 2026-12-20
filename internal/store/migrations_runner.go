@@ -26,6 +26,12 @@ type Migration struct {
 	// database created by the old schema+ensure code. The runner's compatibility
 	// step stamps such a migration for a legacy database instead of re-running it.
 	Baseline bool
+	// Preflight runs in Go immediately before a migration's SQL is applied (only
+	// when the migration is pending, i.e. not yet recorded as applied). It lets a
+	// migration inspect/canonicalise data that the SQL alone cannot safely handle:
+	// a return error refuses the migration and leaves the database untouched. See
+	// preflightAgentIDCanonicalisation for migration 0002.
+	Preflight func(database *sql.DB, drv string) error
 }
 
 // migrationSQL is a resolved migration whose SQL text has been loaded from the
@@ -56,7 +62,7 @@ func loadMigrations(drv string) ([]migrationSQL, error) {
 func migrationList() []Migration {
 	return []Migration{
 		{Version: 1, Name: "initial", Baseline: true},
-		{Version: 2, Name: "v2_0_0"},
+		{Version: 2, Name: "v2_0_0", Preflight: preflightAgentIDCanonicalisation},
 	}
 }
 
@@ -260,6 +266,14 @@ func migrateSet(database *sql.DB, drv string, ms []migrationSQL) error {
 			continue
 		}
 
+		// A migration preflight runs before the SQL for a PENDING migration only,
+		// so a second migrate (or a later start-up) is a no-op: once applied, the
+		// migration is skipped above and the preflight is not re-run.
+		if m.Preflight != nil {
+			if err := m.Preflight(database, drv); err != nil {
+				return fmt.Errorf("preflight migration %04d_%s: %w", m.Version, m.Name, err)
+			}
+		}
 		if err := execMigration(database, drv, m.SQLText); err != nil {
 			return fmt.Errorf("apply migration %04d_%s: %w", m.Version, m.Name, err)
 		}
