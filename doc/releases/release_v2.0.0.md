@@ -119,10 +119,21 @@ changing them will need a new major version:
 
 ### Logging (OPT4)
 
+- **`log/slog`**: every `log.Printf` call was migrated to a leveled
+  `slog.Debug/Info/Warn/Error` (115 calls across 22 files). The level is chosen
+  per line: failures → `error`, refusals/not-found/gated/quarantined/maintenance
+  → `warn`, `[DEBUG]`/per-poll init lines → `debug`, else `info`.
 - Leveled logging: `log_level` (`debug`/`info`/`warn`/`error`, default `info`) in
   `config.json` gates the output. The per-poll and per-config `GetDscAction`
   lines and the `[GETDSCACTION-ROUTE]`/`[MODULECONTENT]` access lines moved to
   `debug`, so a 5,000-node fleet no longer writes ~5 lines/second at `info`.
+- Output format: new `log_format` key (`"text"` (default) or `"json"`) in
+  `config.json` selects the line encoding; JSON emits one object per line
+  (`time`, `level`, `msg`) for a log collector or SIEM.
+- The existing syslog sink still gets every record, now with the explicit slog
+  level mapped to the RFC 5424 severity.
+- A secret-leak regression test asserts the DSC registration key and an API
+  token never appear in captured log output.
 
 ### Registration and SAML (FN3/FN1/SEC4)
 

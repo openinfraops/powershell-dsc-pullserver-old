@@ -18,6 +18,21 @@ everything.
 > The service account needs **write** access to the installation directory to
 > create/rotate these files (see [Installation](installation.md)).
 
+## Level and format (OPT4/F25)
+
+Logging is built on `log/slog`. Two `config.json` keys under `dsc_pullserver`
+control it:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `log_level` | `"info"` | Minimum severity written: `"debug"`, `"info"` (default), `"warn"` or `"error"`. `debug` restores the hot per-poll/per-config `GetDscAction` lines and the `[GETDSCACTION-ROUTE]`/`[MODULECONTENT]` access lines (about 5/s at 5,000 nodes) that are otherwise quiet. |
+| `log_format` | `"text"` | Encoding of each line: `"text"` (human-readable, the default) or `"json"` (one JSON object per line — `time`, `level`, `msg`, and any `attrs` — for a log collector or SIEM). |
+
+The level is applied uniformly across the combined log, the per-category files
+and the optional syslog output. The message text retains its `[MARKER]` prefix,
+so the per-category routing and the existing tooling that greps for markers
+keep working unchanged.
+
 ## Error log
 
 The `dsc-pull-server-error.log` file is a **diagnostic** file that mirrors every

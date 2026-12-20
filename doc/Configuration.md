@@ -58,6 +58,8 @@ This page describes all configuration options available in `config.json` for the
 | log_rotate_max_backups     | int     | Number of rotated log backups to keep               | `5`                    |
 | log_rotate_max_age_days    | int     | Delete rotated log backups older than this age       | `30`                   |
 | disable_category_logs      | bool    | Disable per-category log files (in addition to the combined log) | `false`        |
+| log_level                  | string  | Minimum severity written to the log files: `"debug"`, `"info"` (default), `"warn"` or `"error"`. `debug` restores the hot per-poll/per-config lines (about 5/s at 5,000 nodes) that are otherwise quiet. | `"info"` |
+| log_format                 | string  | Encoding of each log line: `"text"` (default, human-readable) or `"json"` (one JSON object per line, for a log collector / SIEM). | `"text"` |
 | enable_configuration_repo_sync | bool | Enable the configuration repository sync (legacy)  | `false`                |
 | configuration_repo_url     | string  | Git repository URL (legacy, better set via UI)       | `""`                   |
 | configuration_repo_branch  | string  | Branch to sync (legacy)                             | `"main"`               |
@@ -190,6 +192,8 @@ The Git-backed **configuration repository** settings are **stored in the databas
     "log_rotate_max_backups": 5,
     "log_rotate_max_age_days": 30,
     "disable_category_logs": false,
+    "log_level": "info",
+    "log_format": "text",
     "report_retention_days": 90,
     "report_cleanup_interval_mins": 1440,
     "enable_index_maintenance": false,
