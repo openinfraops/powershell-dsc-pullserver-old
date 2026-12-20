@@ -92,46 +92,58 @@ func validMetricsToken(r *http.Request, expected string, dbConn *sql.DB) bool {
 	return false
 }
 
-// renderMetrics writes the Prometheus text exposition for the process.
-func renderMetrics(w http.ResponseWriter, dbConn *sql.DB) {
-	var b strings.Builder
+// metricsData holds the DB-backed values gathered for one /metrics scrape so the
+// exposition can be decomposed into per-family writers (F23: pure extraction, no
+// logic change).
+type metricsData struct {
+	totalNodes             int
+	states                 map[string]int
+	stalestAge             int64
+	tasks                  []internaldb.SchedulerTaskInfo
+	rebootPending          int
+	rebootLoop             int
+	rc                     internaldb.ReleaseCheckState
+	rolloutMetrics         internaldb.RolloutMetrics
+	errorGroupsByStatus    map[string]int
+	errorGroupsNewByStatus map[string]int
+	openGroupsByCategory   map[string]int
+}
+
+// gatherMetricsData reads every DB-backed metric value first, so dbUp reflects
+// whether the whole set of queries succeeded before any metric is emitted. This
+// avoids emitting a metric family twice if one query fails after another
+// succeeded.
+func gatherMetricsData(dbConn *sql.DB) (metricsData, bool) {
+	d := metricsData{}
 	dbUp := true
 
-	// Gather all DB-backed data first, so dbUp reflects whether the whole set of
-	// queries succeeded before any metric is emitted. This avoids emitting a
-	// metric family twice if one query fails after another succeeded.
-	totalNodes := 0
-	states := map[string]int{}
-	var stalestAge int64
 	if n, err := internaldb.CountAgents(dbConn); err == nil {
-		totalNodes = n
+		d.totalNodes = n
 	} else {
 		dbUp = false
 	}
 	if st, err := internaldb.AgentsByState(dbConn); err == nil {
-		states = st
+		d.states = st
 	} else {
 		dbUp = false
 	}
 	if age, err := internaldb.StalestLastReportAge(dbConn, time.Now()); err == nil {
-		stalestAge = age
+		d.stalestAge = age
 	} else {
 		dbUp = false
 	}
-	var tasks []internaldb.SchedulerTaskInfo
 	if t, err := internaldb.ListSchedulerTasks(dbConn); err == nil {
-		tasks = t
+		d.tasks = t
 	} else {
 		dbUp = false
 	}
-	var rebootPending, rebootLoop int
 	if n, err := internaldb.CountRebootPending(dbConn); err == nil {
-		rebootPending = n
+		d.rebootPending = n
 	} else {
 		dbUp = false
 	}
 	if n, err := internaldb.CountRebootLoop(dbConn); err == nil {
-		rebootLoop = n
+		d.rebootLoop = n
 	} else {
 		dbUp = false
 	}
@@ -139,188 +151,225 @@ func renderMetrics(w http.ResponseWriter, dbConn *sql.DB) {
 	if rcErr != nil {
 		dbUp = false
 	}
+	d.rc = rc
 	rolloutMetrics, rmErr := internaldb.GatherRolloutMetrics(dbConn)
 	if rmErr != nil {
 		dbUp = false
 	}
+	d.rolloutMetrics = rolloutMetrics
 
 	// Error group metrics (derived from error_groups / error_occurrences).
 	// Gathered here, before any emission, so a DB failure is reflected in
 	// dsc_db_up and no partial metric family is written.
-	errorGroupsByStatus := map[string]int{}
-	errorGroupsNewByStatus := map[string]int{}
+	d.errorGroupsByStatus = map[string]int{}
+	d.errorGroupsNewByStatus = map[string]int{}
 	// Always seed the "unknown" category so its sample (the generic / report
 	// noise) is present even when no open group currently belongs to it; this
 	// lets a Zabbix trigger subtract the noise without hitting an unsupported
 	// item. The label value "unknown" mirrors DefaultErrorCategory.
-	openGroupsByCategory := map[string]int{"unknown": 0}
-	{
-		statuses := []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved}
-		for _, st := range statuses {
-			if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st}); err == nil {
-				errorGroupsByStatus[st] = n
-			} else {
-				dbUp = false
-			}
-		}
-		since := time.Now().UTC().Add(-24 * time.Hour)
-		for _, st := range statuses {
-			if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st, Since: since}); err == nil {
-				errorGroupsNewByStatus[st] = n
-			} else {
-				dbUp = false
-			}
-		}
-		if groups, err := internaldb.ListErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: internaldb.ErrorGroupStatusOpen}); err == nil {
-			for _, g := range groups {
-				cat := strings.TrimSpace(g.Category)
-				if cat == "" {
-					cat = "unknown"
-				}
-				openGroupsByCategory[cat]++
-			}
+	d.openGroupsByCategory = map[string]int{"unknown": 0}
+	statuses := []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved}
+	for _, st := range statuses {
+		if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st}); err == nil {
+			d.errorGroupsByStatus[st] = n
 		} else {
 			dbUp = false
 		}
 	}
+	since := time.Now().UTC().Add(-24 * time.Hour)
+	for _, st := range statuses {
+		if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st, Since: since}); err == nil {
+			d.errorGroupsNewByStatus[st] = n
+		} else {
+			dbUp = false
+		}
+	}
+	if groups, err := internaldb.ListErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: internaldb.ErrorGroupStatusOpen}); err == nil {
+		for _, g := range groups {
+			cat := strings.TrimSpace(g.Category)
+			if cat == "" {
+				cat = "unknown"
+			}
+			d.openGroupsByCategory[cat]++
+		}
+	} else {
+		dbUp = false
+	}
+	return d, dbUp
+}
+
+// writeBuildInfo emits the dsc_build_info metric family.
+func writeBuildInfo(b *strings.Builder) {
+	writeMetricHeader(b, "dsc_build_info", "DSC Pull Server build information.", "gauge")
+	writeSample(b, "dsc_build_info", "version="+promEscape(buildinfo.Version), 1)
+}
+
+// writeDBMetrics emits the DB-backed metric families. It is only called when the
+// database is reachable; the dsc_db_up=1 gauge is written first.
+func writeDBMetrics(b *strings.Builder, d metricsData) {
+	writeMetricHeader(b, "dsc_db_up", "Whether the database is reachable (1=reachable, 0=not).", "gauge")
+	writeSample(b, "dsc_db_up", "", 1)
+
+	writeMetricHeader(b, "dsc_nodes", "Number of active (non-deleted) nodes.", "gauge")
+	writeSample(b, "dsc_nodes", "", float64(d.totalNodes))
+
+	writeMetricHeader(b, "dsc_nodes_by_state", "Number of nodes by compliance state.", "gauge")
+	for state, count := range d.states {
+		label := "unknown"
+		if strings.TrimSpace(state) != "" {
+			label = state
+		}
+		writeSample(b, "dsc_nodes_by_state", "state="+promEscape(label), float64(count))
+	}
+
+	writeMetricHeader(b, "dsc_last_report_age_seconds", "Age of the stalest node's last report, in seconds.", "gauge")
+	writeSample(b, "dsc_last_report_age_seconds", "", float64(d.stalestAge))
+
+	writeMetricHeader(b, "dsc_nodes_reboot_pending", "Number of active nodes currently pending a reboot.", "gauge")
+	writeSample(b, "dsc_nodes_reboot_pending", "", float64(d.rebootPending))
+	writeMetricHeader(b, "dsc_nodes_reboot_loop", "Number of active nodes flagged in a reboot loop.", "gauge")
+	writeSample(b, "dsc_nodes_reboot_loop", "", float64(d.rebootLoop))
+
+	// Scheduler task metrics.
+	writeMetricHeader(b, "dsc_scheduler_task_last_status", "Last status of each scheduled task.", "gauge")
+	writeMetricHeader(b, "dsc_scheduler_task_last_run_timestamp_seconds", "Last run start of each scheduled task (Unix seconds).", "gauge")
+	writeMetricHeader(b, "dsc_scheduler_task_next_run_timestamp_seconds", "Next scheduled run of each task (Unix seconds).", "gauge")
+	for _, t := range d.tasks {
+		writeSample(b, "dsc_scheduler_task_last_status",
+			fmt.Sprintf("task=%s,status=%s", promEscape(t.TaskName), promEscape(t.LastStatus)), 1)
+		if v, ok := parseDBTimestamp(t.LastRunAt); ok {
+			writeSample(b, "dsc_scheduler_task_last_run_timestamp_seconds", "task="+promEscape(t.TaskName), float64(v))
+		}
+		if v, ok := parseDBTimestamp(t.NextRunAt); ok {
+			writeSample(b, "dsc_scheduler_task_next_run_timestamp_seconds", "task="+promEscape(t.TaskName), float64(v))
+		}
+	}
+
+	// Release check metrics.
+	updateAvailable := 0
+	if d.rc.UpdateAvailable {
+		updateAvailable = 1
+	}
+	releaseOK := 0
+	if d.rc.ReleaseCheckOK {
+		releaseOK = 1
+	}
+	writeMetricHeader(b, "dsc_update_available", "Whether a newer release is available (1=yes).", "gauge")
+	writeSample(b, "dsc_update_available", "", float64(updateAvailable))
+	writeMetricHeader(b, "dsc_release_check_ok", "Whether the last release check succeeded (1=yes).", "gauge")
+	writeSample(b, "dsc_release_check_ok", "", float64(releaseOK))
+
+	// Progressive rollout metrics (deployment rings / gate).
+	rolloutEnabled := 0
+	if d.rolloutMetrics.Enabled {
+		rolloutEnabled = 1
+	}
+	writeMetricHeader(b, "dsc_rollout_enabled", "Whether the global deploy-by-group master switch is on (1=yes).", "gauge")
+	writeSample(b, "dsc_rollout_enabled", "", float64(rolloutEnabled))
+	writeMetricHeader(b, "dsc_rollout_gates", "Number of deployment rings by gate state.", "gauge")
+	gateStates := make([]string, 0, len(d.rolloutMetrics.GatesByState))
+	for st := range d.rolloutMetrics.GatesByState {
+		gateStates = append(gateStates, st)
+	}
+	sort.Strings(gateStates)
+	for _, st := range gateStates {
+		writeSample(b, "dsc_rollout_gates", "state="+promEscape(st), float64(d.rolloutMetrics.GatesByState[st]))
+	}
+	writeMetricHeader(b, "dsc_rollout_nodes_total", "Total active nodes across gated deployment rings.", "gauge")
+	writeSample(b, "dsc_rollout_nodes_total", "", float64(d.rolloutMetrics.NodesTotal))
+	writeMetricHeader(b, "dsc_rollout_nodes_validated", "Total nodes validated (applied and Success) across gated rings.", "gauge")
+	writeSample(b, "dsc_rollout_nodes_validated", "", float64(d.rolloutMetrics.NodesValidated))
+
+	// Error group metrics.
+	writeMetricHeader(b, "dsc_error_groups", "Number of distinct error groups by status.", "gauge")
+	for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
+		writeSample(b, "dsc_error_groups", "status="+promEscape(st), float64(d.errorGroupsByStatus[st]))
+	}
+
+	writeMetricHeader(b, "dsc_error_groups_new_24h", "Number of error groups first seen in the last 24 hours, by status.", "gauge")
+	for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
+		writeSample(b, "dsc_error_groups_new_24h", "status="+promEscape(st), float64(d.errorGroupsNewByStatus[st]))
+	}
+
+	writeMetricHeader(b, "dsc_error_groups_by_category", "Number of open error groups by category.", "gauge")
+	cats := make([]string, 0, len(d.openGroupsByCategory))
+	for cat := range d.openGroupsByCategory {
+		cats = append(cats, cat)
+	}
+	sort.Strings(cats)
+	for _, cat := range cats {
+		writeSample(b, "dsc_error_groups_by_category", "category="+promEscape(cat), float64(d.openGroupsByCategory[cat]))
+	}
+}
+
+// writePoolMetrics emits the database connection-pool metrics. These come from
+// sql.DB.Stats() and are process-level (they do not require a successful query),
+// so they are emitted whether or not the database is reachable. A saturated pool
+// (idle = 0) or a growing wait counter is the classic "pulling too hard" signal
+// to alert on.
+func writePoolMetrics(b *strings.Builder, dbConn *sql.DB) {
+	if dbConn == nil {
+		return
+	}
+	st := dbConn.Stats()
+	writeMetricHeader(b, "dsc_db_pool_open_connections", "Number of open database connections in the pool.", "gauge")
+	writeSample(b, "dsc_db_pool_open_connections", "", float64(st.OpenConnections))
+	writeMetricHeader(b, "dsc_db_pool_in_use", "Number of database connections currently in use.", "gauge")
+	writeSample(b, "dsc_db_pool_in_use", "", float64(st.InUse))
+	writeMetricHeader(b, "dsc_db_pool_idle", "Number of idle database connections in the pool.", "gauge")
+	writeSample(b, "dsc_db_pool_idle", "", float64(st.Idle))
+	writeMetricHeader(b, "dsc_db_pool_max_open", "Configured maximum number of open database connections.", "gauge")
+	writeSample(b, "dsc_db_pool_max_open", "", float64(st.MaxOpenConnections))
+	writeMetricHeader(b, "dsc_db_pool_wait_count_total", "Total number of times a connection had to wait for a free one.", "counter")
+	writeSample(b, "dsc_db_pool_wait_count_total", "", float64(st.WaitCount))
+	writeMetricHeader(b, "dsc_db_pool_wait_duration_seconds_total", "Total time spent waiting for a free database connection, in seconds.", "counter")
+	writeSample(b, "dsc_db_pool_wait_duration_seconds_total", "", st.WaitDuration.Seconds())
+}
+
+// writeHTTPMetrics emits the HTTP response counters (401/403 are the
+// security-relevant ones).
+func writeHTTPMetrics(b *strings.Builder) {
+	writeMetricHeader(b, "dsc_http_responses_total", "Total HTTP responses by status code.", "counter")
+	writeSample(b, "dsc_http_responses_total", `code="401"`, float64(monitor.StatusCount(http.StatusUnauthorized)))
+	writeSample(b, "dsc_http_responses_total", `code="403"`, float64(monitor.StatusCount(http.StatusForbidden)))
+}
+
+// writeTLSMetrics emits the web TLS certificate expiry metrics, when a
+// certificate is configured.
+func writeTLSMetrics(b *strings.Builder) {
+	if cert, err := loadWebTLSCertificate(); err == nil && cert != nil {
+		notAfter := cert.NotAfter
+		writeMetricHeader(b, "dsc_tls_cert_expiry_seconds", "Seconds until the web TLS certificate expires.", "gauge")
+		writeSample(b, "dsc_tls_cert_expiry_seconds", "", time.Until(notAfter).Seconds())
+		writeMetricHeader(b, "dsc_tls_cert_not_after_timestamp_seconds", "NotAfter timestamp of the web TLS certificate (Unix seconds).", "gauge")
+		writeSample(b, "dsc_tls_cert_not_after_timestamp_seconds", "", float64(notAfter.Unix()))
+	}
+}
+
+// renderMetrics writes the Prometheus text exposition for the process.
+func renderMetrics(w http.ResponseWriter, dbConn *sql.DB) {
+	var b strings.Builder
+	data, dbUp := gatherMetricsData(dbConn)
 
 	// Build info.
-	writeMetricHeader(&b, "dsc_build_info", "DSC Pull Server build information.", "gauge")
-	writeSample(&b, "dsc_build_info", "version="+promEscape(buildinfo.Version), 1)
+	writeBuildInfo(&b)
 
 	if dbUp {
-		writeMetricHeader(&b, "dsc_db_up", "Whether the database is reachable (1=reachable, 0=not).", "gauge")
-		writeSample(&b, "dsc_db_up", "", 1)
-
-		writeMetricHeader(&b, "dsc_nodes", "Number of active (non-deleted) nodes.", "gauge")
-		writeSample(&b, "dsc_nodes", "", float64(totalNodes))
-
-		writeMetricHeader(&b, "dsc_nodes_by_state", "Number of nodes by compliance state.", "gauge")
-		for state, count := range states {
-			label := "unknown"
-			if strings.TrimSpace(state) != "" {
-				label = state
-			}
-			writeSample(&b, "dsc_nodes_by_state", "state="+promEscape(label), float64(count))
-		}
-
-		writeMetricHeader(&b, "dsc_last_report_age_seconds", "Age of the stalest node's last report, in seconds.", "gauge")
-		writeSample(&b, "dsc_last_report_age_seconds", "", float64(stalestAge))
-
-		writeMetricHeader(&b, "dsc_nodes_reboot_pending", "Number of active nodes currently pending a reboot.", "gauge")
-		writeSample(&b, "dsc_nodes_reboot_pending", "", float64(rebootPending))
-		writeMetricHeader(&b, "dsc_nodes_reboot_loop", "Number of active nodes flagged in a reboot loop.", "gauge")
-		writeSample(&b, "dsc_nodes_reboot_loop", "", float64(rebootLoop))
-
-		// Scheduler task metrics.
-		writeMetricHeader(&b, "dsc_scheduler_task_last_status", "Last status of each scheduled task.", "gauge")
-		writeMetricHeader(&b, "dsc_scheduler_task_last_run_timestamp_seconds", "Last run start of each scheduled task (Unix seconds).", "gauge")
-		writeMetricHeader(&b, "dsc_scheduler_task_next_run_timestamp_seconds", "Next scheduled run of each task (Unix seconds).", "gauge")
-		for _, t := range tasks {
-			writeSample(&b, "dsc_scheduler_task_last_status",
-				fmt.Sprintf("task=%s,status=%s", promEscape(t.TaskName), promEscape(t.LastStatus)), 1)
-			if v, ok := parseDBTimestamp(t.LastRunAt); ok {
-				writeSample(&b, "dsc_scheduler_task_last_run_timestamp_seconds", "task="+promEscape(t.TaskName), float64(v))
-			}
-			if v, ok := parseDBTimestamp(t.NextRunAt); ok {
-				writeSample(&b, "dsc_scheduler_task_next_run_timestamp_seconds", "task="+promEscape(t.TaskName), float64(v))
-			}
-		}
-
-		// Release check metrics.
-		updateAvailable := 0
-		if rc.UpdateAvailable {
-			updateAvailable = 1
-		}
-		releaseOK := 0
-		if rc.ReleaseCheckOK {
-			releaseOK = 1
-		}
-		writeMetricHeader(&b, "dsc_update_available", "Whether a newer release is available (1=yes).", "gauge")
-		writeSample(&b, "dsc_update_available", "", float64(updateAvailable))
-		writeMetricHeader(&b, "dsc_release_check_ok", "Whether the last release check succeeded (1=yes).", "gauge")
-		writeSample(&b, "dsc_release_check_ok", "", float64(releaseOK))
-
-		// Progressive rollout metrics (deployment rings / gate).
-		rolloutEnabled := 0
-		if rolloutMetrics.Enabled {
-			rolloutEnabled = 1
-		}
-		writeMetricHeader(&b, "dsc_rollout_enabled", "Whether the global deploy-by-group master switch is on (1=yes).", "gauge")
-		writeSample(&b, "dsc_rollout_enabled", "", float64(rolloutEnabled))
-		writeMetricHeader(&b, "dsc_rollout_gates", "Number of deployment rings by gate state.", "gauge")
-		gateStates := make([]string, 0, len(rolloutMetrics.GatesByState))
-		for st := range rolloutMetrics.GatesByState {
-			gateStates = append(gateStates, st)
-		}
-		sort.Strings(gateStates)
-		for _, st := range gateStates {
-			writeSample(&b, "dsc_rollout_gates", "state="+promEscape(st), float64(rolloutMetrics.GatesByState[st]))
-		}
-		writeMetricHeader(&b, "dsc_rollout_nodes_total", "Total active nodes across gated deployment rings.", "gauge")
-		writeSample(&b, "dsc_rollout_nodes_total", "", float64(rolloutMetrics.NodesTotal))
-		writeMetricHeader(&b, "dsc_rollout_nodes_validated", "Total nodes validated (applied and Success) across gated rings.", "gauge")
-		writeSample(&b, "dsc_rollout_nodes_validated", "", float64(rolloutMetrics.NodesValidated))
-
-		// Error group metrics.
-		writeMetricHeader(&b, "dsc_error_groups", "Number of distinct error groups by status.", "gauge")
-		for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
-			writeSample(&b, "dsc_error_groups", "status="+promEscape(st), float64(errorGroupsByStatus[st]))
-		}
-
-		writeMetricHeader(&b, "dsc_error_groups_new_24h", "Number of error groups first seen in the last 24 hours, by status.", "gauge")
-		for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
-			writeSample(&b, "dsc_error_groups_new_24h", "status="+promEscape(st), float64(errorGroupsNewByStatus[st]))
-		}
-
-		writeMetricHeader(&b, "dsc_error_groups_by_category", "Number of open error groups by category.", "gauge")
-		cats := make([]string, 0, len(openGroupsByCategory))
-		for cat := range openGroupsByCategory {
-			cats = append(cats, cat)
-		}
-		sort.Strings(cats)
-		for _, cat := range cats {
-			writeSample(&b, "dsc_error_groups_by_category", "category="+promEscape(cat), float64(openGroupsByCategory[cat]))
-		}
+		writeDBMetrics(&b, data)
 	} else {
 		// Database is unreachable: report it and skip the DB-derived gauges.
 		writeMetricHeader(&b, "dsc_db_up", "Whether the database is reachable (1=reachable, 0=not).", "gauge")
 		writeSample(&b, "dsc_db_up", "", 0)
 	}
 
-	// Database connection-pool metrics. These come from sql.DB.Stats() and are
-	// process-level (they do not require a successful query), so they are emitted
-	// whether or not the database is reachable. A saturated pool (idle = 0) or a
-	// growing wait counter is the classic "pulling too hard" signal to alert on.
-	if dbConn != nil {
-		st := dbConn.Stats()
-		writeMetricHeader(&b, "dsc_db_pool_open_connections", "Number of open database connections in the pool.", "gauge")
-		writeSample(&b, "dsc_db_pool_open_connections", "", float64(st.OpenConnections))
-		writeMetricHeader(&b, "dsc_db_pool_in_use", "Number of database connections currently in use.", "gauge")
-		writeSample(&b, "dsc_db_pool_in_use", "", float64(st.InUse))
-		writeMetricHeader(&b, "dsc_db_pool_idle", "Number of idle database connections in the pool.", "gauge")
-		writeSample(&b, "dsc_db_pool_idle", "", float64(st.Idle))
-		writeMetricHeader(&b, "dsc_db_pool_max_open", "Configured maximum number of open database connections.", "gauge")
-		writeSample(&b, "dsc_db_pool_max_open", "", float64(st.MaxOpenConnections))
-		writeMetricHeader(&b, "dsc_db_pool_wait_count_total", "Total number of times a connection had to wait for a free one.", "counter")
-		writeSample(&b, "dsc_db_pool_wait_count_total", "", float64(st.WaitCount))
-		writeMetricHeader(&b, "dsc_db_pool_wait_duration_seconds_total", "Total time spent waiting for a free database connection, in seconds.", "counter")
-		writeSample(&b, "dsc_db_pool_wait_duration_seconds_total", "", st.WaitDuration.Seconds())
-	}
+	// Database connection-pool metrics.
+	writePoolMetrics(&b, dbConn)
 
 	// HTTP response counters (401/403 are the security-relevant ones).
-	writeMetricHeader(&b, "dsc_http_responses_total", "Total HTTP responses by status code.", "counter")
-	writeSample(&b, "dsc_http_responses_total", `code="401"`, float64(monitor.StatusCount(http.StatusUnauthorized)))
-	writeSample(&b, "dsc_http_responses_total", `code="403"`, float64(monitor.StatusCount(http.StatusForbidden)))
+	writeHTTPMetrics(&b)
 
 	// TLS certificate expiry (web server certificate).
-	if cert, err := loadWebTLSCertificate(); err == nil && cert != nil {
-		notAfter := cert.NotAfter
-		writeMetricHeader(&b, "dsc_tls_cert_expiry_seconds", "Seconds until the web TLS certificate expires.", "gauge")
-		writeSample(&b, "dsc_tls_cert_expiry_seconds", "", time.Until(notAfter).Seconds())
-		writeMetricHeader(&b, "dsc_tls_cert_not_after_timestamp_seconds", "NotAfter timestamp of the web TLS certificate (Unix seconds).", "gauge")
-		writeSample(&b, "dsc_tls_cert_not_after_timestamp_seconds", "", float64(notAfter.Unix()))
-	}
+	writeTLSMetrics(&b)
 
 	w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
 	_, _ = w.Write([]byte(b.String()))
