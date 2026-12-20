@@ -263,309 +263,367 @@ func schedulerActorEmail(r *http.Request, database *sql.DB) string {
 	return currentUserEmail(r, database)
 }
 
+// schedulerConfigFlow carries the request context for the scheduler config
+// read/write handler so the GET and PUT bodies can be decomposed into focused
+// steps (F23: pure extraction, no logic change).
+type schedulerConfigFlow struct {
+	w  http.ResponseWriter
+	r  *http.Request
+	db *sql.DB
+}
+
+// handleGet writes the current scheduler configuration.
+func (f *schedulerConfigFlow) handleGet() {
+	cfg := global.AppConfig
+	if cfg == nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to load config"})
+		return
+	}
+	enableLogRotation := cfg.DSCPullServer.EnableLogRotation
+	logRotateMaxSizeMB := cfg.DSCPullServer.LogRotateMaxSizeMB
+	logRotateMaxBackups := cfg.DSCPullServer.LogRotateMaxBackups
+	logRotateMaxAgeDays := cfg.DSCPullServer.LogRotateMaxAgeDays
+	if !enableLogRotation && logRotateMaxSizeMB == 0 && logRotateMaxBackups == 0 && logRotateMaxAgeDays == 0 {
+		enableLogRotation = true
+		logRotateMaxSizeMB = 10
+		logRotateMaxBackups = 5
+		logRotateMaxAgeDays = 30
+	}
+	repoSettings, err := db.GetConfigurationRepoSettings(f.db)
+	if err != nil {
+		http.Error(f.w, "Failed to load configuration repository settings", http.StatusInternalServerError)
+		return
+	}
+	_ = json.NewEncoder(f.w).Encode(SchedulerConfigDTO{
+		EnableReportAutoCleanup:                 cfg.DSCPullServer.EnableReportAutoCleanup,
+		ReportRetentionDays:                     cfg.DSCPullServer.ReportRetentionDays,
+		ReportCleanupIntervalMins:               cfg.DSCPullServer.ReportCleanupIntervalMins,
+		EnableReleaseCheck:                      cfg.DSCPullServer.EnableReleaseCheck,
+		ReleaseCheckIntervalMins:                cfg.DSCPullServer.ReleaseCheckIntervalMins,
+		EnableLogRotation:                       enableLogRotation,
+		LogRotateMaxSizeMB:                      logRotateMaxSizeMB,
+		LogRotateMaxBackups:                     logRotateMaxBackups,
+		LogRotateMaxAgeDays:                     logRotateMaxAgeDays,
+		EnableConfigurationRepoSync:             repoSettings.Enabled,
+		ConfigurationRepoSyncIntervalMins:       repoSettings.SyncIntervalMins,
+		ConfigurationRepoURL:                    repoSettings.URL,
+		ConfigurationRepoBranch:                 repoSettings.Branch,
+		ConfigurationRepoDirectory:              repoSettings.Directory,
+		ConfigurationCompilerScript:             repoSettings.CompilerScript,
+		ConfigurationPowerShellExecutable:       repoSettings.PowerShellExecutable,
+		ConfigurationRepoUsername:               repoSettings.RepositoryUsername,
+		ConfigurationRepoPassword:               maskRepoPassword(repoSettings.RepositoryPassword),
+		CompileOnNodeRegistration:               repoSettings.CompileOnNodeRegistration,
+		EnableAgentPurge:                        cfg.DSCPullServer.EnableAgentPurge,
+		AgentPurgeRetentionDays:                 cfg.DSCPullServer.AgentPurgeRetentionDays,
+		AgentPurgeIntervalMins:                  cfg.DSCPullServer.AgentPurgeIntervalMins,
+		EnableConfigurationVersionCleanup:       cfg.DSCPullServer.EnableConfigurationVersionCleanup,
+		ConfigurationVersionMaxKeep:             cfg.DSCPullServer.ConfigurationVersionMaxKeep,
+		ConfigurationVersionCleanupIntervalMins: cfg.DSCPullServer.ConfigurationVersionCleanupIntervalMins,
+		EnableEphemeralNodeCleanup:              cfg.DSCPullServer.EnableEphemeralNodeCleanup,
+		EphemeralNodeInactiveDays:               cfg.DSCPullServer.EphemeralNodeInactiveDays,
+		EphemeralNodeCleanupIntervalMins:        cfg.DSCPullServer.EphemeralNodeCleanupIntervalMins,
+		EnableIndexMaintenance:                  cfg.DSCPullServer.EnableIndexMaintenance,
+		IndexMaintenanceIntervalMins:            cfg.DSCPullServer.IndexMaintenanceIntervalMins,
+		IndexMaintenanceVacuum:                  cfg.DSCPullServer.IndexMaintenanceVacuum,
+	})
+}
+
+// handlePut decodes, validates and applies the scheduler configuration update.
+func (f *schedulerConfigFlow) handlePut() {
+	req, ok := f.decodePut()
+	if !ok {
+		return
+	}
+	if !f.validatePut(&req) {
+		return
+	}
+	if !f.writeConfigFile(&req) {
+		return
+	}
+	if !f.saveRepoSettings(&req) {
+		return
+	}
+	f.hotReload(&req)
+	f.auditUpdate(&req)
+	f.w.WriteHeader(http.StatusNoContent)
+}
+
+// decodePut decodes the JSON body. It writes a response and returns false on a
+// malformed body.
+func (f *schedulerConfigFlow) decodePut() (SchedulerConfigDTO, bool) {
+	var req SchedulerConfigDTO
+	if err := json.NewDecoder(f.r.Body).Decode(&req); err != nil {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Invalid JSON"})
+		return req, false
+	}
+	return req, true
+}
+
+// validatePut validates every supplied knob. It writes a response and returns
+// false on the first invalid value.
+func (f *schedulerConfigFlow) validatePut(req *SchedulerConfigDTO) bool {
+	if req.ReportRetentionDays <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "report_retention_days must be > 0"})
+		return false
+	}
+	if req.ReportCleanupIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "report_cleanup_interval_mins must be > 0"})
+		return false
+	}
+	if req.ReleaseCheckIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "release_check_interval_mins must be > 0"})
+		return false
+	}
+	if req.LogRotateMaxSizeMB <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "log_rotate_max_size_mb must be > 0"})
+		return false
+	}
+	if req.LogRotateMaxBackups <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "log_rotate_max_backups must be > 0"})
+		return false
+	}
+	if req.LogRotateMaxAgeDays <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "log_rotate_max_age_days must be > 0"})
+		return false
+	}
+	if req.EnableConfigurationRepoSync && req.ConfigurationRepoSyncIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "configuration_repo_sync_interval_mins must be > 0"})
+		return false
+	}
+	if (req.EnableConfigurationRepoSync || req.CompileOnNodeRegistration) && (req.ConfigurationRepoURL == "" || req.ConfigurationRepoDirectory == "" || req.ConfigurationCompilerScript == "") {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "configuration repository URL, directory, and compiler script are required"})
+		return false
+	}
+	// Enforce the transport boundary: only HTTPS is allowed for the
+	// repository (credentials are sent to the host and the fetched content is
+	// trusted). Reject an HTTP/non-HTTPS URL at save time so the insecure
+	// configuration can never be persisted.
+	if req.ConfigurationRepoURL != "" {
+		if err := service.ValidateConfigurationRepoURL(req.ConfigurationRepoURL); err != nil {
+			f.w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(f.w).Encode(map[string]string{"error": err.Error()})
+			return false
+		}
+	}
+	if req.EnableAgentPurge && req.AgentPurgeRetentionDays <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "agent_purge_retention_days must be > 0 when agent purge is enabled"})
+		return false
+	}
+	if req.EnableAgentPurge && req.AgentPurgeIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "agent_purge_interval_mins must be > 0 when agent purge is enabled"})
+		return false
+	}
+	if req.EnableConfigurationVersionCleanup && req.ConfigurationVersionMaxKeep < 1 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "configuration_version_max_keep must be >= 1 when configuration version cleanup is enabled"})
+		return false
+	}
+	if req.EnableConfigurationVersionCleanup && req.ConfigurationVersionCleanupIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "configuration_version_cleanup_interval_mins must be > 0 when configuration version cleanup is enabled"})
+		return false
+	}
+	if req.EnableIndexMaintenance && req.IndexMaintenanceIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "index_maintenance_interval_mins must be > 0 when index maintenance is enabled"})
+		return false
+	}
+	if req.EnableEphemeralNodeCleanup && req.EphemeralNodeInactiveDays <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "ephemeral_node_inactive_days must be > 0 when ephemeral node cleanup is enabled"})
+		return false
+	}
+	if req.EnableEphemeralNodeCleanup && req.EphemeralNodeCleanupIntervalMins <= 0 {
+		f.w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "ephemeral_node_cleanup_interval_mins must be > 0 when ephemeral node cleanup is enabled"})
+		return false
+	}
+	return true
+}
+
+// writeConfigFile merges the scheduler knobs into the dsc_pullserver section of
+// config.json and writes it back with 0600 permissions.
+func (f *schedulerConfigFlow) writeConfigFile(req *SchedulerConfigDTO) bool {
+	configPath, err := resolveConfigPath()
+	if err != nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to resolve config path"})
+		return false
+	}
+
+	fileData, err := os.ReadFile(configPath)
+	if err != nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to read config file"})
+		return false
+	}
+
+	var fullConfig map[string]interface{}
+	if err := json.Unmarshal(fileData, &fullConfig); err != nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to decode config"})
+		return false
+	}
+
+	dscPullRaw, ok := fullConfig["dsc_pullserver"].(map[string]interface{})
+	if !ok {
+		dscPullRaw = map[string]interface{}{}
+	}
+	dscPullRaw["enable_report_auto_cleanup"] = req.EnableReportAutoCleanup
+	dscPullRaw["report_retention_days"] = req.ReportRetentionDays
+	dscPullRaw["report_cleanup_interval_mins"] = req.ReportCleanupIntervalMins
+	dscPullRaw["enable_release_check"] = req.EnableReleaseCheck
+	dscPullRaw["release_check_interval_mins"] = req.ReleaseCheckIntervalMins
+	dscPullRaw["enable_log_rotation"] = req.EnableLogRotation
+	dscPullRaw["log_rotate_max_size_mb"] = req.LogRotateMaxSizeMB
+	dscPullRaw["log_rotate_max_backups"] = req.LogRotateMaxBackups
+	dscPullRaw["log_rotate_max_age_days"] = req.LogRotateMaxAgeDays
+	dscPullRaw["enable_agent_purge"] = req.EnableAgentPurge
+	dscPullRaw["agent_purge_retention_days"] = req.AgentPurgeRetentionDays
+	dscPullRaw["agent_purge_interval_mins"] = req.AgentPurgeIntervalMins
+	dscPullRaw["enable_configuration_version_cleanup"] = req.EnableConfigurationVersionCleanup
+	dscPullRaw["configuration_version_max_keep"] = req.ConfigurationVersionMaxKeep
+	dscPullRaw["configuration_version_cleanup_interval_mins"] = req.ConfigurationVersionCleanupIntervalMins
+	dscPullRaw["enable_ephemeral_node_cleanup"] = req.EnableEphemeralNodeCleanup
+	dscPullRaw["ephemeral_node_inactive_days"] = req.EphemeralNodeInactiveDays
+	dscPullRaw["ephemeral_node_cleanup_interval_mins"] = req.EphemeralNodeCleanupIntervalMins
+	dscPullRaw["enable_index_maintenance"] = req.EnableIndexMaintenance
+	dscPullRaw["index_maintenance_interval_mins"] = req.IndexMaintenanceIntervalMins
+	dscPullRaw["index_maintenance_vacuum"] = req.IndexMaintenanceVacuum
+	fullConfig["dsc_pullserver"] = dscPullRaw
+
+	data, err := json.MarshalIndent(fullConfig, "", "  ")
+	if err != nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to marshal config"})
+		return false
+	}
+	// 0600: the config file contains secrets (shared_secret, database
+	// password). We restrict reading to the owner.
+	if err := os.WriteFile(configPath, data, 0600); err != nil {
+		f.w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(f.w).Encode(map[string]string{"error": "Failed to write config"})
+		return false
+	}
+	return true
+}
+
+// saveRepoSettings persists the configuration repository settings. The
+// repository password is never returned by GET (only a masked placeholder), so a
+// PUT carrying an empty field or that placeholder must not wipe or replace the
+// stored secret.
+func (f *schedulerConfigFlow) saveRepoSettings(req *SchedulerConfigDTO) bool {
+	database := f.db
+	saveRepoPassword := req.ConfigurationRepoPassword
+	if passwordPreservesExisting(saveRepoPassword) {
+		if existing, gerr := db.GetConfigurationRepoSettings(database); gerr == nil {
+			saveRepoPassword = existing.RepositoryPassword
+		}
+	}
+	if err := db.SaveConfigurationRepoSettings(database, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
+		Enabled:                   req.EnableConfigurationRepoSync,
+		URL:                       req.ConfigurationRepoURL,
+		Branch:                    req.ConfigurationRepoBranch,
+		Directory:                 req.ConfigurationRepoDirectory,
+		CompilerScript:            req.ConfigurationCompilerScript,
+		PowerShellExecutable:      req.ConfigurationPowerShellExecutable,
+		RepositoryUsername:        req.ConfigurationRepoUsername,
+		RepositoryPassword:        saveRepoPassword,
+		SyncIntervalMins:          req.ConfigurationRepoSyncIntervalMins,
+		CompileOnNodeRegistration: req.CompileOnNodeRegistration,
+		LegacyImported:            true,
+	}); err != nil {
+		http.Error(f.w, "Failed to save configuration repository settings", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}
+
+// hotReload refreshes the in-memory config for immediate API visibility.
+func (f *schedulerConfigFlow) hotReload(req *SchedulerConfigDTO) {
+	global.AppConfig.DSCPullServer.EnableReportAutoCleanup = req.EnableReportAutoCleanup
+	global.AppConfig.DSCPullServer.ReportRetentionDays = req.ReportRetentionDays
+	global.AppConfig.DSCPullServer.ReportCleanupIntervalMins = req.ReportCleanupIntervalMins
+	global.AppConfig.DSCPullServer.EnableReleaseCheck = req.EnableReleaseCheck
+	global.AppConfig.DSCPullServer.ReleaseCheckIntervalMins = req.ReleaseCheckIntervalMins
+	global.AppConfig.DSCPullServer.EnableLogRotation = req.EnableLogRotation
+	global.AppConfig.DSCPullServer.LogRotateMaxSizeMB = req.LogRotateMaxSizeMB
+	global.AppConfig.DSCPullServer.LogRotateMaxBackups = req.LogRotateMaxBackups
+	global.AppConfig.DSCPullServer.LogRotateMaxAgeDays = req.LogRotateMaxAgeDays
+	global.AppConfig.DSCPullServer.EnableAgentPurge = req.EnableAgentPurge
+	global.AppConfig.DSCPullServer.AgentPurgeRetentionDays = req.AgentPurgeRetentionDays
+	global.AppConfig.DSCPullServer.AgentPurgeIntervalMins = req.AgentPurgeIntervalMins
+	global.AppConfig.DSCPullServer.EnableConfigurationVersionCleanup = req.EnableConfigurationVersionCleanup
+	global.AppConfig.DSCPullServer.ConfigurationVersionMaxKeep = req.ConfigurationVersionMaxKeep
+	global.AppConfig.DSCPullServer.ConfigurationVersionCleanupIntervalMins = req.ConfigurationVersionCleanupIntervalMins
+	global.AppConfig.DSCPullServer.EnableEphemeralNodeCleanup = req.EnableEphemeralNodeCleanup
+	global.AppConfig.DSCPullServer.EphemeralNodeInactiveDays = req.EphemeralNodeInactiveDays
+	global.AppConfig.DSCPullServer.EphemeralNodeCleanupIntervalMins = req.EphemeralNodeCleanupIntervalMins
+	global.AppConfig.DSCPullServer.EnableIndexMaintenance = req.EnableIndexMaintenance
+	global.AppConfig.DSCPullServer.IndexMaintenanceIntervalMins = req.IndexMaintenanceIntervalMins
+	global.AppConfig.DSCPullServer.IndexMaintenanceVacuum = req.IndexMaintenanceVacuum
+}
+
+// auditUpdate records the scheduler config update.
+func (f *schedulerConfigFlow) auditUpdate(req *SchedulerConfigDTO) {
+	auditDB := f.db
+	driverName := global.AppConfig.Database.Driver
+	details := fmt.Sprintf(
+		"Updated scheduler config: report_cleanup(enable=%t, retention_days=%d, interval_mins=%d), release_check(enable=%t, interval_mins=%d), log_rotation(enable=%t, max_size_mb=%d, max_backups=%d, max_age_days=%d), configuration_repo_sync(enable=%t, interval_mins=%d, username=%q), agent_purge(enable=%t, retention_days=%d, interval_mins=%d), configuration_version_cleanup(enable=%t, max_keep=%d, interval_mins=%d), ephemeral_node_cleanup(enable=%t, inactive_days=%d, interval_mins=%d), index_maintenance(enable=%t, interval_mins=%d, vacuum=%t)",
+		req.EnableReportAutoCleanup,
+		req.ReportRetentionDays,
+		req.ReportCleanupIntervalMins,
+		req.EnableReleaseCheck,
+		req.ReleaseCheckIntervalMins,
+		req.EnableLogRotation,
+		req.LogRotateMaxSizeMB,
+		req.LogRotateMaxBackups,
+		req.LogRotateMaxAgeDays,
+		req.EnableConfigurationRepoSync,
+		req.ConfigurationRepoSyncIntervalMins,
+		req.ConfigurationRepoUsername,
+		req.EnableAgentPurge,
+		req.AgentPurgeRetentionDays,
+		req.AgentPurgeIntervalMins,
+		req.EnableConfigurationVersionCleanup,
+		req.ConfigurationVersionMaxKeep,
+		req.ConfigurationVersionCleanupIntervalMins,
+		req.EnableEphemeralNodeCleanup,
+		req.EphemeralNodeInactiveDays,
+		req.EphemeralNodeCleanupIntervalMins,
+		req.EnableIndexMaintenance,
+		req.IndexMaintenanceIntervalMins,
+		req.IndexMaintenanceVacuum,
+	)
+	_ = db.InsertAudit(auditDB, driverName, schedulerActorEmail(f.r, f.db), "update", "scheduler_config", details, f.r.RemoteAddr)
+}
+
+// SchedulerConfigAPIHandler exposes the scheduler configuration (config.json's
+// dsc_pullserver + the configuration repository settings) for read/write. GET
+// returns the current configuration; PUT updates it. Admin only (filtered at the
+// routing level).
 func SchedulerConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-
+		f := &schedulerConfigFlow{w: w, r: r, db: dbConn}
 		switch r.Method {
 		case http.MethodGet:
-			cfg := global.AppConfig
-			if cfg == nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to load config"})
-				return
-			}
-			enableLogRotation := cfg.DSCPullServer.EnableLogRotation
-			logRotateMaxSizeMB := cfg.DSCPullServer.LogRotateMaxSizeMB
-			logRotateMaxBackups := cfg.DSCPullServer.LogRotateMaxBackups
-			logRotateMaxAgeDays := cfg.DSCPullServer.LogRotateMaxAgeDays
-			if !enableLogRotation && logRotateMaxSizeMB == 0 && logRotateMaxBackups == 0 && logRotateMaxAgeDays == 0 {
-				enableLogRotation = true
-				logRotateMaxSizeMB = 10
-				logRotateMaxBackups = 5
-				logRotateMaxAgeDays = 30
-			}
-			database := dbConn
-			repoSettings, err := db.GetConfigurationRepoSettings(database)
-			if err != nil {
-				http.Error(w, "Failed to load configuration repository settings", http.StatusInternalServerError)
-				return
-			}
-			_ = json.NewEncoder(w).Encode(SchedulerConfigDTO{
-				EnableReportAutoCleanup:                 cfg.DSCPullServer.EnableReportAutoCleanup,
-				ReportRetentionDays:                     cfg.DSCPullServer.ReportRetentionDays,
-				ReportCleanupIntervalMins:               cfg.DSCPullServer.ReportCleanupIntervalMins,
-				EnableReleaseCheck:                      cfg.DSCPullServer.EnableReleaseCheck,
-				ReleaseCheckIntervalMins:                cfg.DSCPullServer.ReleaseCheckIntervalMins,
-				EnableLogRotation:                       enableLogRotation,
-				LogRotateMaxSizeMB:                      logRotateMaxSizeMB,
-				LogRotateMaxBackups:                     logRotateMaxBackups,
-				LogRotateMaxAgeDays:                     logRotateMaxAgeDays,
-				EnableConfigurationRepoSync:             repoSettings.Enabled,
-				ConfigurationRepoSyncIntervalMins:       repoSettings.SyncIntervalMins,
-				ConfigurationRepoURL:                    repoSettings.URL,
-				ConfigurationRepoBranch:                 repoSettings.Branch,
-				ConfigurationRepoDirectory:              repoSettings.Directory,
-				ConfigurationCompilerScript:             repoSettings.CompilerScript,
-				ConfigurationPowerShellExecutable:       repoSettings.PowerShellExecutable,
-				ConfigurationRepoUsername:               repoSettings.RepositoryUsername,
-				ConfigurationRepoPassword:               maskRepoPassword(repoSettings.RepositoryPassword),
-				CompileOnNodeRegistration:               repoSettings.CompileOnNodeRegistration,
-				EnableAgentPurge:                        cfg.DSCPullServer.EnableAgentPurge,
-				AgentPurgeRetentionDays:                 cfg.DSCPullServer.AgentPurgeRetentionDays,
-				AgentPurgeIntervalMins:                  cfg.DSCPullServer.AgentPurgeIntervalMins,
-				EnableConfigurationVersionCleanup:       cfg.DSCPullServer.EnableConfigurationVersionCleanup,
-				ConfigurationVersionMaxKeep:             cfg.DSCPullServer.ConfigurationVersionMaxKeep,
-				ConfigurationVersionCleanupIntervalMins: cfg.DSCPullServer.ConfigurationVersionCleanupIntervalMins,
-				EnableEphemeralNodeCleanup:              cfg.DSCPullServer.EnableEphemeralNodeCleanup,
-				EphemeralNodeInactiveDays:               cfg.DSCPullServer.EphemeralNodeInactiveDays,
-				EphemeralNodeCleanupIntervalMins:        cfg.DSCPullServer.EphemeralNodeCleanupIntervalMins,
-				EnableIndexMaintenance:                  cfg.DSCPullServer.EnableIndexMaintenance,
-				IndexMaintenanceIntervalMins:            cfg.DSCPullServer.IndexMaintenanceIntervalMins,
-				IndexMaintenanceVacuum:                  cfg.DSCPullServer.IndexMaintenanceVacuum,
-			})
-
+			f.handleGet()
 		case http.MethodPut:
-			var req SchedulerConfigDTO
-			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Invalid JSON"})
-				return
-			}
-			if req.ReportRetentionDays <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "report_retention_days must be > 0"})
-				return
-			}
-			if req.ReportCleanupIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "report_cleanup_interval_mins must be > 0"})
-				return
-			}
-			if req.ReleaseCheckIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "release_check_interval_mins must be > 0"})
-				return
-			}
-			if req.LogRotateMaxSizeMB <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "log_rotate_max_size_mb must be > 0"})
-				return
-			}
-			if req.LogRotateMaxBackups <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "log_rotate_max_backups must be > 0"})
-				return
-			}
-			if req.LogRotateMaxAgeDays <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "log_rotate_max_age_days must be > 0"})
-				return
-			}
-			if req.EnableConfigurationRepoSync && req.ConfigurationRepoSyncIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "configuration_repo_sync_interval_mins must be > 0"})
-				return
-			}
-			if (req.EnableConfigurationRepoSync || req.CompileOnNodeRegistration) && (req.ConfigurationRepoURL == "" || req.ConfigurationRepoDirectory == "" || req.ConfigurationCompilerScript == "") {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "configuration repository URL, directory, and compiler script are required"})
-				return
-			}
-			// Enforce the transport boundary: only HTTPS is allowed for the
-			// repository (credentials are sent to the host and the fetched content is
-			// trusted). Reject an HTTP/non-HTTPS URL at save time so the insecure
-			// configuration can never be persisted.
-			if req.ConfigurationRepoURL != "" {
-				if err := service.ValidateConfigurationRepoURL(req.ConfigurationRepoURL); err != nil {
-					w.WriteHeader(http.StatusBadRequest)
-					_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
-					return
-				}
-			}
-			if req.EnableAgentPurge && req.AgentPurgeRetentionDays <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "agent_purge_retention_days must be > 0 when agent purge is enabled"})
-				return
-			}
-			if req.EnableAgentPurge && req.AgentPurgeIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "agent_purge_interval_mins must be > 0 when agent purge is enabled"})
-				return
-			}
-			if req.EnableConfigurationVersionCleanup && req.ConfigurationVersionMaxKeep < 1 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "configuration_version_max_keep must be >= 1 when configuration version cleanup is enabled"})
-				return
-			}
-			if req.EnableConfigurationVersionCleanup && req.ConfigurationVersionCleanupIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "configuration_version_cleanup_interval_mins must be > 0 when configuration version cleanup is enabled"})
-				return
-			}
-			if req.EnableIndexMaintenance && req.IndexMaintenanceIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "index_maintenance_interval_mins must be > 0 when index maintenance is enabled"})
-				return
-			}
-			if req.EnableEphemeralNodeCleanup && req.EphemeralNodeInactiveDays <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "ephemeral_node_inactive_days must be > 0 when ephemeral node cleanup is enabled"})
-				return
-			}
-			if req.EnableEphemeralNodeCleanup && req.EphemeralNodeCleanupIntervalMins <= 0 {
-				w.WriteHeader(http.StatusBadRequest)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "ephemeral_node_cleanup_interval_mins must be > 0 when ephemeral node cleanup is enabled"})
-				return
-			}
-
-			configPath, err := resolveConfigPath()
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to resolve config path"})
-				return
-			}
-
-			fileData, err := os.ReadFile(configPath)
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to read config file"})
-				return
-			}
-
-			var fullConfig map[string]interface{}
-			if err := json.Unmarshal(fileData, &fullConfig); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to decode config"})
-				return
-			}
-
-			dscPullRaw, ok := fullConfig["dsc_pullserver"].(map[string]interface{})
-			if !ok {
-				dscPullRaw = map[string]interface{}{}
-			}
-			dscPullRaw["enable_report_auto_cleanup"] = req.EnableReportAutoCleanup
-			dscPullRaw["report_retention_days"] = req.ReportRetentionDays
-			dscPullRaw["report_cleanup_interval_mins"] = req.ReportCleanupIntervalMins
-			dscPullRaw["enable_release_check"] = req.EnableReleaseCheck
-			dscPullRaw["release_check_interval_mins"] = req.ReleaseCheckIntervalMins
-			dscPullRaw["enable_log_rotation"] = req.EnableLogRotation
-			dscPullRaw["log_rotate_max_size_mb"] = req.LogRotateMaxSizeMB
-			dscPullRaw["log_rotate_max_backups"] = req.LogRotateMaxBackups
-			dscPullRaw["log_rotate_max_age_days"] = req.LogRotateMaxAgeDays
-			dscPullRaw["enable_agent_purge"] = req.EnableAgentPurge
-			dscPullRaw["agent_purge_retention_days"] = req.AgentPurgeRetentionDays
-			dscPullRaw["agent_purge_interval_mins"] = req.AgentPurgeIntervalMins
-			dscPullRaw["enable_configuration_version_cleanup"] = req.EnableConfigurationVersionCleanup
-			dscPullRaw["configuration_version_max_keep"] = req.ConfigurationVersionMaxKeep
-			dscPullRaw["configuration_version_cleanup_interval_mins"] = req.ConfigurationVersionCleanupIntervalMins
-			dscPullRaw["enable_ephemeral_node_cleanup"] = req.EnableEphemeralNodeCleanup
-			dscPullRaw["ephemeral_node_inactive_days"] = req.EphemeralNodeInactiveDays
-			dscPullRaw["ephemeral_node_cleanup_interval_mins"] = req.EphemeralNodeCleanupIntervalMins
-			dscPullRaw["enable_index_maintenance"] = req.EnableIndexMaintenance
-			dscPullRaw["index_maintenance_interval_mins"] = req.IndexMaintenanceIntervalMins
-			dscPullRaw["index_maintenance_vacuum"] = req.IndexMaintenanceVacuum
-			fullConfig["dsc_pullserver"] = dscPullRaw
-
-			data, err := json.MarshalIndent(fullConfig, "", "  ")
-			if err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to marshal config"})
-				return
-			}
-			// 0600: the config file contains secrets (shared_secret, database
-			// password). We restrict reading to the owner.
-			if err := os.WriteFile(configPath, data, 0600); err != nil {
-				w.WriteHeader(http.StatusInternalServerError)
-				_ = json.NewEncoder(w).Encode(map[string]string{"error": "Failed to write config"})
-				return
-			}
-			database := dbConn
-			// The password is never returned by GET (only a masked placeholder).
-			// A PUT that carries an empty field or that masked placeholder (the edit
-			// form echoes it back) must not wipe or replace the stored secret, so we
-			// fall back to the currently stored value.
-			saveRepoPassword := req.ConfigurationRepoPassword
-			if passwordPreservesExisting(saveRepoPassword) {
-				if existing, gerr := db.GetConfigurationRepoSettings(database); gerr == nil {
-					saveRepoPassword = existing.RepositoryPassword
-				}
-			}
-			if err := db.SaveConfigurationRepoSettings(database, global.AppConfig.Database.Driver, db.ConfigurationRepoSettings{
-				Enabled:                   req.EnableConfigurationRepoSync,
-				URL:                       req.ConfigurationRepoURL,
-				Branch:                    req.ConfigurationRepoBranch,
-				Directory:                 req.ConfigurationRepoDirectory,
-				CompilerScript:            req.ConfigurationCompilerScript,
-				PowerShellExecutable:      req.ConfigurationPowerShellExecutable,
-				RepositoryUsername:        req.ConfigurationRepoUsername,
-				RepositoryPassword:        saveRepoPassword,
-				SyncIntervalMins:          req.ConfigurationRepoSyncIntervalMins,
-				CompileOnNodeRegistration: req.CompileOnNodeRegistration,
-				LegacyImported:            true,
-			}); err != nil {
-				http.Error(w, "Failed to save configuration repository settings", http.StatusInternalServerError)
-				return
-			}
-
-			// Hot-reload in-memory values for immediate API visibility.
-			global.AppConfig.DSCPullServer.EnableReportAutoCleanup = req.EnableReportAutoCleanup
-			global.AppConfig.DSCPullServer.ReportRetentionDays = req.ReportRetentionDays
-			global.AppConfig.DSCPullServer.ReportCleanupIntervalMins = req.ReportCleanupIntervalMins
-			global.AppConfig.DSCPullServer.EnableReleaseCheck = req.EnableReleaseCheck
-			global.AppConfig.DSCPullServer.ReleaseCheckIntervalMins = req.ReleaseCheckIntervalMins
-			global.AppConfig.DSCPullServer.EnableLogRotation = req.EnableLogRotation
-			global.AppConfig.DSCPullServer.LogRotateMaxSizeMB = req.LogRotateMaxSizeMB
-			global.AppConfig.DSCPullServer.LogRotateMaxBackups = req.LogRotateMaxBackups
-			global.AppConfig.DSCPullServer.LogRotateMaxAgeDays = req.LogRotateMaxAgeDays
-			global.AppConfig.DSCPullServer.EnableAgentPurge = req.EnableAgentPurge
-			global.AppConfig.DSCPullServer.AgentPurgeRetentionDays = req.AgentPurgeRetentionDays
-			global.AppConfig.DSCPullServer.AgentPurgeIntervalMins = req.AgentPurgeIntervalMins
-			global.AppConfig.DSCPullServer.EnableConfigurationVersionCleanup = req.EnableConfigurationVersionCleanup
-			global.AppConfig.DSCPullServer.ConfigurationVersionMaxKeep = req.ConfigurationVersionMaxKeep
-			global.AppConfig.DSCPullServer.ConfigurationVersionCleanupIntervalMins = req.ConfigurationVersionCleanupIntervalMins
-			global.AppConfig.DSCPullServer.EnableEphemeralNodeCleanup = req.EnableEphemeralNodeCleanup
-			global.AppConfig.DSCPullServer.EphemeralNodeInactiveDays = req.EphemeralNodeInactiveDays
-			global.AppConfig.DSCPullServer.EphemeralNodeCleanupIntervalMins = req.EphemeralNodeCleanupIntervalMins
-			global.AppConfig.DSCPullServer.EnableIndexMaintenance = req.EnableIndexMaintenance
-			global.AppConfig.DSCPullServer.IndexMaintenanceIntervalMins = req.IndexMaintenanceIntervalMins
-			global.AppConfig.DSCPullServer.IndexMaintenanceVacuum = req.IndexMaintenanceVacuum
-
-			{
-				auditDB := dbConn
-				driverName := global.AppConfig.Database.Driver
-				details := fmt.Sprintf(
-					"Updated scheduler config: report_cleanup(enable=%t, retention_days=%d, interval_mins=%d), release_check(enable=%t, interval_mins=%d), log_rotation(enable=%t, max_size_mb=%d, max_backups=%d, max_age_days=%d), configuration_repo_sync(enable=%t, interval_mins=%d, username=%q), agent_purge(enable=%t, retention_days=%d, interval_mins=%d), configuration_version_cleanup(enable=%t, max_keep=%d, interval_mins=%d), ephemeral_node_cleanup(enable=%t, inactive_days=%d, interval_mins=%d), index_maintenance(enable=%t, interval_mins=%d, vacuum=%t)",
-					req.EnableReportAutoCleanup,
-					req.ReportRetentionDays,
-					req.ReportCleanupIntervalMins,
-					req.EnableReleaseCheck,
-					req.ReleaseCheckIntervalMins,
-					req.EnableLogRotation,
-					req.LogRotateMaxSizeMB,
-					req.LogRotateMaxBackups,
-					req.LogRotateMaxAgeDays,
-					req.EnableConfigurationRepoSync,
-					req.ConfigurationRepoSyncIntervalMins,
-					req.ConfigurationRepoUsername,
-					req.EnableAgentPurge,
-					req.AgentPurgeRetentionDays,
-					req.AgentPurgeIntervalMins,
-					req.EnableConfigurationVersionCleanup,
-					req.ConfigurationVersionMaxKeep,
-					req.ConfigurationVersionCleanupIntervalMins,
-					req.EnableEphemeralNodeCleanup,
-					req.EphemeralNodeInactiveDays,
-					req.EphemeralNodeCleanupIntervalMins,
-					req.EnableIndexMaintenance,
-					req.IndexMaintenanceIntervalMins,
-					req.IndexMaintenanceVacuum,
-				)
-				_ = db.InsertAudit(auditDB, driverName, schedulerActorEmail(r, database), "update", "scheduler_config", details, r.RemoteAddr)
-			}
-
-			w.WriteHeader(http.StatusNoContent)
-
+			f.handlePut()
 		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
 		}
