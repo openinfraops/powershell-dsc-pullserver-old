@@ -61,7 +61,11 @@ type HTTPConfig struct {
 	// "debug", "info" (default), "warn" or "error". Debug is the hot per-poll path
 	// that the pre-2.0.0 code always wrote; operators raising to debug get those
 	// verbose lines back without the default log noise.
-	LogLevel                                string `json:"log_level"`
+	LogLevel string `json:"log_level"`
+	// LogFormat is the encoding of the log output (OPT4/F25): "text" (default)
+	// or "json". Text is the human-readable console/file format; JSON emits one
+	// JSON object per line, suitable for a log collector or SIEM.
+	LogFormat                               string `json:"log_format"`
 	LegacyConfigurationRepoEnabled          bool   `json:"enable_configuration_repo_sync"`
 	LegacyConfigurationRepoURL              string `json:"configuration_repo_url"`
 	LegacyConfigurationRepoBranch           string `json:"configuration_repo_branch"`

@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"fmt"
+	"log/slog"
 	"net"
 	"os"
 	"strconv"
@@ -216,6 +217,37 @@ func enqueueSyslogFromMessage(message string) {
 		return
 	}
 	s.enqueue(syslogMessage{severity: sev, msgID: "-", sd: "-", msg: SanitizeLogMessage(message)})
+}
+
+// enqueueSyslogLevel analyses the level of a log/slog record and forwards it to
+// syslog (if enabled), honoring min_level. It uses the explicit slog level rather
+// than scanning the message prefix, so a JSON-encoded record is still classified
+// correctly (OPT4/F25). Non-blocking.
+func enqueueSyslogLevel(msg string, level slog.Level) {
+	s := getSink()
+	if s == nil {
+		return
+	}
+	sev := severityForSlogLevel(level)
+	if sev > s.minSeverity {
+		return
+	}
+	s.enqueue(syslogMessage{severity: sev, msgID: "-", sd: "-", msg: SanitizeLogMessage(msg)})
+}
+
+// severityForSlogLevel maps a slog.Level to the RFC 5424 severity (the lower the
+// value, the more urgent).
+func severityForSlogLevel(level slog.Level) int {
+	switch {
+	case level >= slog.LevelError:
+		return 3
+	case level >= slog.LevelWarn:
+		return 4
+	case level >= slog.LevelInfo:
+		return 6
+	default:
+		return 7
+	}
 }
 
 // WriteAudit forwards an audit event to syslog (if enabled) as a distinct

@@ -3,7 +3,9 @@ package logs
 import (
 	"bufio"
 	"fmt"
+	"io"
 	"log"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -23,6 +25,16 @@ const (
 )
 
 var logMu sync.Mutex
+
+// testWriter, when set, captures every line that writeFileLineWithError would
+// otherwise write to the log files. It is a test seam (OPT4/F25 secret-leak
+// test): when non-nil the line is written to testWriter and the filesystem
+// writes are skipped, so a test can capture the exact rendered output without
+// touching the binary's directory. It is never set in production.
+var testWriter io.Writer
+
+// SetTestWriter installs (or clears, with nil) the test capture writer.
+func SetTestWriter(w io.Writer) { testWriter = w }
 
 // Category identifies a logical log stream, used to route each message to a
 // dedicated file while keeping the combined log.
@@ -175,11 +187,27 @@ func writeFileLineClassified(message string) error {
 // (to avoid any re-injection loop). Error-level lines are additionally mirrored
 // to the dedicated error log (dsc-pull-server-error.log).
 func writeFileLine(message string, category Category) error {
+	return writeFileLineWithError(message, category, isErrorLevelMessage(message))
+}
+
+// writeFileLineWithError writes a line like writeFileLine, but the decision to
+// mirror an error-level line to the dedicated error log is taken explicitly
+// (isErr) rather than by scanning the message for error keywords. The slog
+// handler (OPT4/F25) uses it so a leveled slog.Error is always mirrored even
+// when its message text carries no error keyword (e.g. a JSON-encoded record).
+func writeFileLineWithError(message string, category Category, isErr bool) error {
 	logMu.Lock()
 	defer logMu.Unlock()
 
 	now := time.Now().Format("2006-01-02 15:04:05")
 	logLine := fmt.Sprintf("[%s] %s\n", now, SanitizeLogMessage(message))
+
+	// Test seam (OPT4/F25): when capturing, write the line to testWriter and
+	// skip the filesystem writes entirely.
+	if testWriter != nil {
+		_, _ = testWriter.Write([]byte(logLine))
+		return nil
+	}
 
 	// The combined log is always written (backward compatibility, existing tooling).
 	combinedPath, err := currentLogPath()
@@ -206,12 +234,26 @@ func writeFileLine(message string, category Category) error {
 	// Error-level lines are always mirrored to the dedicated error log, so
 	// operators have a single place to inspect SQL/DB and other failures without
 	// having to run the binary in the console.
-	if isErrorLevelMessage(message) {
+	if isErr {
 		errPath, err := errorLogPath()
 		if err == nil && errPath != combinedPath {
 			_ = appendLogLine(errPath, logLine)
 		}
 	}
+	return nil
+}
+
+// writeSlogLine routes a log/slog record through the existing file + syslog
+// writers (OPT4/F25): the line is written to the combined/category files (and
+// mirrored to the dedicated error log when the level is error) and forwarded to
+// syslog with the explicit level. The category is passed in explicitly, derived
+// from the raw message's "[MARKER]" prefix.
+func writeSlogLine(line string, cat Category, level slog.Level) error {
+	isErr := level >= slog.LevelError
+	if err := writeFileLineWithError(line, cat, isErr); err != nil {
+		return err
+	}
+	enqueueSyslogLevel(line, level)
 	return nil
 }
 

@@ -181,10 +181,10 @@ func loadRunConfig() *config.AppConfig {
 		os.Exit(1)
 	}
 	config.Current = appCfg
-	// OPT4/F25 â€” honor the configured log level (debug/info/warn/error). The
-	// default is info, so the hot per-poll debug lines stay quiet unless an
-	// operator opts in via log_level=debug.
-	logs.SetLevelFromConfig(appCfg.DSCPullServer.LogLevel)
+	// OPT4/F25 â€” honor the configured log level (debug/info/warn/error) and
+	// format (text/json). The default is info, so the hot per-poll debug lines
+	// stay quiet unless an operator opts in via log_level=debug.
+	logs.SetupSlog(appCfg.DSCPullServer.LogLevel, appCfg.DSCPullServer.LogFormat)
 	return appCfg
 }
 
