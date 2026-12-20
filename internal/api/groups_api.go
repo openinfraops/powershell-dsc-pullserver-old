@@ -35,6 +35,27 @@ func GroupListHandler(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, groups)
 }
 
+// GroupOverlapsHandler lists the nodes whose tags match the membership rules of
+// more than one ring, with the ring they resolve to and the others they also
+// match (SEC2/F31). High flags a node whose resolved ring is upstream of another
+// matched ring in the release order, i.e. the node would be served from a ring
+// that releases before another ring it also matches.
+// GET /api/v1/groups/overlaps (admin only)
+func GroupOverlapsHandler(w http.ResponseWriter, r *http.Request) {
+	database := db.Shared()
+	if !auth.IsAdmin(r, database) {
+		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+		return
+	}
+	overlaps, err := db.ListOverlapNodes(database)
+	if err != nil {
+		logs.WriteLogFile("GroupOverlapsHandler: DB query error: " + err.Error())
+		http.Error(w, "DB query error", http.StatusInternalServerError)
+		return
+	}
+	writeJSON(w, overlaps)
+}
+
 // GroupGetHandler returns a single group.
 // GET /api/v1/groups/{id} (admin only)
 func GroupGetHandler(w http.ResponseWriter, r *http.Request) {
@@ -146,9 +167,10 @@ func GroupUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Name        string `json:"name"`
-		Description string `json:"description"`
-		Position    int    `json:"position"`
+		Name          string `json:"name"`
+		Description   string `json:"description"`
+		Position      int    `json:"position"`
+		ConfirmChange bool   `json:"confirm_change"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Name == "" {
 		if err != nil {
@@ -159,9 +181,28 @@ func GroupUpdateHandler(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid payload: name is required", http.StatusBadRequest)
 		return
 	}
-	if err := db.UpdateGroup(database, id, req.Name, req.Description, req.Position); err != nil {
-		logs.WriteLogFile("GroupUpdateHandler: DB update error: " + err.Error())
-		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+	// SEC2/F31 — changing a ring's position re-orders the matching priority and
+	// can move nodes to another ring. Report how many would move and require
+	// confirmation above zero (409 otherwise); the move is audited.
+	old, err := db.GetGroup(database, id)
+	if err != nil {
+		logs.WriteLogFile("GroupUpdateHandler: DB query error: " + err.Error())
+		http.Error(w, "DB query error", http.StatusInternalServerError)
+		return
+	}
+	if old == nil {
+		http.Error(w, "Group not found", http.StatusNotFound)
+		return
+	}
+	applied := applyGroupChangeWithMovePreview(w, r, database, "group.rule_change",
+		fmt.Sprintf("group %s position change (id=%d)", req.Name, id), req.ConfirmChange,
+		func() error {
+			return db.UpdateGroup(database, id, req.Name, req.Description, req.Position)
+		},
+		func() error {
+			return db.UpdateGroup(database, id, old.Name, old.Description, old.Position)
+		})
+	if !applied {
 		return
 	}
 	_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
@@ -299,7 +340,7 @@ func GroupRuleCreateHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rule, ok := decodeRule(w, r)
+	rule, _, ok := decodeRule(w, r)
 	if !ok {
 		return
 	}
@@ -352,13 +393,30 @@ func GroupRuleUpdateHandler(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	rule, ok := decodeRule(w, r)
+	rule, confirmChange, ok := decodeRule(w, r)
 	if !ok {
 		return
 	}
-	if err := db.UpdateGroupRule(database, ruleID, rule.GroupID, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Priority, rule.Enabled); err != nil {
-		logs.WriteLogFile("GroupRuleUpdateHandler: DB update error: " + err.Error())
-		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+	// SEC2/F31 — saving a rule can move nodes to another ring. Report how many
+	// would move and require confirmation above zero (409 otherwise).
+	old, err := db.GetGroupRule(database, ruleID)
+	if err != nil {
+		logs.WriteLogFile("GroupRuleUpdateHandler: DB query error: " + err.Error())
+		http.Error(w, "DB query error", http.StatusInternalServerError)
+		return
+	}
+	applied := applyGroupChangeWithMovePreview(w, r, database, "group.rule_change",
+		fmt.Sprintf("rule id=%d update", ruleID), confirmChange,
+		func() error {
+			return db.UpdateGroupRule(database, ruleID, rule.GroupID, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Priority, rule.Enabled)
+		},
+		func() error {
+			if old == nil {
+				return nil
+			}
+			return db.UpdateGroupRule(database, ruleID, old.GroupID, old.MatchOn, old.NamePattern, old.TagKey, old.TagValue, old.Priority, old.Enabled)
+		})
+	if !applied {
 		return
 	}
 	_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database),
@@ -495,20 +553,21 @@ func parseID(w http.ResponseWriter, r *http.Request, key string) (int64, bool) {
 	return id, true
 }
 
-func decodeRule(w http.ResponseWriter, r *http.Request) (*schema.GroupRule, bool) {
+func decodeRule(w http.ResponseWriter, r *http.Request) (*schema.GroupRule, bool, bool) {
 	var req struct {
-		GroupID     int64  `json:"group_id"`
-		MatchOn     string `json:"match_on"`
-		NamePattern string `json:"name_pattern"`
-		TagKey      string `json:"tag_key"`
-		TagValue    string `json:"tag_value"`
-		Priority    int    `json:"priority"`
-		Enabled     *bool  `json:"enabled"`
+		GroupID       int64  `json:"group_id"`
+		MatchOn       string `json:"match_on"`
+		NamePattern   string `json:"name_pattern"`
+		TagKey        string `json:"tag_key"`
+		TagValue      string `json:"tag_value"`
+		Priority      int    `json:"priority"`
+		Enabled       *bool  `json:"enabled"`
+		ConfirmChange bool   `json:"confirm_change"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logs.WriteLogFile("decodeRule: Invalid payload: " + err.Error())
 		http.Error(w, "Invalid payload", http.StatusBadRequest)
-		return nil, false
+		return nil, false, false
 	}
 	// R3 — a rule based on the node name only is no longer allowed (the node
 	// declares its own name at registration). Only "tag" and "both" (tag AND
@@ -517,11 +576,11 @@ func decodeRule(w http.ResponseWriter, r *http.Request) (*schema.GroupRule, bool
 	case "tag", "both":
 	default:
 		http.Error(w, "Invalid match_on: must be 'tag' or 'both' (a rule based on the node name only is not allowed)", http.StatusBadRequest)
-		return nil, false
+		return nil, false, false
 	}
 	if strings.TrimSpace(req.TagKey) == "" {
 		http.Error(w, "match_on="+req.MatchOn+" requires a non-empty tag_key", http.StatusBadRequest)
-		return nil, false
+		return nil, false, false
 	}
 	enabled := true
 	if req.Enabled != nil {
@@ -535,5 +594,5 @@ func decodeRule(w http.ResponseWriter, r *http.Request) (*schema.GroupRule, bool
 		TagValue:    req.TagValue,
 		Priority:    req.Priority,
 		Enabled:     enabled,
-	}, true
+	}, req.ConfirmChange, true
 }

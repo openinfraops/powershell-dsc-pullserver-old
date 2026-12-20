@@ -13,9 +13,10 @@ import (
 
 // bulkAgentReq is the common body of bulk operations on nodes.
 type bulkAgentReq struct {
-	AgentIDs []string `json:"agent_ids"`
-	Key      string   `json:"key"`
-	Value    string   `json:"value"`
+	AgentIDs       []string `json:"agent_ids"`
+	Key            string   `json:"key"`
+	Value          string   `json:"value"`
+	ConfirmOverlap bool     `json:"confirm_overlap"`
 }
 
 // bulkAgentResult is the common response of bulk operations.
@@ -196,6 +197,18 @@ func BulkAgentsTagsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 
 	driver := global.AppConfig.Database.Driver
+	// SEC2/F31 — a bulk tag that would make ANY node match rules of two rings is
+	// refused (409) unless the operator confirms the overlap.
+	overlapping := []string{}
+	for _, id := range req.AgentIDs {
+		if matched, err := db.MatchingGroupsAfterTagAdd(database, id, req.Key, req.Value); err == nil && len(matched) > 1 {
+			overlapping = append(overlapping, id)
+		}
+	}
+	if len(overlapping) > 0 && !req.ConfirmOverlap {
+		tagOverlapResponseBulk(w, overlapping, req.Key, req.Value)
+		return
+	}
 	processed, failed := 0, 0
 	errs := []string{}
 	changes := []string{}
@@ -231,6 +244,12 @@ func BulkAgentsTagsHandler(w http.ResponseWriter, r *http.Request) {
 			"tag.set", "agent",
 			fmt.Sprintf("Bulk set tag %s=%s on %d agent(s): %s", req.Key, req.Value, processed, strings.Join(changes, ", ")),
 			auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		if req.ConfirmOverlap && len(overlapping) > 0 {
+			_ = db.InsertAudit(database, driver, currentUserEmail(r, database),
+				"tag.overlap.confirm", "agent",
+				fmt.Sprintf("Admin confirmed an overlapping bulk tag %s=%s on %d agent(s)", req.Key, req.Value, len(overlapping)),
+				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		}
 	}
 	writeBulkResult(w, processed, failed, errs)
 }

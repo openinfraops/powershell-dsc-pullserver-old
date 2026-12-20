@@ -564,28 +564,59 @@ func ListQuarantinedAgents(database *sql.DB) ([]schema.GroupAssignment, error) {
 // evaluates ALL enabled rules across groups, ordered by group position then
 // rule priority, so a node resolves to exactly one effective group and can
 // never be a member of two groups at once. Only "tag"/"both" rules can match
-// (a bare "name" rule never does — R3).
+// (a bare "name" rule never does — R3). It is the first element of MatchingGroups;
+// the overlap report and the write-time check use all of them (SEC2/F31).
 func ruleMatchingGroup(database *sql.DB, nodeName string, tags map[string][]string) (*schema.ResolvedGroup, error) {
-	rows, err := database.Query(`SELECT r.group_id, r.match_on, COALESCE(r.name_pattern, ''), COALESCE(r.tag_key, ''), COALESCE(r.tag_value, ''), COALESCE(r.priority, 0), r.enabled, g.name, g.position
+	all, err := MatchingGroups(database, nodeName, tags)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) == 0 {
+		return nil, nil
+	}
+	return &all[0], nil
+}
+
+// MatchingGroups returns every group whose enabled membership rule(s) match the
+// node, ordered by group position (0 first), then rule priority, then rule id —
+// the "matching priority" (SEC2/F31). A node normally resolves to exactly one
+// effective group (ruleMatchingGroup returns the first element), but when tags
+// overlap several rules the full list is what the overlap report and the
+// tag-write confirmation need to flag the ambiguity. Only "tag"/"both" rules can
+// match (a bare "name" rule never does — R3).
+func MatchingGroups(database *sql.DB, nodeName string, tags map[string][]string) ([]schema.ResolvedGroup, error) {
+	rows, err := database.Query(`SELECT r.group_id, r.match_on, COALESCE(r.name_pattern, ''), r.tag_key, COALESCE(r.tag_value, ''), g.name, g.position
 		FROM group_rules r JOIN deployment_groups g ON g.id = r.group_id WHERE r.enabled = 1 ORDER BY g.position ASC, r.priority ASC, r.id ASC`)
 	if err != nil {
+		// A database (or test harness) that has not created the deployment-ring
+		// tables has no rules to match; treat it as "no group matches" rather than
+		// failing the whole call (the tag-write overlap check must not break a
+		// legacy database that predates grouping).
+		if isMissingTable(err) || isMissingColumn(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	defer rows.Close()
 
+	var out []schema.ResolvedGroup
+	seen := map[int64]bool{}
 	for rows.Next() {
 		var gid int64
 		var matchOn, namePattern, tagKey, tagValue, gname string
-		var priority, pos int
-		var enabled int
-		if err := rows.Scan(&gid, &matchOn, &namePattern, &tagKey, &tagValue, &priority, &enabled, &gname, &pos); err != nil {
+		var pos int
+		if err := rows.Scan(&gid, &matchOn, &namePattern, &tagKey, &tagValue, &gname, &pos); err != nil {
 			continue
 		}
-		if enabled == 1 && ruleMatchesNode(matchOn, namePattern, tagKey, tagValue, nodeName, tags) {
-			return &schema.ResolvedGroup{ID: gid, Name: gname, Position: pos}, nil
+		if seen[gid] {
+			continue
+		}
+		if ruleMatchesNode(matchOn, namePattern, tagKey, tagValue, nodeName, tags) {
+			out = append(out, schema.ResolvedGroup{ID: gid, Name: gname, Position: pos})
+			seen[gid] = true
 		}
 	}
-	return nil, nil
+	return out, rows.Err()
 }
 
 // resolveAgentMembership returns the effective group of an agent (nil when none)
@@ -687,6 +718,100 @@ func resolveAutoGroupID(database *sql.DB, agentID string) int64 {
 	return g.ID
 }
 
+// MatchingGroupsAfterTagAdd returns the matched groups a node would resolve to if
+// the given tag key/value were added, WITHOUT writing it. It is used by the
+// tag-write overlap check (SEC2/F31) to decide whether adding a tag would make
+// the node match rules of two rings.
+func MatchingGroupsAfterTagAdd(database *sql.DB, agentID, key, value string) ([]schema.ResolvedGroup, error) {
+	var nodeName string
+	_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+	tags, err := GetAgentTags(database, agentID)
+	if err != nil {
+		return nil, err
+	}
+	key = normalizeTagKey(key)
+	next := make(map[string][]string, len(tags))
+	for k, vs := range tags {
+		next[k] = append([]string(nil), vs...)
+	}
+	next[key] = append(next[key], value)
+	return MatchingGroups(database, nodeName, next)
+}
+
+// listTransitiveDependents returns the set of group ids that transitively depend
+// on groupID in the deployment-ring DAG (group_dependencies). A ring B depends on
+// ring A when A must release first; A is then "upstream" of B. The overlap report
+// flags HIGH when the resolved (winning) ring is upstream of another matched ring,
+// i.e. the node is served from a ring that releases before a ring it also matches.
+func listTransitiveDependents(database *sql.DB, groupID int64) (map[int64]bool, error) {
+	seen := map[int64]bool{}
+	queue := []int64{groupID}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		deps, err := ListGroupDependents(database, cur)
+		if err != nil {
+			return nil, err
+		}
+		for _, d := range deps {
+			if seen[d] {
+				continue
+			}
+			seen[d] = true
+			queue = append(queue, d)
+		}
+	}
+	return seen, nil
+}
+
+// ListOverlapNodes returns every non-deleted node whose tags match the membership
+// rules of more than one ring, with the ring it resolves to (first match) and the
+// others it also matches. High flags a node whose resolved ring is upstream of
+// another matched ring in the release order (a precedence that releases the node
+// before that upstream ring validated the version). It is the backing data for
+// GET /api/v1/groups/overlaps (SEC2/F31).
+func ListOverlapNodes(database *sql.DB) ([]schema.GroupOverlap, error) {
+	ids, err := activeAgentIDs(database)
+	if err != nil {
+		return nil, err
+	}
+	var out []schema.GroupOverlap
+	for _, agentID := range ids {
+		var nodeName string
+		_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+		tags, _ := GetAgentTags(database, agentID)
+		all, err := MatchingGroups(database, nodeName, tags)
+		if err != nil {
+			continue
+		}
+		if len(all) < 2 {
+			continue
+		}
+		winner := all[0]
+		dependents, err := listTransitiveDependents(database, winner.ID)
+		if err != nil {
+			return nil, err
+		}
+		high := false
+		others := []string{}
+		for _, g := range all[1:] {
+			others = append(others, g.Name)
+			if dependents[g.ID] {
+				high = true
+			}
+		}
+		out = append(out, schema.GroupOverlap{
+			AgentID:  agentID,
+			NodeName: nodeName,
+			Resolved: winner.Name,
+			WinnerID: winner.ID,
+			Others:   others,
+			High:     high,
+		})
+	}
+	return out, nil
+}
+
 // ruleMatchesNode evaluates a membership rule against a node's name and tags.
 // Only "tag" and "both" (tag AND name regex) are allowed. A bare "name" rule is
 // never accepted: the node declares its own name at registration, so a name
@@ -767,13 +892,29 @@ func nameMatchesRule(nodeName, pattern string) bool {
 }
 
 // tagsMatchRule tests a node's tags against a key/value expectation. An empty
-// tag_value matches any non-empty value under the key.
+// tag_value matches any non-empty value under the key. The key is looked up by
+// its normalized (lower-cased) form, so a rule key `Env` matches a tag stored as
+// `env` and vice-versa (SEC2/F31): the value comparison was already
+// case-insensitive, and now so is the key lookup. The map is scanned for a
+// normalized-key match so a directly-constructed map (not read via GetAgentTags,
+// which lower-cases) also behaves case-insensitively.
 func tagsMatchRule(tags map[string][]string, key, value string) bool {
 	if key == "" {
 		return false
 	}
-	vals, ok := tags[key]
-	if !ok {
+	want := normalizeTagKey(key)
+	var vals []string
+	if v, ok := tags[want]; ok {
+		vals = v
+	} else {
+		for k, v := range tags {
+			if normalizeTagKey(k) == want {
+				vals = v
+				break
+			}
+		}
+	}
+	if vals == nil {
 		return false
 	}
 	for _, v := range vals {

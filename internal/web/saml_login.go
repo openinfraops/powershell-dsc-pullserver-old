@@ -25,10 +25,12 @@ const samlSubjectFormatClaim = "urn:openinfraops:saml:subject:claim"
 // determined. It prefers the configured user_mapping.subject claim (which lets an
 // operator use a stable attribute such as objectidentifier when the IdP issues a
 // transient/entity NameID). Without a configured claim it falls back to the
-// assertion Subject/NameID, but only when its format is stable; a transient or
-// entity NameID is re-issued per login and would break the binding, so it is
+// assertion Subject/NameID, but only when its format is stable: persistent, or a
+// mutable format (emailAddress/unspecified/empty) when the operator has explicitly
+// allowed it (allowMutable, dsc_settings.saml_allow_mutable_nameid). A transient
+// or entity NameID is re-issued per login and would break the binding, so it is
 // rejected (fail-closed) to avoid re-binding a different value on every login.
-func resolveSamlFederatedSubject(appCfg *schema.AppConfig, session samlsp.Session, attrMap samlsp.Attributes) (subject, format string, ok bool, reason string) {
+func resolveSamlFederatedSubject(appCfg *schema.AppConfig, session samlsp.Session, attrMap samlsp.Attributes, allowMutable bool) (subject, format string, ok bool, reason string) {
 	if appCfg.SAML.UserMapping.Subject != "" {
 		v := strings.TrimSpace(firstAttr(attrMap, appCfg.SAML.UserMapping.Subject))
 		if v == "" {
@@ -44,7 +46,7 @@ func resolveSamlFederatedSubject(appCfg *schema.AppConfig, session samlsp.Sessio
 	if !okNameID {
 		return "", "", false, "SAML Subject/NameID missing"
 	}
-	if !auth.IsStableSAMLNameIDFormat(nameID.Format) {
+	if !auth.IsStableSAMLNameIDFormat(nameID.Format, allowMutable) {
 		return "", "", false, "NameID format is not stable (" + nameID.Format + "); configure user_mapping.subject"
 	}
 	v := strings.TrimSpace(nameID.Value)
@@ -137,7 +139,11 @@ func SAMLLoginHandler(dbConn *sql.DB) http.HandlerFunc {
 		// login, so it can never be used as an immutable identity (see
 		// resolveSamlFederatedSubject).
 		issuer := auth.SamlIdPIssuer()
-		subject, subjectFormat, subjectOK, subjectReason := resolveSamlFederatedSubject(appCfg, attributesIface, attrMap)
+		// SEC4/F15: read the operator's escape hatch for mutable NameID formats
+		// once for this request; a mutable (email/unspecified/empty) NameID is
+		// only accepted when the operator explicitly allowed it.
+		allowMutableNameID := db.SamlAllowMutableNameID(dbConn)
+		subject, subjectFormat, subjectOK, subjectReason := resolveSamlFederatedSubject(appCfg, attributesIface, attrMap, allowMutableNameID)
 		if issuer == "" {
 			subjectReason = "IdP issuer is not initialized"
 		}
@@ -148,6 +154,14 @@ func SAMLLoginHandler(dbConn *sql.DB) http.HandlerFunc {
 			log.Printf("[SAML] Missing immutable federated identity (issuer=%q subject=%q reason=%q); access denied", issuer, subject, subjectReason)
 			http.Error(w, "SAML federated identity missing", http.StatusForbidden)
 			return
+		}
+		// SEC4/F15: when the binding relies on a mutable NameID format (the
+		// operator's escape hatch), warn on every login and audit the first one so
+		// the operator knows the IdP should be migrated to persistent.
+		if auth.IsMutableSAMLNameIDFormat(subjectFormat) {
+			log.Printf("[WARN][SAML] Login accepted a mutable NameID format (%s) for subject %q; switch the IdP to persistent or configure user_mapping.subject", subjectFormat, subject)
+			_ = db.InsertAuditIfAbsent(dbConn, appCfg.Database.Driver, email, "saml.login.mutable_nameid", "user",
+				"SAML login accepted a mutable NameID format ("+subjectFormat+")", r.RemoteAddr)
 		}
 		driverName := appCfg.Database.Driver
 		userId, isActiveBool, err := db.GetSamlUserByFederation(dbConn, issuer, subject)

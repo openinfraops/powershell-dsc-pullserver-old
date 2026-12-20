@@ -22,6 +22,22 @@ func InsertAudit(db *sql.DB, driverName string, userEmail, action, target, detai
 	return InsertAuditBeforeAfter(db, driverName, userEmail, action, target, details, "", "", ip)
 }
 
+// InsertAuditIfAbsent inserts an audit entry only if no prior row with the same
+// action exists. It is used for "first time" events (e.g. the first SAML login
+// accepted with a mutable NameID format) so a recurring condition is audited once
+// instead of flooding the audit log. Returns the underlying error on a real
+// failure; a missing audit table is surfaced (callers fail closed).
+func InsertAuditIfAbsent(db *sql.DB, driverName string, userEmail, action, target, details, ip string) error {
+	var existing int
+	if err := db.QueryRow(`SELECT COUNT(*) FROM audit WHERE action = ?`, action).Scan(&existing); err != nil {
+		return err
+	}
+	if existing > 0 {
+		return nil
+	}
+	return InsertAudit(db, driverName, userEmail, action, target, details, ip)
+}
+
 // InsertAuditBeforeAfter inserts an audit entry, optionally with the structured
 // before/after value of the changed field (see audit #95 review gap #7). The
 // free-text `details` message is always present; before_value/after_value let a

@@ -22,6 +22,11 @@ import (
 // GET /api/v1/rollout
 func RolloutOverviewHandler(w http.ResponseWriter, r *http.Request) {
 	database := db.Shared()
+	// R8 (SEC3/F14): the read-only rollout overview is visible to any
+	// authenticated user, but some gate fields are administrator-only. A role
+	// that is not admin still needs the counts and the state for the tracking
+	// screen; it must not see an administrator's identity or the raw node names.
+	admin := auth.IsAdmin(r, database)
 	groups, err := db.ListGroups(database)
 	if err != nil {
 		logs.WriteLogFile("RolloutOverviewHandler: DB query error: " + err.Error())
@@ -39,6 +44,16 @@ func RolloutOverviewHandler(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		gate, _ := db.GetGroupGate(database, g.ID)
+		// R8 (SEC3/F14): blank the administrator-only fields for a non-admin
+		// role; keep the counts and the gate state for everyone.
+		missingNodes := gate.MissingNodes
+		forcedBy := gate.ForcedBy
+		forcedReason := gate.ForcedReason
+		if !admin {
+			missingNodes = ""
+			forcedBy = ""
+			forcedReason = ""
+		}
 		policy, _ := db.GetRolloutPolicy(database, g.ID)
 		progress, _ := db.ComputeGroupProgress(database, g.ID)
 		deps, _ := db.ListGroupDependencies(database, g.ID)
@@ -64,10 +79,10 @@ func RolloutOverviewHandler(w http.ResponseWriter, r *http.Request) {
 				"validated_members": gate.ValidatedMembers,
 				"total_members":     gate.TotalMembers,
 				"blocking_reason":   gate.BlockingReason,
-				"missing_nodes":     gate.MissingNodes,
+				"missing_nodes":     missingNodes,
 				"forced_version":    gate.ForcedVersion,
-				"forced_by":         gate.ForcedBy,
-				"forced_reason":     gate.ForcedReason,
+				"forced_by":         forcedBy,
+				"forced_reason":     forcedReason,
 				"forced_at":         gate.ForcedAt,
 				"frozen_manually":   gate.FrozenManually,
 				// Version-scoped deployment window (Partie B.1): the version whose
@@ -129,6 +144,11 @@ func RolloutPauseHandler(w http.ResponseWriter, r *http.Request) {
 // GET /api/v1/rollout/gates/{id}/events (read, any authenticated user)
 func RolloutGateEventsHandler(w http.ResponseWriter, r *http.Request) {
 	database := db.Shared()
+	// R8 (SEC3/F14): the gate history is readable by any authenticated user,
+	// but it records who acted and why. A non-admin role gets only the event
+	// type, the gate state (version/percent) and the timestamp; the actor and
+	// the reason are dropped.
+	admin := auth.IsAdmin(r, database)
 	id, ok := parseID(w, r, "id")
 	if !ok {
 		return
@@ -143,6 +163,21 @@ func RolloutGateEventsHandler(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		logs.WriteLogFile("RolloutGateEventsHandler: DB query error: " + err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
+		return
+	}
+	if !admin {
+		sanitized := make([]map[string]interface{}, 0, len(events))
+		for _, e := range events {
+			sanitized = append(sanitized, map[string]interface{}{
+				"ID":        e.ID,
+				"GroupID":   e.GroupID,
+				"Action":    e.Action,
+				"Version":   e.Version,
+				"Percent":   e.Percent,
+				"CreatedAt": e.CreatedAt,
+			})
+		}
+		writeJSON(w, sanitized)
 		return
 	}
 	writeJSON(w, events)

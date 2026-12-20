@@ -1034,7 +1034,39 @@ func pullOrphanGate(database *sql.DB) (GateDecision, error) {
 }
 
 // evaluateGroupGate computes the gate decision for a group.
+// evaluateGroupGate evaluates the gate of a single ring. It is a thin wrapper
+// over the memoized recursion (FN2/F3): gate dependencies are transitive, so a
+// ring is open only when every upstream ring is also open (not merely satisfied
+// at promotion_percent).
 func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateDecision, error) {
+	driver := ""
+	if global.AppConfig != nil {
+		driver = global.AppConfig.Database.Driver
+	}
+	return evaluateGroupGateMemo(database, driver, groupID, groupName, map[int64]GateDecision{})
+}
+
+// evaluateGroupGateMemo evaluates a ring's gate, recursing on its dependencies
+// and memoizing each result. The dependency DAG is acyclic (cycles are rejected
+// on save), so the recursion terminates; the memo keeps the cost linear in the
+// number of rings. The pull path reads the persisted decision, so the extra work
+// is in the monitor only.
+func evaluateGroupGateMemo(database *sql.DB, driver string, groupID int64, groupName string, memo map[int64]GateDecision) (GateDecision, error) {
+	if d, ok := memo[groupID]; ok {
+		return d, nil
+	}
+	d, err := evaluateGroupGateBody(database, driver, groupID, groupName, memo)
+	if err == nil {
+		memo[groupID] = d
+	}
+	return d, err
+}
+
+// evaluateGroupGateBody is the current gate body, decoupled from the wrapper so
+// an upstream ring can be evaluated recursively. It reports the root cause in the
+// reason string (e.g. `blocked by upstream "val": blocked by upstream "rec":
+// blocked by "dev": 60 % validated`).
+func evaluateGroupGateBody(database *sql.DB, driver string, groupID int64, groupName string, memo map[int64]GateDecision) (GateDecision, error) {
 	policy, err := GetRolloutPolicy(database, groupID)
 	if err != nil {
 		return gateErrorDecision(groupName, "rollout policy", err), nil
@@ -1054,7 +1086,8 @@ func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateD
 		return GateDecision{Blocked: true, State: GateStateFrozen, GroupName: groupName,
 			Reason: fmt.Sprintf("group %q is frozen by an administrator", groupName)}, nil
 	}
-	// A version-scoped force keeps the gate open for the current version.
+	// A version-scoped force keeps the gate open for the current version, and
+	// also skips the observation soak (F10) so an administrator can expedite.
 	if cur.State == GateStateForcedOpen && cur.ForcedVersion != "" && cur.ForcedVersion == currentGroupVersion(database, groupID) {
 		return GateDecision{Blocked: false, State: GateStateForcedOpen, GroupName: groupName}, nil
 	}
@@ -1070,7 +1103,8 @@ func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateD
 				Reason: fmt.Sprintf("group %q auto-frozen: %.0f%% of nodes failing (> %.0f%% tolerance)", groupName, failedRatio, policy.FailureTolerancePct)}, nil
 		}
 	}
-	// Dependencies must be satisfied at promotion_percent.
+	// Dependencies must be satisfied at promotion_percent AND not be blocked
+	// themselves (transitive, FN2/F3).
 	deps, err := ListGroupDependencies(database, groupID)
 	if err != nil {
 		return gateErrorDecision(groupName, "list dependencies", err), nil
@@ -1090,6 +1124,7 @@ func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateD
 			if policy.EmptyDependency == EmptyDependencyOpen {
 				continue
 			}
+			clearObservation(database, groupID)
 			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName,
 				Reason: fmt.Sprintf("blocked by empty group %q: no active member (empty_dependency=%s)", depName, EmptyDependencyDefault)}, nil
 		}
@@ -1099,7 +1134,33 @@ func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateD
 			if len(depProgress.Missing) > 0 {
 				reason += "; awaiting: " + strings.Join(depProgress.Missing, ", ")
 			}
+			clearObservation(database, groupID)
 			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName, Reason: reason, Percent: percent}, nil
+		}
+		// FN2/F3: the upstream ring's OWN gate must not be blocked/frozen.
+		upstream, err := evaluateGroupGateMemo(database, driver, depID, depName, memo)
+		if err != nil {
+			return gateErrorDecision(groupName, "upstream gate "+depName, err), nil
+		}
+		if upstream.Blocked {
+			clearObservation(database, groupID)
+			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName,
+				Reason: fmt.Sprintf("blocked by upstream %q: %s", depName, upstream.Reason)}, nil
+		}
+	}
+	// FN2/F10 — observation window: a ring with dependencies opens only once they
+	// have continuously satisfied the threshold for observation_minutes. A ring
+	// with no dependencies has nothing to observe.
+	if policy.ObservationMinutes > 0 && len(deps) > 0 {
+		version := currentGroupVersion(database, groupID)
+		elapsed, err := observationElapsed(database, driver, groupID, version)
+		if err != nil {
+			return gateErrorDecision(groupName, "observation window", err), nil
+		}
+		need := time.Duration(policy.ObservationMinutes) * time.Minute
+		if elapsed < need {
+			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName,
+				Reason: fmt.Sprintf("observing upstream rings: %d of %d min elapsed", int(elapsed.Minutes()), policy.ObservationMinutes)}, nil
 		}
 	}
 	// Manual promotion mode: the gate stays closed until an admin approves the
@@ -1109,6 +1170,47 @@ func evaluateGroupGate(database *sql.DB, groupID int64, groupName string) (GateD
 			Reason: fmt.Sprintf("group %q requires manual promotion approval", groupName)}, nil
 	}
 	return GateDecision{Blocked: false, State: GateStateOpen, GroupName: groupName}, nil
+}
+
+// observationElapsed reports how long the dependencies of a ring have been
+// continuously satisfied for the ring's current version. The first call after
+// the dependencies become satisfied (or after the ring's version changes) starts
+// the clock (FN2/F10).
+func observationElapsed(database *sql.DB, driver string, groupID int64, version string) (time.Duration, error) {
+	var since sql.NullString
+	var sv sql.NullString
+	err := database.QueryRow(`SELECT satisfied_since, satisfied_version FROM group_gate WHERE group_id = ?`, groupID).Scan(&since, &sv)
+	if err != nil && err != sql.ErrNoRows {
+		return 0, err
+	}
+	if since.Valid && sv.Valid && sv.String == version {
+		if ts, ok := parseDBTimeString(since.String); ok {
+			return time.Since(ts), nil
+		}
+	}
+	// Start (or restart) the clock for this version. The MSSQL upsert uses the
+	// MERGE form used elsewhere; SQLite uses ON CONFLICT.
+	if strings.ToLower(driver) == "mssql" || strings.ToLower(driver) == "sqlserver" {
+		_, err = database.Exec(`MERGE group_gate AS t
+			USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+			WHEN MATCHED THEN UPDATE SET satisfied_since = ?, satisfied_version = ?
+			WHEN NOT MATCHED THEN INSERT (group_id, satisfied_since, satisfied_version) VALUES (?, ?, ?);`,
+			groupID, NowValue(driver), version, groupID, NowValue(driver), version)
+	} else {
+		_, err = database.Exec(`INSERT INTO group_gate (group_id, satisfied_since, satisfied_version) VALUES (?, ?, ?)
+			ON CONFLICT(group_id) DO UPDATE SET satisfied_since = excluded.satisfied_since, satisfied_version = excluded.satisfied_version`,
+			groupID, NowValue(driver), version)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return 0, nil
+}
+
+// clearObservation stops the observation clock when a dependency stops satisfying
+// the threshold, so a flapping upstream ring cannot accumulate soak time (FN2/F10).
+func clearObservation(database *sql.DB, groupID int64) {
+	_, _ = database.Exec(`UPDATE group_gate SET satisfied_since = NULL, satisfied_version = NULL WHERE group_id = ?`, groupID)
 }
 
 // evaluateOrphanGate opens the orphan ring only once every real gated group is

@@ -168,6 +168,28 @@ func ListMigratableSamlAccounts(db *sql.DB) ([]MigratableSamlAccount, error) {
 	return out, rows.Err()
 }
 
+// CountMutableSAMLNameIDUsers returns the number of SAML accounts currently bound
+// with a mutable NameID format (emailAddress, unspecified or empty/NULL subject
+// format). SEC4/F15 uses it to require an explicit confirmation before the
+// operator turns saml_allow_mutable_nameid off, so the impact is visible. A
+// persistent binding (or a user_mapping.subject claim) is never counted.
+func CountMutableSAMLNameIDUsers(db *sql.DB) (int, error) {
+	var n int
+	err := db.QueryRow(`
+		SELECT COUNT(*) FROM users
+		WHERE source = 'saml'
+		  AND saml_subject IS NOT NULL
+		  AND (saml_subject_format IS NULL
+		       OR saml_subject_format = ''
+		       OR LOWER(saml_subject_format) IN (?, ?, ?, ?))`,
+		"urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress",
+		"urn:oasis:names:tc:saml:1.1:nameid-format:unspecified",
+		"urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress",
+		"urn:oasis:names:tc:saml:2.0:nameid-format:unspecified",
+	).Scan(&n)
+	return n, err
+}
+
 // GetMigratableSamlAccountByEmail returns a migration-eligible SAML account
 // whose e-mail matches, or sql.ErrNoRows when none (or when the account is local
 // or already bound to a stable identity).

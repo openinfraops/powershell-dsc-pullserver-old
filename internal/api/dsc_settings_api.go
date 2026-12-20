@@ -35,6 +35,14 @@ type DscSettingsDTO struct {
 	// quarantine switch on when doing so would quarantine nodes: it must equal the
 	// number of active nodes that would be quarantined, or the API answers 409.
 	QuarantineConfirmCount int `json:"quarantine_confirm_count"`
+	// SamlAllowMutableNameID is the SEC4/F15 escape hatch: when true, a SAML
+	// NameID whose format is mutable (emailAddress, unspecified or empty) is still
+	// accepted to bind a federated identity. Fresh default false (refuse).
+	SamlAllowMutableNameID bool `json:"saml_allow_mutable_nameid"`
+	// SamlAllowMutableConfirmCount is the confirmation field required to turn the
+	// escape hatch OFF while SAML accounts are bound with a mutable format: it
+	// must equal the number of such accounts, or the API answers 409.
+	SamlAllowMutableConfirmCount int `json:"saml_allow_mutable_confirm_count"`
 	// GroupDeploymentPaused is the global deploy-by-group pause (Partie B.2): when
 	// true the rollout is suspended for every ring (a clean stop) without opening
 	// the gate.
@@ -115,6 +123,7 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 			RegistrationValidationMode:  settings.RegistrationValidationMode,
 			GroupDeploymentEnabled:      settings.GroupDeploymentEnabled,
 			QuarantineEnabled:           settings.QuarantineEnabled,
+			SamlAllowMutableNameID:      settings.SamlAllowMutableNameID,
 			GroupDeploymentPaused:       db.GroupDeploymentPaused(database),
 			RolloutMembershipRefreshBatch: db.RolloutMembershipRefreshBatch(database),
 		})
@@ -208,6 +217,28 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 		}
+		// SEC4/F15 — turning the mutable-NameID escape hatch OFF does not unbind
+		// any account, but it refuses later logins whose NameID format is mutable.
+		// Ask for an explicit confirmation that matches the number of SAML accounts
+		// currently bound with a mutable format, so the operator sees the impact.
+		disablingMutable := !req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
+		if disablingMutable {
+			affected, mErr := db.CountMutableSAMLNameIDUsers(database)
+			if mErr != nil {
+				http.Error(w, "Failed to compute mutable NameID impact", http.StatusInternalServerError)
+				return
+			}
+			if affected > 0 && req.SamlAllowMutableConfirmCount != affected {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusConflict)
+				_ = json.NewEncoder(w).Encode(map[string]any{
+					"error":                    "saml_allow_mutable_nameid=0 would refuse " + fmt.Sprintf("%d", affected) + " SAML account(s) bound with a mutable NameID; set saml_allow_mutable_confirm_count to confirm",
+					"saml_allow_mutable_affected": affected,
+					"saml_allow_mutable_confirm_count": affected,
+				})
+				return
+			}
+		}
 		if err := db.SaveDscSettings(database, driver, db.DscSettings{
 			CertificateRotationEnabled:  req.CertificateRotationEnabled,
 			CertificateRenewalDays:      req.CertificateRenewalDays,
@@ -225,6 +256,7 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 			RegistrationValidationMode:  req.RegistrationValidationMode,
 			GroupDeploymentEnabled:      req.GroupDeploymentEnabled,
 			QuarantineEnabled:           req.QuarantineEnabled,
+			SamlAllowMutableNameID:      req.SamlAllowMutableNameID,
 			LegacyImported:              true,
 		}); err != nil {
 			http.Error(w, "Failed to save DSC settings", http.StatusInternalServerError)
@@ -246,6 +278,14 @@ func DscSettingsAPIHandler(w http.ResponseWriter, r *http.Request) {
 		if !req.QuarantineEnabled && current.QuarantineEnabled {
 			_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "quarantine.disable", "dsc_settings",
 				"Quarantine switch disabled", auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		}
+		// SEC4/F15 — a change to the mutable-NameID escape hatch is audited as a
+		// settings update (admin only, enforced at the routing level). Turning it
+		// from 1 to 0 does not unbind anyone, but the audit records the change.
+		if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
+			_ = db.InsertAudit(database, driver, currentUserEmail(r, database), "settings.update", "dsc_settings",
+				fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
+				auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
 		}
 		// Partie B.2: persist the global pause and the membership refresh batch
 		// directly (they are NOT part of the DscSettings struct/column list, so

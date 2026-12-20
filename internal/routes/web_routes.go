@@ -117,6 +117,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("POST /api/v1/dsc/settings/non-persistent-rule/apply", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.NonPersistentRuleApplyHandler))))
 	// Deployment groups (rings) — admin only.
 	mux.Handle("GET /api/v1/groups", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupListHandler))))
+	mux.Handle("GET /api/v1/groups/overlaps", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupOverlapsHandler))))
 	mux.Handle("POST /api/v1/groups", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupCreateHandler))))
 	mux.Handle("GET /api/v1/groups/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupGetHandler))))
 	mux.Handle("POST /api/v1/groups/{id}/sync", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.GroupSyncHandler))))

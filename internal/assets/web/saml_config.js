@@ -58,6 +58,12 @@ $(function() {
         .fail(function(xhr) {
             $status.text('Failed to load config.').css('color', 'red');
         });
+        // SEC4/F15 (R12): warn the operator while mutable NameID formats are
+        // accepted (saml_allow_mutable_nameid = 1).
+        $.get('/api/v1/dsc/settings')
+        .done(function(s) {
+            $('#saml-mutable-nameid-banner').toggle(!!s.saml_allow_mutable_nameid);
+        });
     }
 
     $form.find('[name="enabled"]').on('change', function() {

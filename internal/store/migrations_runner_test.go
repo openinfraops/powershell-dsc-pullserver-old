@@ -289,3 +289,93 @@ func dscSettingStr(t *testing.T, conn *sql.DB, column string) string {
 	}
 	return v
 }
+
+// TestMigrate_SamlMutableNameIDUpgradeDefault verifies the SEC4/F15 upgrade
+// default for dsc_settings.saml_allow_mutable_nameid: a fresh install stays 0
+// (refuse mutable NameID formats); an upgrade to a database that already holds a
+// SAML binding using a mutable format (emailAddress/unspecified/empty) sets it
+// to 1 so those accounts keep working; an upgrade with only persistent bindings
+// keeps it 0.
+func TestMigrate_SamlMutableNameIDUpgradeDefault(t *testing.T) {
+	// Fresh install: no SAML users → the escape hatch stays off.
+	fresh := openTestSQLite(t)
+	if err := Migrate(fresh, "sqlite"); err != nil {
+		t.Fatalf("Migrate(fresh): %v", err)
+	}
+	if got := dscSettingInt(t, fresh, "saml_allow_mutable_nameid"); got != 0 {
+		t.Fatalf("fresh saml_allow_mutable_nameid = %d, want 0", got)
+	}
+
+	// Upgrade with an e-mail (mutable) binding → column set to 1.
+	emailUpgrade := openTestSQLite(t)
+	applyLegacySchema(t, emailUpgrade)
+	if _, err := emailUpgrade.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format) VALUES ('A','B','a@example.test','x','user','saml','https://idp','bound-1','urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress')`); err != nil {
+		t.Fatalf("insert email-bound user: %v", err)
+	}
+	if err := Migrate(emailUpgrade, "sqlite"); err != nil {
+		t.Fatalf("Migrate(email upgrade): %v", err)
+	}
+	if got := dscSettingInt(t, emailUpgrade, "saml_allow_mutable_nameid"); got != 1 {
+		t.Fatalf("email upgrade saml_allow_mutable_nameid = %d, want 1", got)
+	}
+
+	// Upgrade with only a persistent binding → column stays 0.
+	persistentUpgrade := openTestSQLite(t)
+	applyLegacySchema(t, persistentUpgrade)
+	if _, err := persistentUpgrade.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format) VALUES ('C','D','c@example.test','x','user','saml','https://idp','bound-2','urn:oasis:names:tc:saml:2.0:nameid-format:persistent')`); err != nil {
+		t.Fatalf("insert persistent-bound user: %v", err)
+	}
+	if err := Migrate(persistentUpgrade, "sqlite"); err != nil {
+		t.Fatalf("Migrate(persistent upgrade): %v", err)
+	}
+	if got := dscSettingInt(t, persistentUpgrade, "saml_allow_mutable_nameid"); got != 0 {
+		t.Fatalf("persistent upgrade saml_allow_mutable_nameid = %d, want 0", got)
+	}
+}
+
+// applyLegacySchema builds a database the way the old code did (schema_sqlite.sql
+// + every start-up *_schema_ensure.go function), for the upgrade tests.
+func applyLegacySchema(t *testing.T, conn *sql.DB) {
+	t.Helper()
+	schemaSQL, err := ReadSchemaFile("schema_sqlite.sql")
+	if err != nil {
+		t.Fatalf("ReadSchemaFile: %v", err)
+	}
+	if _, err := conn.Exec(string(schemaSQL)); err != nil {
+		t.Fatalf("apply legacy schema: %v", err)
+	}
+	for _, fn := range []func(*sql.DB, string) error{
+		EnsureAuditSchema, EnsureSecurityNotificationsSchema, EnsureInfraSchema,
+		EnsureAgentSchema, EnsureConfigurationRepoSettingsSchema, EnsureDscSettingsSchema,
+		EnsureAPITokenSchema, EnsureRolloutSchema, EnsureSAMLUsersSchema,
+		EnsureDriftSchema, EnsureErrorGroupsSchema,
+	} {
+		if err := fn(conn, "sqlite"); err != nil {
+			t.Fatalf("legacy ensure: %v", err)
+		}
+	}
+}
+
+// TestMigrate_AgentIdNoCaseIndex verifies the SEC2/F13 case-insensitive unique
+// index on agents.agent_id (COLLATE NOCASE): it exists after a fresh migration and
+// rejects a duplicate that differs only by case, matching SQL Server's
+// case-insensitive unique key.
+func TestMigrate_AgentIdNoCaseIndex(t *testing.T) {
+	conn := openTestSQLite(t)
+	if err := Migrate(conn, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
+	// The index must be present.
+	var idx string
+	if err := conn.QueryRow(`SELECT name FROM sqlite_master WHERE type='index' AND name='idx_agents_agent_id_nocase'`).Scan(&idx); err != nil {
+		t.Fatalf("expected idx_agents_agent_id_nocase to exist: %v", err)
+	}
+	// Insert one agent, then a case-variant duplicate → rejected by the NOCASE
+	// unique index (the case-sensitive PRIMARY KEY would allow it).
+	if _, err := conn.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('agent-1', 'n1')`); err != nil {
+		t.Fatalf("insert: %v", err)
+	}
+	if _, err := conn.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('AGENT-1', 'n2')`); err == nil {
+		t.Fatalf("expected a case-variant duplicate to be rejected by the NOCASE unique index")
+	}
+}

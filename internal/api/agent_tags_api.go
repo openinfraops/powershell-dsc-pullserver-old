@@ -34,8 +34,9 @@ func AgentTagsSetHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Key   string `json:"key"`
-		Value string `json:"value"`
+		Key           string `json:"key"`
+		Value         string `json:"value"`
+		ConfirmOverlap bool  `json:"confirm_overlap"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Key == "" || req.Value == "" {
 		if err != nil {
@@ -44,6 +45,11 @@ func AgentTagsSetHandler(w http.ResponseWriter, r *http.Request) {
 			logs.WriteLogFile("AgentTagsSetHandler: Invalid key/value: missing key or value")
 		}
 		http.Error(w, "Invalid key/value", http.StatusBadRequest)
+		return
+	}
+	// SEC2/F31 — refuse a tag that would make the node match rules of two rings,
+	// unless the operator explicitly confirms the overlap (409 otherwise).
+	if !assertTagOverlapForAgent(w, database, agentId, req.Key, req.Value, req.ConfirmOverlap) {
 		return
 	}
 	// Capture the previous values of this tag key so the audit records the
@@ -65,6 +71,9 @@ func AgentTagsSetHandler(w http.ResponseWriter, r *http.Request) {
 		"tag.set", "agent",
 		fmt.Sprintf("Set tag %s=%s on agent %s (previous: %s)", req.Key, req.Value, agentId, prev),
 		prev, req.Value, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+	if req.ConfirmOverlap {
+		auditTagOverlapConfirm(r, database, agentId, req.Key, req.Value)
+	}
 	detectAgentGroupMove(database, agentId, currentUserEmail(r, database), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies), "tag.set", before)
 	w.WriteHeader(http.StatusNoContent)
 }

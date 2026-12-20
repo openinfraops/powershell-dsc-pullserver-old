@@ -65,3 +65,18 @@ type ResolvedGroup struct {
 	Position int    `json:"position"`
 	Forced   bool   `json:"forced"`
 }
+
+// GroupOverlap is one node whose tags match the membership rules of more than one
+// ring (SEC2/F31). Resolved is the ring the node lands in (the first match by
+// matching priority); Others lists the other rings it also matches. High is true
+// when the resolved ring is UPSTREAM of one of the others in the release order —
+// i.e. the node is served from a ring that releases before another ring it also
+// matches, so it is served before that upstream ring validated the version.
+type GroupOverlap struct {
+	AgentID  string   `json:"agent_id"`
+	NodeName string   `json:"node_name"`
+	Resolved string   `json:"resolved"`
+	WinnerID int64    `json:"winner_id"`
+	Others   []string `json:"others"`
+	High     bool     `json:"high"`
+}

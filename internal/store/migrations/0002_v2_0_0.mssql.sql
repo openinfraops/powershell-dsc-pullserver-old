@@ -15,3 +15,43 @@ WHERE id = 1;
 
 -- Raise the recorded schema version (read by the "About" page).
 UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = GETUTCDATE() WHERE id = 1;
+
+-- SEC4/F15 — SAML NameID formats that are not stable (R12). emailAddress /
+-- unspecified / empty NameID formats identify a principal by a value the IdP can
+-- reassign; only persistent (or a user_mapping.subject claim) is immutable by
+-- contract. Default 0 (refuse) on a fresh install. Guarded so it is idempotent.
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'dsc_settings' AND COLUMN_NAME = 'saml_allow_mutable_nameid')
+    ALTER TABLE dsc_settings ADD saml_allow_mutable_nameid BIT NOT NULL DEFAULT 0;
+
+-- Upgrade: a database that already holds a SAML binding using a mutable format
+-- must keep working. Set the escape hatch to 1 so those accounts are not locked
+-- out on upgrade; an operator can then migrate the IdP to persistent and clear
+-- it. Skipped when there is no such binding (or the dsc_settings row is absent).
+IF EXISTS (SELECT 1 FROM dsc_settings WHERE id = 1)
+BEGIN
+    IF EXISTS (SELECT 1 FROM users
+               WHERE source = 'saml'
+                 AND saml_subject IS NOT NULL
+                 AND (saml_subject_format IS NULL
+                      OR saml_subject_format = ''
+                      OR LOWER(saml_subject_format) IN ('urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress',
+                                                        'urn:oasis:names:tc:saml:1.1:nameid-format:unspecified',
+                                                        'urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress',
+                                                        'urn:oasis:names:tc:saml:2.0:nameid-format:unspecified')))
+    BEGIN
+        UPDATE dsc_settings SET saml_allow_mutable_nameid = 1 WHERE id = 1;
+    END
+END
+
+-- SEC2/F13 (R6) — case-insensitive unique key on agents.agent_id, matching SQL
+-- Server's default case-insensitive collation so a duplicate differing only by
+-- case is rejected everywhere. Guarded so it is idempotent.
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_agents_agent_id_nocase' AND object_id = OBJECT_ID('agents'))
+    CREATE UNIQUE INDEX idx_agents_agent_id_nocase ON agents(agent_id);
+
+-- FN2/F10 — observation window for deployment gates (see the SQLite comment).
+-- Guarded so each column is added at most once.
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'satisfied_since')
+    ALTER TABLE group_gate ADD satisfied_since DATETIME2 NULL;
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'satisfied_version')
+    ALTER TABLE group_gate ADD satisfied_version NVARCHAR(64) NULL;

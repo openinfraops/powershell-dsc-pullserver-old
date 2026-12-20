@@ -53,7 +53,7 @@ func sendreportDB(t *testing.T) *sql.DB {
 
 	// Two distinct nodes A and B.
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES (?, ?, ?)`,
-		"AAAAAAAA-1111-2222-3333-444444444444", "NODE-A", "compliant")
+		"aaaaaaaa-1111-2222-3333-444444444444", "NODE-A", "compliant")
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES (?, ?, ?)`,
 		"BBBBBBBB-1111-2222-3333-444444444444", "NODE-B", "compliant")
 
@@ -78,7 +78,7 @@ func TestSendReport_OtherNodeCannotClaimJobID(t *testing.T) {
 	database := sendreportDB(t)
 
 	const jobID = "99999999-1111-2222-3333-444444444444"
-	const agentA = "AAAAAAAA-1111-2222-3333-444444444444"
+	const agentA = "aaaaaaaa-1111-2222-3333-444444444444"
 	const agentB = "BBBBBBBB-1111-2222-3333-444444444444"
 
 	// Node A owns a report for this job_id.
@@ -124,7 +124,7 @@ func TestSendReport_SameNodeReSendUpdatesOwnReport(t *testing.T) {
 	database := sendreportDB(t)
 
 	const jobID = "88888888-1111-2222-3333-444444444444"
-	const agentA = "AAAAAAAA-1111-2222-3333-444444444444"
+	const agentA = "aaaaaaaa-1111-2222-3333-444444444444"
 
 	testutil.MustExec(t, database, `INSERT INTO reports (agent_id, job_id, status, raw_json) VALUES (?, ?, ?, ?)`,
 		agentA, jobID, "Success", `{"JobId":"`+jobID+`","Status":"Success"}`)

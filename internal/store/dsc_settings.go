@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"fmt"
 	"regexp"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
@@ -71,6 +72,12 @@ type DscSettings struct {
 	// is quarantined (never served) until an admin tags it or forces it into a
 	// ring. All quarantine consumers read it once (see quarantineEnabled).
 	QuarantineEnabled bool `json:"quarantine_enabled"`
+	// SamlAllowMutableNameID is the SEC4/F15 escape hatch: when true, a SAML
+	// NameID whose format is mutable (emailAddress, unspecified or empty) is still
+	// accepted to bind a federated identity. Fresh install default is false.
+	// When false, such a login is refused (only persistent or a configured
+	// user_mapping.subject claim is stable by contract).
+	SamlAllowMutableNameID bool   `json:"saml_allow_mutable_nameid"`
 	LegacyImported         bool   `json:"-"`
 	UpdatedAt              string `json:"-"`
 }
@@ -106,6 +113,13 @@ func GetDscSettings(database *sql.DB) (DscSettings, error) {
 	if err != nil {
 		return settings, err
 	}
+	// SEC4/F15 — saml_allow_mutable_nameid is added by the 2.0.0 migration; on a
+	// test/legacy database that has not applied it the column is absent, so read
+	// it separately and default to "off" (refuse mutable NameID formats).
+	settings.SamlAllowMutableNameID, err = samlAllowMutableNameID(database)
+	if err != nil {
+		return settings, err
+	}
 	return settings, nil
 }
 
@@ -125,6 +139,9 @@ INSERT INTO dsc_settings (id, certificate_rotation_enabled, certificate_renewal_
 		if err != nil {
 			return err
 		}
+		if err := saveSamlAllowMutableNameID(database, settings.SamlAllowMutableNameID); err != nil {
+			return err
+		}
 		return saveQuarantineEnabled(database, settings.QuarantineEnabled)
 	}
 	_, err := database.Exec(`INSERT INTO dsc_settings (id, certificate_rotation_enabled, certificate_renewal_days, reregistration_mode, ephemeral_reregistration_mode, default_persistent, persistent_name_regex, non_persistent_name_regex, drift_enabled, drift_detection_interval_mins, drift_transition_threshold, drift_period_hours, drift_alert_repeat_minutes, drift_max_resources_per_report, legacy_imported, registration_validation_mode, group_deployment_enabled, updated_at)
@@ -135,7 +152,50 @@ ON CONFLICT(id) DO UPDATE SET certificate_rotation_enabled = excluded.certificat
 	if err != nil {
 		return err
 	}
+	if err := saveSamlAllowMutableNameID(database, settings.SamlAllowMutableNameID); err != nil {
+		return err
+	}
 	return saveQuarantineEnabled(database, settings.QuarantineEnabled)
+}
+
+// saveSamlAllowMutableNameID writes the SEC4/F15 mutable-NameID escape hatch. It
+// runs after the main dsc_settings write so a database that does not yet have the
+// column (a test DB or one that predates the 2.0.0 migration) does not fail the
+// whole save: on such a database the feature is off and the column is added by
+// the migration (or the ensure helper) later.
+func saveSamlAllowMutableNameID(database *sql.DB, enabled bool) error {
+	if _, err := database.Exec(`UPDATE dsc_settings SET saml_allow_mutable_nameid = ? WHERE id = 1`, enabled); err != nil && !isMissingColumn(err) {
+		return err
+	}
+	return nil
+}
+
+// samlAllowMutableNameID reports whether mutable SAML NameID formats are accepted
+// (SEC4/F15). A missing column in a database that predates the 2.0.0 migration
+// means "off" (refuse mutable formats). Any other error is surfaced so callers
+// can fail closed.
+func samlAllowMutableNameID(database *sql.DB) (bool, error) {
+	var enabled bool
+	err := database.QueryRow(`SELECT COALESCE(saml_allow_mutable_nameid, 0) FROM dsc_settings WHERE id = 1`).Scan(&enabled)
+	if err != nil {
+		if isMissingTable(err) || isMissingColumn(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return enabled, nil
+}
+
+// SamlAllowMutableNameID reports whether mutable SAML NameID formats are accepted
+// (SEC4/F15). Exported wrapper for the SAML login handler. On a real read error
+// it returns false (fail closed: refuse mutable formats).
+func SamlAllowMutableNameID(database *sql.DB) bool {
+	on, err := samlAllowMutableNameID(database)
+	if err != nil {
+		_ = logs.WriteLogFile(fmt.Sprintf("WARN [SAML] Failed to read saml_allow_mutable_nameid: %v", err))
+		return false
+	}
+	return on
 }
 
 // saveQuarantineEnabled writes the F2 quarantine switch. It runs after the main

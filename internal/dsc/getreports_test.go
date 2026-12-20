@@ -46,7 +46,7 @@ func TestGetReportsHandler_RawJSON(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	thumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", thumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -111,7 +111,7 @@ func TestGetReportsHandler_LogInjectionNeutralized(t *testing.T) {
 	defer log.SetOutput(oldOut)
 
 	req := httptest.NewRequest(http.MethodGet, "/PSDSCPullServer.svc/", nil)
-	req.SetPathValue("node", "Nodes(AgentId='09B8DF8D-2A1E-11EE-84B4-005056B8D6BE')")
+	req.SetPathValue("node", "Nodes(AgentId='09b8df8d-2a1e-11ee-84b4-005056b8d6be')")
 	req.SetPathValue("reports", "Reports(JobId='"+injectedJobID+"')")
 
 	rec := httptest.NewRecorder()

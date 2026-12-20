@@ -25,7 +25,7 @@ func TestMaybeSetCertificateRotationHeader_ForceFlag(t *testing.T) {
 	}
 	testutil.InjectShared(t, database, false)
 
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	far := time.Now().UTC().Add(365 * 24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, certificate_notafter, force_cert_rotation) VALUES (?, ?, 1)`, agentID, far); err != nil {
 		t.Fatal(err)
@@ -48,7 +48,7 @@ func TestMaybeSetCertificateRotationHeader_DisabledWithoutForce(t *testing.T) {
 	}
 	testutil.InjectShared(t, database, false)
 
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	near := time.Now().UTC().Add(5 * 24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, certificate_notafter, force_cert_rotation) VALUES (?, ?, 0)`, agentID, near); err != nil {
 		t.Fatal(err)
@@ -74,7 +74,7 @@ func TestCertificateRotationHandler_ForceFlagAcceptsWhenDisabled(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state, force_cert_rotation) VALUES (?, ?, ?, ?, 1)`,
 		agentID, "NODE", oldThumb, "compliant"); err != nil {
 		t.Fatal(err)

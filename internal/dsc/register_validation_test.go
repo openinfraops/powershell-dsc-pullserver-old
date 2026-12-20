@@ -3,6 +3,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -166,6 +167,46 @@ func TestIsValidGUID(t *testing.T) {
 	for _, c := range cases {
 		if got := isValidGUID(c.in); got != c.want {
 			t.Errorf("isValidGUID(%q) = %v, want %v", c.in, got, c.want)
+		}
+	}
+}
+
+// TestValidNodeName covers the SEC2/F5 node-name validation: safe names (FQDN,
+// NetBIOS) pass; names that would escape the output directory or be handed to the
+// compiler unsanitized are rejected.
+func TestValidNodeName(t *testing.T) {
+	valid := []string{
+		"node-01",
+		"RWAPPSAIGUI001",
+		"web-prod-01.corp.example.com", // FQDN
+		"WEB01",                        // NetBIOS
+		"a",                            // single char
+		"a.b_c-d",
+	}
+	for _, s := range valid {
+		if !validNodeName(s) {
+			t.Errorf("validNodeName(%q) = false, want true", s)
+		}
+	}
+
+	invalid := []string{
+		"",                                     // empty
+		"a/b",                                  // path separator
+		`..\..\x`,                              // traversal (backslash + dots)
+		"..",                                   // traversal
+		"a..b",                                 // traversal sequence inside
+		"has space",                            // space
+		"has\x00nul",                           // NUL
+		".leading-dot",                         // leading dot
+		"trailing-dot.",                        // trailing dot
+		"-leading-dash",                        // leading dash
+		"trailing-dash-",                       // trailing dash
+		"café",                                 // non-ASCII
+		strings.Repeat("a", 300),               // too long (300 chars)
+	} 
+	for _, s := range invalid {
+		if validNodeName(s) {
+			t.Errorf("validNodeName(%q) = true, want false", s)
 		}
 	}
 }

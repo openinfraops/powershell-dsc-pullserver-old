@@ -154,7 +154,7 @@ func TestCertificateRotationHandler_RotatesCert(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", oldThumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -195,7 +195,7 @@ func TestCertificateRotationHandler_MarksNeedsRecompile(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state, needs_recompile) VALUES (?, ?, ?, ?, 0)`,
 		agentID, "NODE", oldThumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -234,7 +234,7 @@ func TestCertificateRotationHandler_SameCertKeepsNeedsRecompile(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	thumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state, needs_recompile) VALUES (?, ?, ?, ?, 0)`,
 		agentID, "NODE", thumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -273,7 +273,7 @@ func TestCertificateRotationHandler_StoresPublicKey(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", oldThumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -320,7 +320,7 @@ func TestCertificateRotationHandler_DisabledRejects(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	thumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", thumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -345,7 +345,7 @@ func TestMaybeSetCertificateRotationHeader_WithinWindow(t *testing.T) {
 	}
 	testutil.InjectShared(t, database, false)
 
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	future := time.Now().UTC().Add(10 * 24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, certificate_notafter) VALUES (?, ?)`, agentID, future); err != nil {
 		t.Fatal(err)
@@ -365,7 +365,7 @@ func TestMaybeSetCertificateRotationHeader_OutsideWindow(t *testing.T) {
 	}
 	testutil.InjectShared(t, database, false)
 
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	far := time.Now().UTC().Add(90 * 24 * time.Hour).Format("2006-01-02T15:04:05Z")
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, certificate_notafter) VALUES (?, ?)`, agentID, far); err != nil {
 		t.Fatal(err)
@@ -394,7 +394,7 @@ func TestCertificateRotationHandler_MtlsDisabledRejects(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	thumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", thumb, "compliant"); err != nil {
 		t.Fatal(err)
@@ -447,7 +447,7 @@ func TestCertificateRotationHandler_AuditsRotation(t *testing.T) {
 	cert := testutil.GenDSCClientCert(t)
 	sum := sha1.Sum(cert.Raw)
 	oldThumb := strings.ToLower(hex.EncodeToString(sum[:]))
-	const agentID = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		agentID, "NODE", oldThumb, "compliant"); err != nil {
 		t.Fatal(err)

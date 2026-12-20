@@ -69,7 +69,7 @@ func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T)
 	thumbprint := strings.ToLower(hex.EncodeToString(sum[:]))
 
 	const (
-		agentID    = "09B8DF8D-2A1E-11EE-84B4-005056B8D6BE"
+		agentID    = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 		configName = "rwappsaigui001"
 	)
 

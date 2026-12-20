@@ -32,14 +32,28 @@ func PreEnrollAgentHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		NodeName string `json:"node_name"`
-		Tags     []struct {
+		NodeName      string `json:"node_name"`
+		ConfirmOverlap bool  `json:"confirm_overlap"`
+		Tags          []struct {
 			Key   string `json:"key"`
 			Value string `json:"value"`
 		} `json:"tags"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.NodeName == "" {
 		http.Error(w, "Invalid or missing node_name", http.StatusBadRequest)
+		return
+	}
+	// SEC2/F31 — a pre-enrollment whose tags make the node match rules of two
+	// rings is refused (409) unless the operator confirms the overlap. Check
+	// BEFORE the agent row is written so a refusal leaves nothing behind.
+	tagMap := map[string][]string{}
+	for _, t := range req.Tags {
+		if t.Key == "" || t.Value == "" {
+			continue
+		}
+		tagMap[t.Key] = append(tagMap[t.Key], t.Value)
+	}
+	if !assertTagOverlapAllowed(w, database, req.NodeName, tagMap, req.ConfirmOverlap) {
 		return
 	}
 	// Generate a temporary AgentId (SHA1 of NodeName + 'TEMP')
@@ -96,6 +110,10 @@ func PreEnrollAgentHandler(w http.ResponseWriter, r *http.Request) {
 		details += " tags=[" + strings.Join(tagSummary, ", ") + "]"
 	}
 	_ = db.InsertAudit(database, driverName, actor, "preenroll", "agent", details, ip)
+	if req.ConfirmOverlap {
+		_ = db.InsertAudit(database, driverName, actor, "tag.overlap.confirm", "agent",
+			fmt.Sprintf("Admin confirmed an overlapping pre-enrollment tag set for %s (%s)", tempAgentId, req.NodeName), ip)
+	}
 
 	// Initial compilation: async (the node will only register much later),
 	// the config will be ready before the agent's first pull.

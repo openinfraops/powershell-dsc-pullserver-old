@@ -13,6 +13,14 @@
   <div class="container-fluid">
     <div class="card">
       <div class="card-body">
+        <!-- SEC4/F15 (R12): shown while saml_allow_mutable_nameid is on (the
+             operator's escape hatch for mutable NameID formats). -->
+        <div class="alert alert-warning" id="saml-mutable-nameid-banner" style="display:none">
+          Mutable NameID in use: the identity provider is issuing an immutable
+          subject, so switch the IdP to <em>persistent</em> or configure an
+          immutable attribute (<code>user_mapping.subject</code>), then clear
+          <code>saml_allow_mutable_nameid</code>.
+        </div>
         <form id="saml-config-form">
           <div class="form-group form-check">
             <input type="checkbox" class="form-check-input" id="enabled" name="enabled">

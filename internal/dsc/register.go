@@ -176,6 +176,11 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	if rejected, msg := validateRegistrationFields(database, driver, agentId, nodeName, ip, validationMode); rejected {
 		logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] REJECTED (mode=%s): %s", validationMode, msg))
+		// SEC2/F5: a strict rejection is audited so an operator can see why a
+		// node was refused (unsafe name / malformed GUID / empty name).
+		if database != nil {
+			_ = db.InsertAudit(database, driver, api.NodeActor(agentId), "agent.register_validation", "agent", msg, ip)
+		}
 		http.Error(w, "Bad request: "+msg, http.StatusBadRequest)
 		return
 	}
@@ -321,12 +326,24 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 			case []interface{}:
 				for _, n := range vv {
 					if s, ok := n.(string); ok && s != "" {
+						// SEC2/F5 (R7): a configuration name becomes a filesystem
+						// path / is passed to the compiler, so apply the same
+						// safe-name validator; an unsafe entry is skipped (logged),
+						// never written.
+						if !validNodeName(s) {
+							logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", agentId, s))
+							continue
+						}
 						extractedConfigNames = append(extractedConfigNames, s)
 					}
 				}
 			case string:
 				if vv != "" {
-					extractedConfigNames = append(extractedConfigNames, vv)
+					if !validNodeName(vv) {
+						logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", agentId, vv))
+					} else {
+						extractedConfigNames = append(extractedConfigNames, vv)
+					}
 				}
 			}
 		}
@@ -387,17 +404,20 @@ func RegisterHandler(w http.ResponseWriter, r *http.Request) {
 	if agentOK && isNewNode && mergeTargetID == "" && len(extractedConfigNames) == 0 {
 		// Bind the new node to its configuration and bump the config revision in
 		// ONE transaction (R10): a write failure rolls back both, so a config-set
-		// change is never committed without an invalidating bump.
-		assignErr := db.BumpConfigRevisionWith(database, true, func(tx *sql.Tx) error {
-			if driver == "sqlite" {
-				_, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, nodeName)
+		// change is never committed without an invalidating bump. SEC2/F5: the
+		// node-name-derived configuration is only linked when the name is safe.
+		if nodeName != "" && validNodeName(nodeName) {
+			assignErr := db.BumpConfigRevisionWith(database, true, func(tx *sql.Tx) error {
+				if driver == "sqlite" {
+					_, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, nodeName)
+					return err
+				}
+				_, err := tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, nodeName, agentId, nodeName)
 				return err
+			})
+			if assignErr != nil {
+				logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][CONFIG] Failed to assign node configuration %s: %v", nodeName, assignErr))
 			}
-			_, err := tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, nodeName, agentId, nodeName)
-			return err
-		})
-		if assignErr != nil {
-			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][CONFIG] Failed to assign node configuration %s: %v", nodeName, assignErr))
 		}
 	}
 	if agentOK && isNewNode && tempAgentId == "" && shouldCompileOnEnrollment(database, agentId) {
@@ -563,6 +583,21 @@ func isValidGUID(s string) bool {
 	return true
 }
 
+// nodeNameRe is the character set accepted for a node name (SEC2/F5, R7): ASCII
+// letters, digits, `.`, `_`, `-` (no leading/trailing `.` or `-`, no `..`). The
+// legacy layout of Compile-Configurations.ps1 builds paths from the node name, so
+// a name with path separators or a traversal sequence would escape the output
+// directory (definitions/node/<NodeName>.psd1, Join-Path $OutputPath $NodeName,
+// <NodeName>.mof). It intentionally excludes non-ASCII computer names.
+var nodeNameRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9._-]{0,253}[A-Za-z0-9])?$`)
+
+// validNodeName reports whether a node name is safe to pass to the compiler and to
+// use as a filesystem path component. It matches the allowed character set and
+// rejects a traversal sequence (`..`).
+func validNodeName(s string) bool {
+	return nodeNameRe.MatchString(s) && !strings.Contains(s, "..")
+}
+
 // validateRegistrationFields enforces the AgentId/NodeName registration
 // validation policy (roadmap item 1) according to
 // dsc_settings.registration_validation_mode:
@@ -596,6 +631,14 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 			_ = db.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
 		}
+		if nodeName != "" && !validNodeName(nodeName) {
+			// SEC2/F5 (R7): the name is accepted (lax) but marked unsafe, so it is
+			// never passed to the compiler / used as a filesystem path. An
+			// observational audit records it.
+			details := fmt.Sprintf("NodeName is not a safe name (accepted, not compiled, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
+			_ = db.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
+			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
+		}
 		return false, ""
 	}
 
@@ -605,6 +648,12 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 	}
 	if strings.TrimSpace(nodeName) == "" {
 		return true, "NodeName is empty/whitespace"
+	}
+	if nodeName != "" && !validNodeName(nodeName) {
+		// SEC2/F5 (R7): a name that would be used as a filesystem path component
+		// or handed to the compiler must be safe. Reject it (with an audit entry
+		// by the caller) rather than risk a path escape.
+		return true, fmt.Sprintf("NodeName is not a safe name: %s", nodeName)
 	}
 	return false, ""
 }
