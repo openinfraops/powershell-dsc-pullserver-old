@@ -77,6 +77,290 @@ func certAtRiskClause(driver string, days int) (string, interface{}) {
 	return " AND (certificate_notafter IS NULL OR certificate_notafter = '' OR " + expr + " < julianday(?))", cutoff.Format("2006-01-02 15:04:05")
 }
 
+// agentsDataTableFlow carries the request and derived state of a DataTable
+// serverSide round-trip so the handler body can be decomposed into focused steps
+// (F23: pure extraction, no logic change).
+type agentsDataTableFlow struct {
+	w               http.ResponseWriter
+	r               *http.Request
+	db              *sql.DB
+	isMSSQL         bool
+	draw            int
+	start           int
+	length          int
+	search          string
+	orderCol        string
+	orderDir        string
+	where           string
+	args            []interface{}
+	recordsTotal    int
+	recordsFiltered int
+	data            []agentDTRow
+}
+
+// parseParams decodes the DataTable protocol parameters (pagination, global
+// search, sorting). Each is validated: length is clamped to 25..5000, start is
+// non-negative, the sort column is whitelisted and the direction is asc/desc.
+func (f *agentsDataTableFlow) parseParams() {
+	f.draw, _ = strconv.Atoi(f.r.URL.Query().Get("draw"))
+	f.start, _ = strconv.Atoi(f.r.URL.Query().Get("start"))
+	f.length, _ = strconv.Atoi(f.r.URL.Query().Get("length"))
+	if f.length <= 0 || f.length > 5000 {
+		f.length = 25
+	}
+	if f.start < 0 {
+		f.start = 0
+	}
+
+	f.search = strings.TrimSpace(f.r.URL.Query().Get("search[value]"))
+
+	// Sorting: the DataTable column index (user) is validated and mapped to a
+	// fixed SQL column, never concatenating the user value into the query
+	// (ORDER BY). The sort direction is limited to 'asc'/'desc'.
+	orderColIdx, _ := strconv.Atoi(f.r.URL.Query().Get("order[0][column]"))
+	f.orderCol = "node_name"
+	switch orderColIdx {
+	case 2:
+		f.orderCol = "last_communication"
+	case 3:
+		f.orderCol = "certificate_thumbprint"
+	case 4:
+		f.orderCol = "state"
+	case 6:
+		f.orderCol = "certificate_notafter"
+	case 7:
+		f.orderCol = "agent_id"
+	}
+	f.orderDir = "asc"
+	if f.r.URL.Query().Get("order[0][dir]") == "desc" {
+		f.orderDir = "desc"
+	}
+}
+
+// buildFilter assembles the WHERE clause and its arguments from the query
+// filters (trash, node_name, has_error_last_report, reboot, persistent, tag,
+// stale, cert_at_risk, group). It writes a response and returns false on an
+// invalid tag filter.
+func (f *agentsDataTableFlow) buildFilter() bool {
+	f.where = " WHERE 1=1"
+	f.args = []interface{}{}
+
+	// Trash filter: ?deleted=true lists deleted nodes, otherwise active ones.
+	if f.r.URL.Query().Get("deleted") == "true" {
+		f.where += " AND deleted_at IS NOT NULL"
+	} else {
+		f.where += " AND deleted_at IS NULL"
+	}
+
+	if nodeName := strings.TrimSpace(f.r.URL.Query().Get("node_name")); nodeName != "" {
+		f.where += " AND node_name = ?"
+		f.args = append(f.args, nodeName)
+	}
+
+	switch f.r.URL.Query().Get("has_error_last_report") {
+	case "true":
+		f.where += " AND has_error_last_report = 1"
+	case "false":
+		f.where += " AND has_error_last_report = 0"
+	}
+
+	// Reboot filters: ?reboot_pending=true|false, ?reboot_loop=true.
+	switch f.r.URL.Query().Get("reboot_pending") {
+	case "true":
+		f.where += " AND reboot_pending = 1"
+	case "false":
+		f.where += " AND reboot_pending = 0"
+	}
+	if f.r.URL.Query().Get("reboot_loop") == "true" {
+		f.where += " AND reboot_loop = 1"
+	}
+
+	// Persistent node filter: ?persistent=true|false.
+	switch f.r.URL.Query().Get("persistent") {
+	case "true":
+		f.where += " AND persistent = 1"
+	case "false":
+		f.where += " AND persistent = 0"
+	}
+
+	for _, rawTag := range f.r.URL.Query()["tag"] {
+		tagKey, tagValue, found := strings.Cut(rawTag, ":")
+		if !found || tagKey == "" || tagValue == "" {
+			http.Error(f.w, "Invalid tag filter, expected tag=key:value", http.StatusBadRequest)
+			return false
+		}
+		f.where += " AND EXISTS (SELECT 1 FROM agent_tags at WHERE at.agent_id = agents.agent_id AND at.tag_key = ? AND at.tag_value = ?)"
+		f.args = append(f.args, tagKey, tagValue)
+	}
+
+	// "Stale nodes" filter: last communication too old.
+	if f.r.URL.Query().Get("stale") == "true" {
+		staleDays, _ := strconv.Atoi(f.r.URL.Query().Get("stale_days"))
+		cutoff := staleCutoff(staleDays)
+		if f.isMSSQL {
+			f.where += " AND (last_communication IS NULL OR last_communication < ?)"
+			f.args = append(f.args, cutoff)
+		} else {
+			f.where += " AND COALESCE(julianday(COALESCE(last_communication, '')), 0) < julianday(?)"
+			f.args = append(f.args, cutoff.Format("2006-01-02 15:04:05"))
+		}
+	}
+
+	// "At-risk certificates" filter: expired or expiring within X days.
+	if f.r.URL.Query().Get("cert_at_risk") == "true" {
+		days, _ := strconv.Atoi(f.r.URL.Query().Get("cert_expiring_days"))
+		clause, cutoff := certAtRiskClause(global.AppConfig.Database.Driver, days)
+		f.where += clause
+		f.args = append(f.args, cutoff)
+	}
+
+	// Group filter: ?group=orphaned shows only the nodes whose effective group
+	// is nil (the built-in "Orphaned" group). The resolution is rule-based (not
+	// expressible in SQL), so we compute the orphaned agent_ids in Go.
+	if f.r.URL.Query().Get("group") == "orphaned" {
+		orphaned, _ := db.ListOrphanedAgentIDs(f.db)
+		if len(orphaned) == 0 {
+			f.where += " AND 1 = 0"
+		} else {
+			placeholders := strings.Repeat("?,", len(orphaned))
+			placeholders = placeholders[:len(placeholders)-1]
+			f.where += " AND agent_id IN (" + placeholders + ")"
+			for _, id := range orphaned {
+				f.args = append(f.args, id)
+			}
+		}
+	}
+
+	// R3 â€” ?group=quarantine shows only the nodes with no tag (never served a
+	// configuration). Same rule-based resolution as the orphaned filter.
+	if f.r.URL.Query().Get("group") == "quarantine" {
+		quarantined, _ := db.ListQuarantinedAgentIDs(f.db)
+		if len(quarantined) == 0 {
+			f.where += " AND 1 = 0"
+		} else {
+			placeholders := strings.Repeat("?,", len(quarantined))
+			placeholders = placeholders[:len(placeholders)-1]
+			f.where += " AND agent_id IN (" + placeholders + ")"
+			for _, id := range quarantined {
+				f.args = append(f.args, id)
+			}
+		}
+	}
+
+	if f.search != "" {
+		pattern := "%" + f.search + "%"
+		f.where += " AND (node_name LIKE ? OR agent_id LIKE ? OR COALESCE(certificate_thumbprint, '') LIKE ? OR COALESCE(state, '') LIKE ?)"
+		f.args = append(f.args, pattern, pattern, pattern, pattern)
+	}
+	return true
+}
+
+// countRecords computes the total (unfiltered) count and the filtered count.
+// It writes a response and returns false on a DB error.
+func (f *agentsDataTableFlow) countRecords() bool {
+	countBase := "SELECT COUNT(*) FROM agents" + f.where
+
+	if f.r.URL.Query().Get("deleted") == "true" {
+		if err := f.db.QueryRow("SELECT COUNT(*) FROM agents WHERE deleted_at IS NOT NULL").Scan(&f.recordsTotal); err != nil {
+			http.Error(f.w, "DB count error", http.StatusInternalServerError)
+			return false
+		}
+	} else {
+		if err := f.db.QueryRow("SELECT COUNT(*) FROM agents WHERE deleted_at IS NULL").Scan(&f.recordsTotal); err != nil {
+			http.Error(f.w, "DB count error", http.StatusInternalServerError)
+			return false
+		}
+	}
+
+	// #nosec G701 -- query is composed from fixed fragments plus parameterized
+	// `?` placeholders (all user values travel in args); ORDER BY is whitelisted.
+	if err := f.db.QueryRow(countBase, f.args...).Scan(&f.recordsFiltered); err != nil {
+		http.Error(f.w, "DB count error", http.StatusInternalServerError)
+		return false
+	}
+	return true
+}
+
+// queryRows runs the paged/sorted SELECT and scans every row, resolving each
+// node's effective group. It writes a response and returns false on a DB error.
+func (f *agentsDataTableFlow) queryRows() bool {
+	query := "SELECT agent_id, node_name, lcm_version, registration_type, state, certificate_thumbprint, certificate_notafter, last_communication, has_error_last_report, needs_recompile, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, persistent, deleted_at, deleted_by FROM agents" + f.where
+	query += " ORDER BY " + f.orderCol + " " + f.orderDir
+
+	if f.isMSSQL {
+		query += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+		f.args = append(f.args, f.start, f.length)
+	} else {
+		query += " LIMIT ? OFFSET ?"
+		f.args = append(f.args, f.length, f.start)
+	}
+
+	// #nosec G701 -- query is composed from fixed fragments plus parameterized
+	// `?` placeholders (all user values travel in args); ORDER BY is whitelisted.
+	rows, err := f.db.Query(query, f.args...)
+	if err != nil {
+		http.Error(f.w, "DB query error", http.StatusInternalServerError)
+		return false
+	}
+	defer rows.Close()
+
+	data := make([]agentDTRow, 0)
+	for rows.Next() {
+		var row agentDTRow
+		var lcmVersion, registrationType, state, certThumb, certNotAfter, deletedAt, deletedBy *string
+		var rebootPendingSince, rebootRequestedBy *string
+		var hasErr, needsRecompile, rebootPending, rebootLoop, persistent bool
+		var rebootRequestCount int
+		if err := rows.Scan(&row.AgentID, &row.NodeName, &lcmVersion, &registrationType, &state, &certThumb, &certNotAfter, &row.LastCommunication, &hasErr, &needsRecompile, &rebootPending, &rebootPendingSince, &rebootRequestedBy, &rebootLoop, &rebootRequestCount, &persistent, &deletedAt, &deletedBy); err != nil {
+			http.Error(f.w, "DB scan error", http.StatusInternalServerError)
+			return false
+		}
+		row.LCMVersion = lcmVersion
+		row.RegistrationType = registrationType
+		row.State = state
+		row.CertificateThumbprint = certThumb
+		row.CertificateNotAfter = certNotAfter
+		row.HasErrorLastReport = hasErr
+		row.NeedsRecompile = needsRecompile
+		row.RebootPending = rebootPending
+		row.RebootPendingSince = rebootPendingSince
+		row.RebootRequestedBy = rebootRequestedBy
+		row.RebootLoop = rebootLoop
+		row.RebootRequestCount = rebootRequestCount
+		row.Persistent = persistent
+		row.DeletedAt = deletedAt
+		row.DeletedBy = deletedBy
+		// Effective group of the node: its resolved group name, "Quarantine" when
+		// the node has no tag (R3, never served), or "Orphaned" when it is tagged
+		// but matches no rule (served last).
+		if g, gErr := db.ResolveAgentGroup(f.db, row.AgentID); gErr == nil && g != nil {
+			row.GroupName = g.Name
+		} else if db.IsAgentQuarantined(f.db, row.AgentID) {
+			row.GroupName = db.QuarantineGroupName
+		} else {
+			row.GroupName = db.OrphanedGroupName
+		}
+		data = append(data, row)
+	}
+	if err := rows.Err(); err != nil {
+		http.Error(f.w, "DB query error", http.StatusInternalServerError)
+		return false
+	}
+	f.data = data
+	return true
+}
+
+// render writes the DataTable JSON response.
+func (f *agentsDataTableFlow) render() {
+	f.w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(f.w).Encode(agentDTResponse{
+		Draw:            f.draw,
+		RecordsTotal:    f.recordsTotal,
+		RecordsFiltered: f.recordsFiltered,
+		Data:            f.data,
+	})
+}
+
 // ListAgentsDataTableHandler implements the serverSide protocol of DataTables
 // for the Nodes page: pagination, column sorting, global search and the same
 // filters as GetAgentsHandler (trash, node_name, has_error_last_report,
@@ -89,247 +373,17 @@ func ListAgentsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		database := dbConn
-
-		draw, _ := strconv.Atoi(r.URL.Query().Get("draw"))
-		start, _ := strconv.Atoi(r.URL.Query().Get("start"))
-		length, _ := strconv.Atoi(r.URL.Query().Get("length"))
-		if length <= 0 || length > 5000 {
-			length = 25
-		}
-		if start < 0 {
-			start = 0
-		}
-
-		search := strings.TrimSpace(r.URL.Query().Get("search[value]"))
-
-		// Sorting: the DataTable column index (user) is validated and mapped to a
-		// fixed SQL column, never concatenating the user value into the query
-		// (ORDER BY). The sort direction is limited to 'asc'/'desc'.
-		orderColIdx, _ := strconv.Atoi(r.URL.Query().Get("order[0][column]"))
-		orderCol := "node_name"
-		switch orderColIdx {
-		case 2:
-			orderCol = "last_communication"
-		case 3:
-			orderCol = "certificate_thumbprint"
-		case 4:
-			orderCol = "state"
-		case 6:
-			orderCol = "certificate_notafter"
-		case 7:
-			orderCol = "agent_id"
-		}
-		orderDir := "asc"
-		if r.URL.Query().Get("order[0][dir]") == "desc" {
-			orderDir = "desc"
-		}
-
-		isMSSQL := isMSSQLDriver(global.AppConfig.Database.Driver)
-
-		where := " WHERE 1=1"
-		args := []interface{}{}
-
-		// Trash filter: ?deleted=true lists deleted nodes, otherwise active ones.
-		if r.URL.Query().Get("deleted") == "true" {
-			where += " AND deleted_at IS NOT NULL"
-		} else {
-			where += " AND deleted_at IS NULL"
-		}
-
-		if nodeName := strings.TrimSpace(r.URL.Query().Get("node_name")); nodeName != "" {
-			where += " AND node_name = ?"
-			args = append(args, nodeName)
-		}
-
-		switch r.URL.Query().Get("has_error_last_report") {
-		case "true":
-			where += " AND has_error_last_report = 1"
-		case "false":
-			where += " AND has_error_last_report = 0"
-		}
-
-		// Reboot filters: ?reboot_pending=true|false, ?reboot_loop=true.
-		switch r.URL.Query().Get("reboot_pending") {
-		case "true":
-			where += " AND reboot_pending = 1"
-		case "false":
-			where += " AND reboot_pending = 0"
-		}
-		if r.URL.Query().Get("reboot_loop") == "true" {
-			where += " AND reboot_loop = 1"
-		}
-
-		// Persistent node filter: ?persistent=true|false.
-		switch r.URL.Query().Get("persistent") {
-		case "true":
-			where += " AND persistent = 1"
-		case "false":
-			where += " AND persistent = 0"
-		}
-
-		for _, rawTag := range r.URL.Query()["tag"] {
-			tagKey, tagValue, found := strings.Cut(rawTag, ":")
-			if !found || tagKey == "" || tagValue == "" {
-				http.Error(w, "Invalid tag filter, expected tag=key:value", http.StatusBadRequest)
-				return
-			}
-			where += " AND EXISTS (SELECT 1 FROM agent_tags at WHERE at.agent_id = agents.agent_id AND at.tag_key = ? AND at.tag_value = ?)"
-			args = append(args, tagKey, tagValue)
-		}
-
-		// "Stale nodes" filter: last communication too old.
-		if r.URL.Query().Get("stale") == "true" {
-			staleDays, _ := strconv.Atoi(r.URL.Query().Get("stale_days"))
-			cutoff := staleCutoff(staleDays)
-			if isMSSQL {
-				where += " AND (last_communication IS NULL OR last_communication < ?)"
-				args = append(args, cutoff)
-			} else {
-				where += " AND COALESCE(julianday(COALESCE(last_communication, '')), 0) < julianday(?)"
-				args = append(args, cutoff.Format("2006-01-02 15:04:05"))
-			}
-		}
-
-		// "At-risk certificates" filter: expired or expiring within X days.
-		if r.URL.Query().Get("cert_at_risk") == "true" {
-			days, _ := strconv.Atoi(r.URL.Query().Get("cert_expiring_days"))
-			clause, cutoff := certAtRiskClause(global.AppConfig.Database.Driver, days)
-			where += clause
-			args = append(args, cutoff)
-		}
-
-		// Group filter: ?group=orphaned shows only the nodes whose effective group
-		// is nil (the built-in "Orphaned" group). The resolution is rule-based (not
-		// expressible in SQL), so we compute the orphaned agent_ids in Go.
-		if r.URL.Query().Get("group") == "orphaned" {
-			orphaned, _ := db.ListOrphanedAgentIDs(database)
-			if len(orphaned) == 0 {
-				where += " AND 1 = 0"
-			} else {
-				placeholders := strings.Repeat("?,", len(orphaned))
-				placeholders = placeholders[:len(placeholders)-1]
-				where += " AND agent_id IN (" + placeholders + ")"
-				for _, id := range orphaned {
-					args = append(args, id)
-				}
-			}
-		}
-
-		// R3 — ?group=quarantine shows only the nodes with no tag (never served a
-		// configuration). Same rule-based resolution as the orphaned filter.
-		if r.URL.Query().Get("group") == "quarantine" {
-			quarantined, _ := db.ListQuarantinedAgentIDs(database)
-			if len(quarantined) == 0 {
-				where += " AND 1 = 0"
-			} else {
-				placeholders := strings.Repeat("?,", len(quarantined))
-				placeholders = placeholders[:len(placeholders)-1]
-				where += " AND agent_id IN (" + placeholders + ")"
-				for _, id := range quarantined {
-					args = append(args, id)
-				}
-			}
-		}
-
-		if search != "" {
-			pattern := "%" + search + "%"
-			where += " AND (node_name LIKE ? OR agent_id LIKE ? OR COALESCE(certificate_thumbprint, '') LIKE ? OR COALESCE(state, '') LIKE ?)"
-			args = append(args, pattern, pattern, pattern, pattern)
-		}
-
-		countBase := "SELECT COUNT(*) FROM agents" + where
-
-		var recordsTotal int
-		if r.URL.Query().Get("deleted") == "true" {
-			if err := database.QueryRow("SELECT COUNT(*) FROM agents WHERE deleted_at IS NOT NULL").Scan(&recordsTotal); err != nil {
-				http.Error(w, "DB count error", http.StatusInternalServerError)
-				return
-			}
-		} else {
-			if err := database.QueryRow("SELECT COUNT(*) FROM agents WHERE deleted_at IS NULL").Scan(&recordsTotal); err != nil {
-				http.Error(w, "DB count error", http.StatusInternalServerError)
-				return
-			}
-		}
-
-		var recordsFiltered int
-		// #nosec G701 -- query is composed from fixed fragments plus parameterized
-		// `?` placeholders (all user values travel in args); ORDER BY is whitelisted.
-		if err := database.QueryRow(countBase, args...).Scan(&recordsFiltered); err != nil {
-			http.Error(w, "DB count error", http.StatusInternalServerError)
+		f := &agentsDataTableFlow{w: w, r: r, db: dbConn, isMSSQL: isMSSQLDriver(global.AppConfig.Database.Driver)}
+		f.parseParams()
+		if !f.buildFilter() {
 			return
 		}
-
-		query := "SELECT agent_id, node_name, lcm_version, registration_type, state, certificate_thumbprint, certificate_notafter, last_communication, has_error_last_report, needs_recompile, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, persistent, deleted_at, deleted_by FROM agents" + where
-		query += " ORDER BY " + orderCol + " " + orderDir
-
-		if isMSSQL {
-			query += " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
-			args = append(args, start, length)
-		} else {
-			query += " LIMIT ? OFFSET ?"
-			args = append(args, length, start)
-		}
-
-		// #nosec G701 -- query is composed from fixed fragments plus parameterized
-		// `?` placeholders (all user values travel in args); ORDER BY is whitelisted.
-		rows, err := database.Query(query, args...)
-		if err != nil {
-			http.Error(w, "DB query error", http.StatusInternalServerError)
+		if !f.countRecords() {
 			return
 		}
-		defer rows.Close()
-
-		data := make([]agentDTRow, 0)
-		for rows.Next() {
-			var row agentDTRow
-			var lcmVersion, registrationType, state, certThumb, certNotAfter, deletedAt, deletedBy *string
-			var rebootPendingSince, rebootRequestedBy *string
-			var hasErr, needsRecompile, rebootPending, rebootLoop, persistent bool
-			var rebootRequestCount int
-			if err := rows.Scan(&row.AgentID, &row.NodeName, &lcmVersion, &registrationType, &state, &certThumb, &certNotAfter, &row.LastCommunication, &hasErr, &needsRecompile, &rebootPending, &rebootPendingSince, &rebootRequestedBy, &rebootLoop, &rebootRequestCount, &persistent, &deletedAt, &deletedBy); err != nil {
-				http.Error(w, "DB scan error", http.StatusInternalServerError)
-				return
-			}
-			row.LCMVersion = lcmVersion
-			row.RegistrationType = registrationType
-			row.State = state
-			row.CertificateThumbprint = certThumb
-			row.CertificateNotAfter = certNotAfter
-			row.HasErrorLastReport = hasErr
-			row.NeedsRecompile = needsRecompile
-			row.RebootPending = rebootPending
-			row.RebootPendingSince = rebootPendingSince
-			row.RebootRequestedBy = rebootRequestedBy
-			row.RebootLoop = rebootLoop
-			row.RebootRequestCount = rebootRequestCount
-			row.Persistent = persistent
-			row.DeletedAt = deletedAt
-			row.DeletedBy = deletedBy
-			// Effective group of the node: its resolved group name, "Quarantine" when
-			// the node has no tag (R3, never served), or "Orphaned" when it is tagged
-			// but matches no rule (served last).
-			if g, gErr := db.ResolveAgentGroup(database, row.AgentID); gErr == nil && g != nil {
-				row.GroupName = g.Name
-			} else if db.IsAgentQuarantined(database, row.AgentID) {
-				row.GroupName = db.QuarantineGroupName
-			} else {
-				row.GroupName = db.OrphanedGroupName
-			}
-			data = append(data, row)
-		}
-		if err := rows.Err(); err != nil {
-			http.Error(w, "DB query error", http.StatusInternalServerError)
+		if !f.queryRows() {
 			return
 		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(agentDTResponse{
-			Draw:            draw,
-			RecordsTotal:    recordsTotal,
-			RecordsFiltered: recordsFiltered,
-			Data:            data,
-		})
+		f.render()
 	}
 }
