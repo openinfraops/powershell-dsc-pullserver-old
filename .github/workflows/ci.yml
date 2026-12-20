@@ -198,3 +198,59 @@ jobs:
         # -EnableExit makes Pester return a non-zero exit code on any failed test,
         # which fails the job and thereby protects against regressions.
         run: Invoke-Pester ./scripts/tests/Generate-SecureKeys.Tests.ps1 -Output Detailed -EnableExit
+
+  mssql-test:
+    # SQL Server schema + migration on a real engine, run on every push to main and
+    # every PR (previously it only ran at tag time in release.yml, so a SQL Server
+    # regression was found only when cutting a release). The go-mssqldb driver name
+    # must be "mssql" (query-token pre-processing for "?" placeholders, see
+    # mssql_integration_test.go). Local run: set MSSQL_TEST_PASSWORD (required),
+    # optionally MSSQL_TEST_HOST/MSSQL_TEST_PORT/MSSQL_TEST_USER, then
+    # `go test ./internal/store/ -run MSSQL -v`.
+    name: SQL Server schema + migration
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.12'
+
+      - name: Generate ephemeral SQL password
+        shell: bash
+        run: |
+          echo "MSSQL_SA_PASSWORD=Aa1-$(openssl rand -hex 32)" >> "$GITHUB_ENV"
+
+      - name: Start SQL Server container
+        shell: bash
+        run: |
+          docker run -d --name mssql \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_PID=Developer \
+            -e MSSQL_SA_PASSWORD="$MSSQL_SA_PASSWORD" \
+            -p 1433:1433 \
+            mcr.microsoft.com/mssql/server:2022-latest
+          for i in $(seq 1 60); do
+            if docker exec mssql /opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P "$MSSQL_SA_PASSWORD" -Q 'select 1' >/dev/null 2>&1; then
+              echo "SQL Server is ready"
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "SQL Server did not become ready"
+          exit 1
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test SQL Server migration
+        env:
+          MSSQL_TEST_PASSWORD: ${{ env.MSSQL_SA_PASSWORD }}
+        run: go test -v -timeout 300s -run 'TestMSSQL_' ./internal/store/

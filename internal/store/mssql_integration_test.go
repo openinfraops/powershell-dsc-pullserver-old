@@ -140,6 +140,18 @@ func indexCount(t *testing.T, database *sql.DB, name string) int {
 	return n
 }
 
+// agentIndexCount counts an index on the agents table (table name/object are a
+// constant from our own schema, so it is interpolated).
+func agentIndexCount(t *testing.T, database *sql.DB, name string) int {
+	t.Helper()
+	var n int
+	row := database.QueryRow(`SELECT COUNT(*) FROM sys.indexes WHERE name = '` + name + `' AND object_id = OBJECT_ID('agents')`)
+	if err := row.Scan(&n); err != nil {
+		t.Fatalf("count index %s on agents: %v", name, err)
+	}
+	return n
+}
+
 func assertTokenSHA256Present(t *testing.T, database *sql.DB) {
 	t.Helper()
 	if got := columnCount(t, database, "token_sha256"); got != 1 {
@@ -216,6 +228,84 @@ func TestMSSQL_TokenSHA256SchemaFreshAndMigration(t *testing.T) {
 	}
 	if dbVersion != "2.0.0" {
 		t.Fatalf("db_version = %q, want 2.0.0", dbVersion)
+	}
+}
+
+// TestMSSQL_0001_0002MigrationsAndAgentIDUniqueIndex verifies, on a real SQL
+// Server, that both migrations record in schema_migrations and that the
+// case-insensitive unique index on agents(agent_id) is created — and that it
+// refuses a duplicate that differs only by case (SQL Server's default collation
+// is already case-insensitive).
+func TestMSSQL_0001_0002MigrationsAndAgentIDUniqueIndex(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	// schema_migrations must record both 0001 and 0002.
+	rows, err := db.Query(`SELECT version FROM schema_migrations ORDER BY version`)
+	if err != nil {
+		t.Fatalf("read schema_migrations: %v", err)
+	}
+	defer rows.Close()
+	var versions []int
+	for rows.Next() {
+		var v int
+		if err := rows.Scan(&v); err != nil {
+			t.Fatalf("scan version: %v", err)
+		}
+		versions = append(versions, v)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatalf("rows: %v", err)
+	}
+	if len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
+		t.Fatalf("schema_migrations versions = %v, want [1 2]", versions)
+	}
+
+	// The unique index must exist.
+	if got := agentIndexCount(t, db, "idx_agents_agent_id_nocase"); got != 1 {
+		t.Fatalf("idx_agents_agent_id_nocase index: got %d, want 1", got)
+	}
+
+	// Inserting two agent_id values differing only by case must be refused.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('AGENT-A', 'node-a')`); err != nil {
+		t.Fatalf("insert AGENT-A: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('agent-a', 'node-a2')`); err == nil {
+		t.Fatalf("expected the case-insensitive unique index to refuse 'agent-a'")
+	}
+}
+
+// TestMSSQL_GateProgressQuery proves the gate-progress per-member query
+// (SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?) is valid on a
+// real SQL Server. It is the query that decides whether a ring member is active:
+// if it were not dialect-valid, a deleted/in-maintenance node would be counted as
+// healthy and a gate could open too early.
+func TestMSSQL_GateProgressQuery(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	for _, stmt := range []string{
+		`INSERT INTO agents (agent_id, node_name, maintenance) VALUES ('n1', 'node-1', 0)`,
+		`INSERT INTO agents (agent_id, node_name, maintenance) VALUES ('n2', 'node-2', 1)`,
+		`INSERT INTO agents (agent_id, node_name, deleted_at) VALUES ('n3', 'node-3', '2026-01-01T00:00:00')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed agent: %v", err)
+		}
+	}
+
+	var deletedAt, maintenance interface{}
+	if err := db.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, "n1").Scan(&deletedAt, &maintenance); err != nil {
+		t.Fatalf("gate-progress query (active): %v", err)
+	}
+	if err := db.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, "n2").Scan(&deletedAt, &maintenance); err != nil {
+		t.Fatalf("gate-progress query (maintenance): %v", err)
+	}
+	if err := db.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, "n3").Scan(&deletedAt, &maintenance); err != nil {
+		t.Fatalf("gate-progress query (deleted): %v", err)
+	}
+	if deletedAt == nil {
+		t.Fatalf("expected deleted_at to be non-nil for the deleted agent")
 	}
 }
 
