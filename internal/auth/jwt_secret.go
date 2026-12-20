@@ -4,7 +4,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // ResolveJWTSecret returns the effective JWT signing/verification secret used by
@@ -19,7 +19,7 @@ import (
 // The same value is validated at startup (see FatalSecurityErrors): a weak or
 // placeholder key that would let an attacker forge an administrator session
 // causes the server to refuse to start.
-func ResolveJWTSecret(appCfg *schema.AppConfig) string {
+func ResolveJWTSecret(appCfg *config.AppConfig) string {
 	if override := strings.TrimSpace(os.Getenv("JWT_SECRET")); override != "" {
 		return override
 	}

@@ -3,7 +3,6 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -11,10 +10,12 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // testCredKey returns the credential-encryption key used by these tests, so the
@@ -68,9 +69,9 @@ func schedulerConfigDB(t *testing.T) *sql.DB {
 	})
 	db.SetShared(database)
 	db.SetCredentialEncryptionKey(testCredKey(t))
-	global.AppConfig = &schema.AppConfig{
-		Database:      schema.DBConfig{Driver: "sqlite"},
-		DSCPullServer: schema.HTTPConfig{},
+	global.AppConfig = &config.AppConfig{
+		Database:      config.DBConfig{Driver: "sqlite"},
+		DSCPullServer: config.HTTPConfig{},
 	}
 	return database
 }

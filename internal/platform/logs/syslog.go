@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 const (
@@ -55,7 +55,7 @@ type syslogMessage struct {
 // open the connection, format and send the messages, with automatic reconnection
 // and backoff.
 type syslogSink struct {
-	cfg         schema.SyslogConfig
+	cfg         config.SyslogConfig
 	network     string
 	address     string
 	facility    int
@@ -86,7 +86,7 @@ func getSink() *syslogSink {
 // configuration. Returns an error for an invalid configuration (startup must
 // then fail). If enabled is false, the syslog output is disabled and the
 // function is a no-op.
-func InitSyslog(cfg schema.SyslogConfig) error {
+func InitSyslog(cfg config.SyslogConfig) error {
 	syslogMu.Lock()
 	defer syslogMu.Unlock()
 
@@ -170,7 +170,7 @@ func CloseSyslog() {
 // buildSyslogTLSConfig builds the TLS configuration for the tcp+tls transport
 // (RFC 5425), validating the authority files and the optional client certificate
 // pair.
-func buildSyslogTLSConfig(cfg schema.SyslogConfig) (*tls.Config, error) {
+func buildSyslogTLSConfig(cfg config.SyslogConfig) (*tls.Config, error) {
 	tlsCfg := &tls.Config{MinVersion: tls.VersionTLS12}
 	if cfg.InsecureSkipVerify {
 		// #nosec G402 -- InsecureSkipVerify is an explicit, operator-controlled

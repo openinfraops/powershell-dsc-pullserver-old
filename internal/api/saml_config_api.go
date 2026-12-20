@@ -3,13 +3,13 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"io/ioutil"
+	"net/http"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"io/ioutil"
-	"net/http"
 )
 
 // SAMLConfigAPIHandler handles GET and PUT for SAML config
@@ -33,7 +33,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			json.NewEncoder(w).Encode(cfg.SAML)
 		case http.MethodPut:
 			// Only allow admin (add your own middleware/check here)
-			var newSAML schema.SAMLConfig
+			var newSAML config.SAMLConfig
 			if err := json.NewDecoder(r.Body).Decode(&newSAML); err != nil {
 				w.WriteHeader(http.StatusBadRequest)
 				json.NewEncoder(w).Encode(map[string]string{"error": "Invalid JSON"})

@@ -2,17 +2,18 @@ package web
 
 import (
 	"database/sql"
-	samlsp "github.com/crewjam/saml/samlsp"
-	jwt "github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	samlsp "github.com/crewjam/saml/samlsp"
+	jwt "github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // samlSubjectFormatClaim is the binding format recorded when the federated
@@ -31,7 +32,7 @@ const samlSubjectFormatClaim = "urn:openinfraops:saml:subject:claim"
 // allowed it (allowMutable, dsc_settings.saml_allow_mutable_nameid). A transient
 // or entity NameID is re-issued per login and would break the binding, so it is
 // rejected (fail-closed) to avoid re-binding a different value on every login.
-func resolveSamlFederatedSubject(appCfg *schema.AppConfig, session samlsp.Session, attrMap samlsp.Attributes, allowMutable bool) (subject, format string, ok bool, reason string) {
+func resolveSamlFederatedSubject(appCfg *config.AppConfig, session samlsp.Session, attrMap samlsp.Attributes, allowMutable bool) (subject, format string, ok bool, reason string) {
 	if appCfg.SAML.UserMapping.Subject != "" {
 		v := strings.TrimSpace(firstAttr(attrMap, appCfg.SAML.UserMapping.Subject))
 		if v == "" {
@@ -71,7 +72,7 @@ type samlLoginFlow struct {
 	w             http.ResponseWriter
 	r             *http.Request
 	dbConn        *sql.DB
-	appCfg        *schema.AppConfig
+	appCfg        *config.AppConfig
 	email         string
 	firstName     string
 	lastName      string

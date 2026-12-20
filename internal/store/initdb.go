@@ -2,14 +2,15 @@ package db
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"os"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
 // readDBVersion returns the stored database version (dsc_infra_info.db_version),
@@ -64,7 +65,7 @@ func versionIsOlder(dbVersion, appVersion string) bool {
 }
 
 // InitDB initializes the database from the SQL schema (CREATE IF NOT EXISTS).
-func InitDB(cfg *schema.DBConfig) {
+func InitDB(cfg *config.DBConfig) {
 	database, err := OpenDB(cfg)
 	if err != nil {
 		logs.WriteLogFile("ERROR [INITDB] Failed to open DB: " + err.Error())

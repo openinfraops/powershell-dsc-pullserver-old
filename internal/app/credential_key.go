@@ -6,8 +6,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // RunRotateCredentialKey handles the CLI subcommand "rotate-credential-key". It
@@ -56,7 +55,7 @@ func RunRotateCredentialKey() int {
 		return 1
 	}
 
-	dbCfg := &schema.DBConfig{
+	dbCfg := &config.DBConfig{
 		Driver:                 appCfg.Database.Driver,
 		Server:                 appCfg.Database.Server,
 		Port:                   appCfg.Database.Port,

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // Canonical keys of the scheduled tasks (identify scheduler_tasks rows).
@@ -92,7 +92,7 @@ func BuildScheduledTasks(dbConn *sql.DB, repoSettings db.ConfigurationRepoSettin
 
 // reportCleanupTask deletes reports older than the retention period and purges
 // the corresponding error occurrences.
-func reportCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func reportCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableReportAutoCleanup
 	interval := intervalFromMins(cfg.ReportCleanupIntervalMins, 1440)
 	retentionDays := cfg.ReportRetentionDays
@@ -126,7 +126,7 @@ func reportCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
 
 // agentPurgeTask permanently deletes agents that have been in the trash longer
 // than the retention period, along with their ephemeral error occurrences.
-func agentPurgeTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func agentPurgeTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableAgentPurge
 	interval := intervalFromMins(cfg.AgentPurgeIntervalMins, 1440)
 	retentionDays := cfg.AgentPurgeRetentionDays
@@ -160,7 +160,7 @@ func agentPurgeTask(cfg schema.HTTPConfig) service.ScheduledTask {
 
 // configurationVersionCleanupTask removes historical configuration versions
 // beyond the configured cap.
-func configurationVersionCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func configurationVersionCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableConfigurationVersionCleanup
 	interval := intervalFromMins(cfg.ConfigurationVersionCleanupIntervalMins, 1440)
 	maxKeep := cfg.ConfigurationVersionMaxKeep
@@ -192,7 +192,7 @@ func configurationVersionCleanupTask(cfg schema.HTTPConfig) service.ScheduledTas
 // (agents.persistent = 0) that have been inactive longer than the configured
 // duration. The definitive purge remains the responsibility of the "agent purge"
 // task.
-func ephemeralNodeCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func ephemeralNodeCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableEphemeralNodeCleanup
 	interval := intervalFromMins(cfg.EphemeralNodeCleanupIntervalMins, 1440)
 	inactiveDays := cfg.EphemeralNodeInactiveDays
@@ -222,7 +222,7 @@ func ephemeralNodeCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
 
 // errorDetectionTask evaluates DSC error groups (spike / new error / error after
 // deployment) and alerts on the detected groups.
-func errorDetectionTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableErrorDetection
 	interval := intervalFromMins(cfg.ErrorDetectionIntervalMins, 5)
 	detParams := db.ErrorDetectionParams{
@@ -297,7 +297,7 @@ func errorDetectionTask(cfg schema.HTTPConfig) service.ScheduledTask {
 // state flips / regresses while the node's configuration checksum is unchanged),
 // re-evaluating them on the configured interval and applying temporal
 // deduplication (drift_alert_repeat_minutes).
-func driftDetectionTask(dbConn *sql.DB, cfg schema.HTTPConfig) service.ScheduledTask {
+func driftDetectionTask(dbConn *sql.DB, cfg config.HTTPConfig) service.ScheduledTask {
 	// The drift-detection knobs are resolved from the database (dsc_settings) as
 	// the authoritative source, falling back to config.json then to the built-in
 	// defaults when a knob is not configured (NULL). Centralizing them makes the
@@ -351,7 +351,7 @@ func driftDetectionTask(dbConn *sql.DB, cfg schema.HTTPConfig) service.Scheduled
 // message) when the switch is off. This makes enabling "deploy by group" at
 // runtime take effect immediately for state refresh + tray alerts, not only for
 // the per-pull gate evaluation.
-func rolloutMonitorTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func rolloutMonitorTask(cfg config.HTTPConfig) service.ScheduledTask {
 	interval := intervalFromMins(cfg.RolloutMonitorIntervalMins, 1)
 	return service.ScheduledTask{
 		Key:         taskRolloutMonitor,
@@ -373,7 +373,7 @@ func rolloutMonitorTask(cfg schema.HTTPConfig) service.ScheduledTask {
 // driftRetentionTask deletes drift events that have been resolved for longer
 // than the configured retention window, so historical (resolved) drift records
 // do not accumulate indefinitely. Open events (active drift) are never deleted.
-func driftRetentionTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func driftRetentionTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableDriftRetentionCleanup
 	interval := intervalFromMins(cfg.DriftRetentionIntervalMins, 1440)
 	retentionDays := cfg.DriftRetentionDays
@@ -402,7 +402,7 @@ func driftRetentionTask(cfg schema.HTTPConfig) service.ScheduledTask {
 }
 
 // releaseCheckTask queries GitHub to detect a new version.
-func releaseCheckTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func releaseCheckTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableReleaseCheck
 	interval := intervalFromMins(cfg.ReleaseCheckIntervalMins, 1440)
 	if enabled {
@@ -439,7 +439,7 @@ func releaseCheckTask(cfg schema.HTTPConfig) service.ScheduledTask {
 // the file via VACUUM). The behavior is adapted to the driver: SQLite uses
 // PRAGMA optimize + REINDEX (optional VACUUM), MSSQL an online ALTER INDEX ...
 // REORGANIZE. Opt-in: disabled by default.
-func indexMaintenanceTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func indexMaintenanceTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableIndexMaintenance
 	interval := intervalFromMins(cfg.IndexMaintenanceIntervalMins, 1440)
 	vacuum := cfg.IndexMaintenanceVacuum
@@ -470,7 +470,7 @@ func indexMaintenanceTask(cfg schema.HTTPConfig) service.ScheduledTask {
 }
 
 // logCleanupTask removes excess/expired log backups.
-func logCleanupTask(cfg schema.HTTPConfig) service.ScheduledTask {
+func logCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableLogRotation
 	if enabled {
 		logs.WriteLogFile(fmt.Sprintf("INFO [LOG ROTATION] Enabled: maintenance interval=%s", logMaintenanceInterval))

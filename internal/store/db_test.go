@@ -4,11 +4,11 @@ import (
 	"testing"
 
 	"github.com/microsoft/go-mssqldb/msdsn"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 func TestBuildMSDSN_EncodesCredentials(t *testing.T) {
-	cfg := &schema.DBConfig{
+	cfg := &config.DBConfig{
 		Driver:   "sqlserver",
 		Server:   "db.corp.local",
 		Port:     1433,
@@ -52,7 +52,7 @@ func contains(s, substr string) bool {
 
 func TestBuildMSDSN_DefaultEncryptsAndValidatesCert(t *testing.T) {
 	// Absent use_encryption (nil) => encrypt=true, trustservercertificate=false.
-	cfg := &schema.DBConfig{Driver: "sqlserver", Server: "db", Port: 1433, User: "u", Password: "p", Database: "d"}
+	cfg := &config.DBConfig{Driver: "sqlserver", Server: "db", Port: 1433, User: "u", Password: "p", Database: "d"}
 	dsn := buildMSDSN(cfg)
 	parsed, err := msdsn.Parse(dsn)
 	if err != nil {
@@ -70,9 +70,9 @@ func TestBuildMSDSN_DefaultEncryptsAndValidatesCert(t *testing.T) {
 }
 
 func TestBuildMSDSN_ExplicitEncryptionFalse(t *testing.T) {
-	cfg := &schema.DBConfig{
+	cfg := &config.DBConfig{
 		Driver: "sqlserver", Server: "db", Port: 1433, User: "u", Password: "p", Database: "d",
-		UseEncryption: schema.Ptr(false),
+		UseEncryption: config.Ptr(false),
 	}
 	dsn := buildMSDSN(cfg)
 	parsed, err := msdsn.Parse(dsn)
@@ -88,7 +88,7 @@ func TestBuildMSDSN_ExplicitEncryptionFalse(t *testing.T) {
 }
 
 func TestBuildMSDSN_TrustServerCertificate(t *testing.T) {
-	cfg := &schema.DBConfig{
+	cfg := &config.DBConfig{
 		Driver: "sqlserver", Server: "db", Port: 1433, User: "u", Password: "p", Database: "d",
 		TrustServerCertificate: true,
 	}

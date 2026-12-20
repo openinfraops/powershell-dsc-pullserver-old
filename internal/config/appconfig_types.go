@@ -1,4 +1,6 @@
-package schema
+package config
+
+import "github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 
 type HTTPConfig struct {
 	Port        int    `json:"port"`
@@ -136,7 +138,7 @@ type HTTPConfig struct {
 	ErrorFingerprintDailyLimit int `json:"error_fingerprint_daily_limit"`
 	// ErrorCategories is the ordered list (first match wins) of categorization
 	// rules. Absent -> embedded default rules.
-	ErrorCategories []CategoryRule `json:"error_categories"`
+	ErrorCategories []schema.CategoryRule `json:"error_categories"`
 	// ErrorDetectionRepeatMinutes is the minimum delay between two alerts for the
 	// same fingerprint. 0 -> no temporal deduplication.
 	ErrorDetectionRepeatMinutes int `json:"error_detection_repeat_minutes"`
@@ -335,5 +337,3 @@ type SAMLGroupMapping struct {
 	AdminValue string `json:"admin_value"`
 	UserValue  string `json:"user_value"`
 }
-
-type SAMLUserMapping map[string]string

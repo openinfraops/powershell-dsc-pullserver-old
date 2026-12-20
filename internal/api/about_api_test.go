@@ -3,15 +3,16 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // newAboutTestDB creates an in-memory SQLite DB with the single dsc_infra_info
@@ -48,7 +49,7 @@ func newAboutTestDB(t *testing.T) *sql.DB {
 func setReleaseCheckEnabled(t *testing.T, enabled bool) {
 	t.Helper()
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{DSCPullServer: schema.HTTPConfig{EnableReleaseCheck: enabled}}
+	global.AppConfig = &config.AppConfig{DSCPullServer: config.HTTPConfig{EnableReleaseCheck: enabled}}
 	t.Cleanup(func() { global.AppConfig = old })
 }
 

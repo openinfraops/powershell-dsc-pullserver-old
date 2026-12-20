@@ -3,18 +3,18 @@ package db
 import (
 	"database/sql"
 	"fmt"
-	_ "github.com/microsoft/go-mssqldb"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
-	_ "modernc.org/sqlite"
 	"net"
 	"net/url"
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	_ "github.com/microsoft/go-mssqldb"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	_ "modernc.org/sqlite"
 )
 
 // InsertAudit inserts an audit entry (generic, without structured before/after
@@ -136,7 +136,7 @@ func ValidateDatabaseDriver(driver string) error {
 	}
 }
 
-func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
+func OpenDB(cfg *config.DBConfig) (*sql.DB, error) {
 	dsn := cfg.Database
 	driver := strings.ToLower(cfg.Driver)
 	if driver == "sqlite" && !filepath.IsAbs(dsn) {
@@ -190,7 +190,7 @@ func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 // database traffic beyond the login packet is encrypted and the server
 // certificate is validated; both are configurable via UseEncryption and
 // TrustServerCertificate (GHSA-gp9p-6g5c-cfw7).
-func buildMSDSN(cfg *schema.DBConfig) string {
+func buildMSDSN(cfg *config.DBConfig) string {
 	q := url.Values{}
 	if cfg.Database != "" {
 		q.Set("database", cfg.Database)

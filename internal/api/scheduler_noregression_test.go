@@ -3,17 +3,18 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupSchedulerTasksDB creates an in-memory SQLite DB with the scheduler_tasks
@@ -52,9 +53,9 @@ func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 	t.Cleanup(func() { db.SetShared(prevShared) })
 
 	prevCfg := global.AppConfig
-	global.AppConfig = &schema.AppConfig{
-		Database: schema.DBConfig{Driver: "sqlite"},
-		DSCPullServer: schema.HTTPConfig{
+	global.AppConfig = &config.AppConfig{
+		Database: config.DBConfig{Driver: "sqlite"},
+		DSCPullServer: config.HTTPConfig{
 			EnableReportAutoCleanup:           true,
 			EnableReleaseCheck:                false,
 			EnableLogRotation:                 true,

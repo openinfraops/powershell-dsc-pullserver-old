@@ -6,17 +6,19 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -96,10 +98,10 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 	}
 
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{
-		Database:      schema.DBConfig{Driver: "sqlite"},
-		DSCPullServer: schema.HTTPConfig{RegistrationKey: dscRegKey, EnableClientCertValidation: schema.Ptr(true)},
-		WebUI:         schema.HTTPConfig{TrustedProxies: []string{}},
+	global.AppConfig = &config.AppConfig{
+		Database:      config.DBConfig{Driver: "sqlite"},
+		DSCPullServer: config.HTTPConfig{RegistrationKey: dscRegKey, EnableClientCertValidation: config.Ptr(true)},
+		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { global.AppConfig = old })
 	db.SetShared(database)

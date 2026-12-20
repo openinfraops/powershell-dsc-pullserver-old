@@ -6,8 +6,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // samlSubjectFormatClaim is the binding format recorded when the federated
@@ -165,8 +164,8 @@ func RunMigrateSamlAccount() int {
 
 // openCLIAppDB opens the application database using the config, resolving a
 // relative SQLite path next to the executable (as the server does).
-func openCLIAppDB(appCfg *schema.AppConfig) (*sql.DB, error) {
-	dbCfg := &schema.DBConfig{
+func openCLIAppDB(appCfg *config.AppConfig) (*sql.DB, error) {
+	dbCfg := &config.DBConfig{
 		Driver:                 appCfg.Database.Driver,
 		Server:                 appCfg.Database.Server,
 		Port:                   appCfg.Database.Port,

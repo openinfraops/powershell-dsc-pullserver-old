@@ -7,6 +7,16 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"io/fs"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/app"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/assets"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
@@ -19,20 +29,10 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/routes"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
-	"io/fs"
-	"net/http"
-	"os"
-	"os/signal"
-	"path/filepath"
-	"runtime"
-	"strings"
-	"syscall"
-	"time"
 )
 
 // httpServerTimeouts returns the HTTP server timeout durations for a config
@@ -40,7 +40,7 @@ import (
 //
 // Defaults (kept generous for large MOF/module downloads; read_header fixed at
 // 10s to guard against slowloris): read=120s, write=180s, idle=120s.
-func httpServerTimeouts(cfg schema.HTTPConfig) (readHeader, read, write, idle time.Duration) {
+func httpServerTimeouts(cfg config.HTTPConfig) (readHeader, read, write, idle time.Duration) {
 	readHeader = time.Duration(cfg.ReadHeaderTimeoutSeconds) * time.Second
 	if readHeader <= 0 {
 		readHeader = 10 * time.Second
@@ -115,7 +115,7 @@ func runMigrate() int {
 		return 1
 	}
 
-	dbCfg := &schema.DBConfig{
+	dbCfg := &config.DBConfig{
 		Driver:                 appCfg.Database.Driver,
 		Server:                 appCfg.Database.Server,
 		Port:                   appCfg.Database.Port,
@@ -175,7 +175,7 @@ func resolveCertKeyPath(certFile, keyFile string) (string, string) {
 
 // loadRunConfig loads the global configuration (including SAML) and installs it
 // as the process-wide AppConfig (F23: pure extraction, no logic change).
-func loadRunConfig() *schema.AppConfig {
+func loadRunConfig() *config.AppConfig {
 	appCfg, err := config.LoadAppConfig("config.json")
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] Failed to load global config: %v", err))
@@ -256,7 +256,7 @@ func initRunSaml() http.Handler {
 // settings import.
 func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.ConfigurationRepoSettings) {
 	// Automatic database initialization (CREATE IF NOT EXISTS)
-	dbCfg := &schema.DBConfig{
+	dbCfg := &config.DBConfig{
 		Driver:                 global.AppConfig.Database.Driver,
 		Server:                 global.AppConfig.Database.Server,
 		Port:                   global.AppConfig.Database.Port,

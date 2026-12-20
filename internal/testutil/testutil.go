@@ -23,9 +23,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -99,8 +99,8 @@ func InjectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 		global.AppConfig = oldAppConfig
 	})
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{
-		DSCPullServer: schema.HTTPConfig{EnableClientCertValidation: schema.Ptr(enableCertValidation)},
+	global.AppConfig = &config.AppConfig{
+		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(enableCertValidation)},
 	}
 }
 
@@ -247,10 +247,10 @@ func SetupReregDB(t *testing.T) *sql.DB {
 	}
 
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{
-		Database:      schema.DBConfig{Driver: "sqlite"},
-		DSCPullServer: schema.HTTPConfig{RegistrationKey: "test-registration-key", EnableClientCertValidation: schema.Ptr(false)},
-		WebUI:         schema.HTTPConfig{TrustedProxies: []string{}},
+	global.AppConfig = &config.AppConfig{
+		Database:      config.DBConfig{Driver: "sqlite"},
+		DSCPullServer: config.HTTPConfig{RegistrationKey: "test-registration-key", EnableClientCertValidation: config.Ptr(false)},
+		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { global.AppConfig = old })
 	db.SetShared(database)
@@ -348,7 +348,7 @@ func SetupIdentityAuditDB(t *testing.T) *sql.DB {
 		t.Fatalf("create audit table: %v", err)
 	}
 	oldAppConfig := global.AppConfig
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 	t.Cleanup(func() { global.AppConfig = oldAppConfig })
 	return database
 }

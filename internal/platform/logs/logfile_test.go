@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 func TestClassifyMessage(t *testing.T) {
@@ -89,7 +89,7 @@ func TestCategoryLogPathDistinct(t *testing.T) {
 
 func TestWriteLogFileWritesCategoryFile(t *testing.T) {
 	prev := global.AppConfig
-	global.AppConfig = &schema.AppConfig{}
+	global.AppConfig = &config.AppConfig{}
 	t.Cleanup(func() { global.AppConfig = prev })
 
 	const msg = "INFO [HTTP] GET /web/ 200"
@@ -129,7 +129,7 @@ func TestWriteLogFileWritesCategoryFile(t *testing.T) {
 // marker misclassified it as UI).
 func TestWriteLogFileCategoryRoutesDSC(t *testing.T) {
 	prev := global.AppConfig
-	global.AppConfig = &schema.AppConfig{}
+	global.AppConfig = &config.AppConfig{}
 	t.Cleanup(func() { global.AppConfig = prev })
 
 	const msg = "INFO [HTTP] POST /PSDSCPullServer.svc/Nodes(AgentId='946D6360-05A4-11F1-872F-005056B8707A')/SendReport 10.2.36.168:58687 200"
@@ -198,7 +198,7 @@ func TestIsErrorLevelMessage(t *testing.T) {
 // to dsc-pull-server-error.log.
 func TestWriteLogFileWritesErrorFile(t *testing.T) {
 	prev := global.AppConfig
-	global.AppConfig = &schema.AppConfig{}
+	global.AppConfig = &config.AppConfig{}
 	t.Cleanup(func() { global.AppConfig = prev })
 
 	const msg = "[API][DB] Failed to trash agent 09B8DF8D: scan error"
@@ -224,7 +224,7 @@ func TestWriteLogFileWritesErrorFile(t *testing.T) {
 // RedirectStdLog.
 func TestStdLogRedirectRoutesErrors(t *testing.T) {
 	prev := global.AppConfig
-	global.AppConfig = &schema.AppConfig{}
+	global.AppConfig = &config.AppConfig{}
 	t.Cleanup(func() { global.AppConfig = prev })
 
 	// Save the original output/flags so other tests are unaffected.

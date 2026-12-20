@@ -13,9 +13,8 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 const (
@@ -810,7 +809,7 @@ func SchedulerRunIndexMaintenanceAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 	}
 }
 
-func SchedulerConfigFromApp(cfg *schema.AppConfig) SchedulerConfigDTO {
+func SchedulerConfigFromApp(cfg *config.AppConfig) SchedulerConfigDTO {
 	enableLogRotation := cfg.DSCPullServer.EnableLogRotation
 	logRotateMaxSizeMB := cfg.DSCPullServer.LogRotateMaxSizeMB
 	logRotateMaxBackups := cfg.DSCPullServer.LogRotateMaxBackups

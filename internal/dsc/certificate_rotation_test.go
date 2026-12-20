@@ -8,16 +8,17 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestParseCertTime(t *testing.T) {
@@ -140,8 +141,8 @@ func injectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 		global.AppConfig = oldAppConfig
 	})
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{
-		DSCPullServer: schema.HTTPConfig{EnableClientCertValidation: schema.Ptr(enableCertValidation)},
+	global.AppConfig = &config.AppConfig{
+		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(enableCertValidation)},
 	}
 }
 

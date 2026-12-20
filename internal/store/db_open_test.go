@@ -5,7 +5,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // TestOpenDB_SQLiteAppliesSanePragmas verifies OPT1/F16: OpenDB opens SQLite in
@@ -16,7 +16,7 @@ import (
 func TestOpenDB_SQLiteAppliesSanePragmas(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	database, err := OpenDB(&schema.DBConfig{Driver: "sqlite", Database: path})
+	database, err := OpenDB(&config.DBConfig{Driver: "sqlite", Database: path})
 	if err != nil {
 		t.Fatalf("OpenDB: %v", err)
 	}
@@ -45,7 +45,7 @@ func TestOpenDB_SQLiteAppliesSanePragmas(t *testing.T) {
 func TestOpenDB_SQLiteConcurrentWritersNoLock(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "test.db")
-	database, err := OpenDB(&schema.DBConfig{Driver: "sqlite", Database: path})
+	database, err := OpenDB(&config.DBConfig{Driver: "sqlite", Database: path})
 	if err != nil {
 		t.Fatalf("OpenDB: %v", err)
 	}

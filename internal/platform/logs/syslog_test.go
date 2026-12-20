@@ -18,7 +18,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // ---------------------------------------------------------------------------
@@ -262,7 +262,7 @@ func generateTestCert(t *testing.T) (caPEM string, serverCert tls.Certificate) {
 func TestSyslogUDPSend(t *testing.T) {
 	addr, got := startUDPReceiver(t)
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "udp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "udp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	WriteLogFile("INFO [TEST] hello over udp")
@@ -283,7 +283,7 @@ func TestSyslogUDPSend(t *testing.T) {
 func TestSyslogTCPSend(t *testing.T) {
 	addr, got := startStreamReceiver(t, false, nil)
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "tcp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "tcp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	WriteLogFile("ERROR [TEST] hello over tcp")
@@ -305,7 +305,7 @@ func TestSyslogTLSSend(t *testing.T) {
 	}
 	addr, got := startStreamReceiver(t, true, &srvCert)
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "tcp+tls", Address: addr, CAFile: caPath, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "tcp+tls", Address: addr, CAFile: caPath, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	WriteLogFile("INFO [TEST] hello over tls")
@@ -326,7 +326,7 @@ func TestSyslogTLSSendRejectsUntrusted(t *testing.T) {
 	_ = caPEM
 	addr, got := startStreamReceiver(t, true, &srvCert)
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "tcp+tls", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "tcp+tls", Address: addr, Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	WriteLogFile("ERROR [TEST] must not be delivered over untrusted tls")
@@ -340,7 +340,7 @@ func TestSyslogTLSSendRejectsUntrusted(t *testing.T) {
 func TestSyslogMinLevelFilter(t *testing.T) {
 	addr, got := startUDPReceiver(t)
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "udp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "error"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "udp", Address: addr, Facility: "local0", AppName: "test", MinLevel: "error"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	WriteLogFile("INFO [TEST] should be filtered")
@@ -368,7 +368,7 @@ func TestSyslogMinLevelFilter(t *testing.T) {
 func TestSyslogNonBlocking(t *testing.T) {
 	// Port 1 on loopback: nearly immediate connection refusal.
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: true, Network: "tcp", Address: "127.0.0.1:1", Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: true, Network: "tcp", Address: "127.0.0.1:1", Facility: "local0", AppName: "test", MinLevel: "info"}); err != nil {
 		t.Fatalf("InitSyslog: %v", err)
 	}
 	start := time.Now()
@@ -382,7 +382,7 @@ func TestSyslogNonBlocking(t *testing.T) {
 
 func TestInitSyslogValidation(t *testing.T) {
 	t.Cleanup(CloseSyslog)
-	cases := []schema.SyslogConfig{
+	cases := []config.SyslogConfig{
 		{Enabled: true, Network: "bogus", Address: "x:1"},
 		{Enabled: true, Network: "tcp", Address: ""},
 		{Enabled: true, Network: "tcp", Address: "x:1", MinLevel: "bogus"},
@@ -398,7 +398,7 @@ func TestInitSyslogValidation(t *testing.T) {
 
 func TestSyslogDisabledIsNoop(t *testing.T) {
 	t.Cleanup(CloseSyslog)
-	if err := InitSyslog(schema.SyslogConfig{Enabled: false}); err != nil {
+	if err := InitSyslog(config.SyslogConfig{Enabled: false}); err != nil {
 		t.Fatalf("InitSyslog(disabled): %v", err)
 	}
 	if getSink() != nil {

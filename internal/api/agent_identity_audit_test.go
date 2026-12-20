@@ -2,13 +2,14 @@ package api
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // testutil.SetupIdentityAuditDB creates an in-memory DB with the agents and audit tables,
@@ -33,7 +34,7 @@ func setupIdentityAuditDB(t *testing.T) *sql.DB {
 		t.Fatalf("create audit table: %v", err)
 	}
 	oldAppConfig := global.AppConfig
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 	t.Cleanup(func() { global.AppConfig = oldAppConfig })
 	return database
 }

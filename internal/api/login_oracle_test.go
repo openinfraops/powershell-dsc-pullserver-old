@@ -3,16 +3,17 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // newLoginOracleTestDB creates an in-memory SQLite DB with the columns
@@ -61,9 +62,9 @@ func newLoginOracleTestDB(t *testing.T) *sql.DB {
 func setLoginOracleAppConfig(t *testing.T) {
 	t.Helper()
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{
-		Database: schema.DBConfig{Driver: "sqlite"},
-		WebUI:    schema.HTTPConfig{TrustedProxies: []string{}},
+	global.AppConfig = &config.AppConfig{
+		Database: config.DBConfig{Driver: "sqlite"},
+		WebUI:    config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { global.AppConfig = old })
 }

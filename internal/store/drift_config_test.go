@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // TestResolveDriftConfig_Precedence verifies that the database (dsc_settings) is
@@ -12,7 +12,7 @@ import (
 // the built-in defaults when a knob is not configured (NULL).
 func TestResolveDriftConfig_Precedence(t *testing.T) {
 	// config.json provides values for every knob.
-	cfg := schema.HTTPConfig{
+	cfg := config.HTTPConfig{
 		EnableDriftDetection:       true,
 		DriftDetectionIntervalMins: 10,
 		DriftTransitionThreshold:   3,
@@ -60,7 +60,7 @@ func TestResolveDriftConfig_Precedence(t *testing.T) {
 // TestResolveDriftConfig_Defaults verifies that empty config.json + no DB override
 // produce the built-in defaults.
 func TestResolveDriftConfig_Defaults(t *testing.T) {
-	got := ResolveDriftConfig(DscSettings{}, schema.HTTPConfig{})
+	got := ResolveDriftConfig(DscSettings{}, config.HTTPConfig{})
 	if got.Enabled {
 		t.Fatalf("drift should be disabled by default")
 	}

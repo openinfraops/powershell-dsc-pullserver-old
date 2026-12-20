@@ -5,7 +5,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	_ "modernc.org/sqlite"
 )
 
@@ -470,7 +470,7 @@ func importDriftTestDB(t *testing.T) *sql.DB {
 // config.json drift knobs are copied into dsc_settings when the DB value is NULL.
 func TestImportDriftSettingsFromConfig_ImportsIntoNULL(t *testing.T) {
 	database := importDriftTestDB(t)
-	cfg := schema.HTTPConfig{
+	cfg := config.HTTPConfig{
 		EnableDriftDetection:       true,
 		DriftDetectionIntervalMins: 15,
 		DriftTransitionThreshold:   4,
@@ -516,7 +516,7 @@ func TestImportDriftSettingsFromConfig_DoesNotOverrideExisting(t *testing.T) {
 	if _, err := database.Exec(`UPDATE dsc_settings SET drift_max_resources_per_report = ? WHERE id = 1`, existing); err != nil {
 		t.Fatal(err)
 	}
-	cfg := schema.HTTPConfig{DriftMaxResourcesPerReport: 500}
+	cfg := config.HTTPConfig{DriftMaxResourcesPerReport: 500}
 	if err := ImportDriftSettingsFromConfig(database, "sqlite", cfg); err != nil {
 		t.Fatalf("ImportDriftSettingsFromConfig: %v", err)
 	}
@@ -535,7 +535,7 @@ func TestImportDriftSettingsFromConfig_DoesNotOverrideExisting(t *testing.T) {
 // default.
 func TestImportDriftSettingsFromConfig_DoesNotImportFalseOrZero(t *testing.T) {
 	database := importDriftTestDB(t)
-	cfg := schema.HTTPConfig{
+	cfg := config.HTTPConfig{
 		EnableDriftDetection:       false,
 		DriftDetectionIntervalMins: 0,
 		DriftMaxResourcesPerReport: 0,
@@ -560,7 +560,7 @@ func TestImportDriftSettingsFromConfig_DoesNotImportFalseOrZero(t *testing.T) {
 // longer NULL, so config.json is never re-applied).
 func TestImportDriftSettingsFromConfig_Idempotent(t *testing.T) {
 	database := importDriftTestDB(t)
-	cfg := schema.HTTPConfig{DriftMaxResourcesPerReport: 500}
+	cfg := config.HTTPConfig{DriftMaxResourcesPerReport: 500}
 	if err := ImportDriftSettingsFromConfig(database, "sqlite", cfg); err != nil {
 		t.Fatalf("first import: %v", err)
 	}

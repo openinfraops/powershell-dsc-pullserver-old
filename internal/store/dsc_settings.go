@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"regexp"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // DscSettings groups the DSC server settings stored in the database (table
@@ -344,7 +344,7 @@ func validRegistrationValidationModeDB(mode string) bool {
 // freezing "disabled", only an explicit true is imported; a false/absent value
 // leaves the database NULL, falling back to config.json / the read-time default.
 // Integer knobs are imported only when config.json sets them to a positive value.
-func ImportDriftSettingsFromConfig(database *sql.DB, driver string, cfg schema.HTTPConfig) error {
+func ImportDriftSettingsFromConfig(database *sql.DB, driver string, cfg config.HTTPConfig) error {
 	settings, err := GetDscSettings(database)
 	if err != nil {
 		return err

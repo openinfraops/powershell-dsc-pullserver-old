@@ -3,11 +3,13 @@ package web
 import (
 	"context"
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	"github.com/crewjam/saml"
 	samlsp "github.com/crewjam/saml/samlsp"
@@ -15,7 +17,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // testSamlIdPIssuer is the IdP entity ID injected into auth for tests, so the
@@ -94,22 +95,22 @@ func newSAMLLoginTestDB(t *testing.T) *sql.DB {
 func samlTestConfig(t *testing.T) {
 	t.Helper()
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{
-		Database: schema.DBConfig{Driver: "sqlite"},
-		SAML: schema.SAMLConfig{
+	global.AppConfig = &config.AppConfig{
+		Database: config.DBConfig{Driver: "sqlite"},
+		SAML: config.SAMLConfig{
 			Enabled: true,
-			UserMapping: schema.SAMLAttributeMapping{
+			UserMapping: config.SAMLAttributeMapping{
 				Email:     "email",
 				GivenName: "givenname",
 				Sn:        "sn",
 			},
-			GroupMapping: schema.SAMLGroupMapping{
+			GroupMapping: config.SAMLGroupMapping{
 				Attribute:  "groups",
 				AdminValue: "dsc-admin",
 				UserValue:  "dsc-user",
 			},
 		},
-		WebUI: schema.HTTPConfig{SharedAccessSecret: "test-shared-secret"},
+		WebUI: config.HTTPConfig{SharedAccessSecret: "test-shared-secret"},
 	}
 	auth.SetSamlIdPIssuer(testSamlIdPIssuer)
 	t.Cleanup(func() {

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
@@ -87,7 +86,7 @@ func GetSAMLUserMapping() (map[string]string, error) {
 	return mapping, nil
 }
 
-func LoadAppConfig(path string) (*schema.AppConfig, error) {
+func LoadAppConfig(path string) (*AppConfig, error) {
 	absPath, err := ConfigFilePath(path)
 	if err != nil {
 		return nil, err
@@ -105,7 +104,7 @@ func LoadAppConfig(path string) (*schema.AppConfig, error) {
 		return nil, err
 	}
 	defer f.Close()
-	var cfg schema.AppConfig
+	var cfg AppConfig
 	dec := json.NewDecoder(f)
 	if err := dec.Decode(&cfg); err != nil {
 		return nil, err

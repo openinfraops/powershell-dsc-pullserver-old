@@ -4,17 +4,18 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // newUserActorTestDB creates an in-memory SQLite DB with a `users` table that
@@ -63,7 +64,7 @@ func newUserActorTestDB(t *testing.T) *sql.DB {
 func setUserActorAppConfig(t *testing.T) {
 	t.Helper()
 	old := global.AppConfig
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 	t.Cleanup(func() { global.AppConfig = old })
 }
 

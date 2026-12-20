@@ -3,14 +3,16 @@ package dsc
 import (
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"log"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // sendReportFlow carries the request-derived state of a single report so the
@@ -110,7 +112,7 @@ func (f *sendReportFlow) initRuntime() {
 	}
 	var driftCfg db.DriftConfig
 	if settings, err := db.GetDscSettings(f.db); err == nil {
-		cfg := schema.HTTPConfig{}
+		cfg := config.HTTPConfig{}
 		if global.AppConfig != nil {
 			cfg = global.AppConfig.DSCPullServer
 		}

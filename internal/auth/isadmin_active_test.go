@@ -12,8 +12,8 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	_ "modernc.org/sqlite"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 var isactiveDBSec uint64
@@ -86,7 +86,7 @@ func TestIsAdmin_JWTRejectsInactiveUser(t *testing.T) {
 	const secret = "test-secret"
 	os.Setenv("JWT_SECRET", secret)
 	oldCfg := global.AppConfig
-	global.AppConfig = &schema.AppConfig{}
+	global.AppConfig = &config.AppConfig{}
 	t.Cleanup(func() {
 		global.AppConfig = oldCfg
 		// Do not leak JWT_SECRET into other tests (it is a weak test value and

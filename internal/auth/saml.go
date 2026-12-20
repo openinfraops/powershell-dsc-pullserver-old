@@ -14,7 +14,7 @@ import (
 
 	samlsp "github.com/crewjam/saml/samlsp"
 	"github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
@@ -52,7 +52,7 @@ func SamlActive() bool { return CurrentSamlMiddleware() != nil }
 // installs it as the live runtime middleware. Returns the middleware (or nil
 // when SAML is disabled). On a build failure it fails closed and leaves the
 // previous runtime state in place.
-func InitSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, error) {
+func InitSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, error) {
 	mw, issuer, err := buildSamlMiddleware(appCfg)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func InitSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, error) {
 // cannot be fetched. The runtime config endpoint uses it to validate/rebuild the
 // middleware BEFORE persisting, so a failed rebuild fails closed without
 // reporting success.
-func BuildSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, string, error) {
+func BuildSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, string, error) {
 	return buildSamlMiddleware(appCfg)
 }
 
@@ -82,7 +82,7 @@ func InstallSamlMiddleware(mw *samlsp.Middleware, issuer string) {
 
 // buildSamlMiddleware constructs a SAML middleware from the configuration. It
 // returns (nil, "", nil) when SAML is disabled.
-func buildSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, string, error) {
+func buildSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, string, error) {
 	if appCfg == nil || !appCfg.SAML.Enabled {
 		return nil, "", nil
 	}

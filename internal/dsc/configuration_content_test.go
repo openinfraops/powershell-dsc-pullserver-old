@@ -10,7 +10,6 @@ import (
 	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/hex"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -18,9 +17,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // testutil.GenDSCClientCert generates a self-signed certificate representing the client
@@ -94,8 +95,8 @@ func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T)
 		global.AppConfig = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{
-		DSCPullServer: schema.HTTPConfig{EnableClientCertValidation: schema.Ptr(true), BypassCAValidation: true},
+	global.AppConfig = &config.AppConfig{
+		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(true), BypassCAValidation: true},
 	}
 
 	req := httptest.NewRequest(http.MethodGet,

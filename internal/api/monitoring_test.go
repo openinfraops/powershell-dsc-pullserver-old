@@ -2,17 +2,18 @@ package api
 
 import (
 	"database/sql"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupMonitoringDB creates an in-memory SQLite DB with the tables used by the
@@ -98,7 +99,7 @@ func setupMonitoringDB(t *testing.T) *sql.DB {
 
 func setMetricsToken(t *testing.T, token string) {
 	t.Helper()
-	global.AppConfig = &schema.AppConfig{WebUI: schema.HTTPConfig{MetricsToken: token}}
+	global.AppConfig = &config.AppConfig{WebUI: config.HTTPConfig{MetricsToken: token}}
 	t.Cleanup(func() { global.AppConfig = nil })
 }
 

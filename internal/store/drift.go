@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
@@ -47,7 +48,7 @@ type DriftConfig struct {
 // (non-NULL) there it wins. When it is not configured (NULL), the value falls
 // back to config.json, then to the built-in defaults. Keeping the source in a
 // shared database makes the setting consistent across application nodes.
-func ResolveDriftConfig(settings DscSettings, cfg schema.HTTPConfig) DriftConfig {
+func ResolveDriftConfig(settings DscSettings, cfg config.HTTPConfig) DriftConfig {
 	c := DriftConfig{
 		Interval:  DefaultDriftDetectionInterval,
 		Threshold: DefaultDriftTransitionThreshold,

@@ -4,16 +4,17 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	_ "modernc.org/sqlite"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // newAuditTestDB creates an in-memory SQLite DB with the `users` and `audit`
@@ -67,7 +68,7 @@ func TestChangeUserPasswordAudit_NoSecretLeak(t *testing.T) {
 
 	// Inject the app config (sqlite driver) and restore the state.
 	oldAppConfig := global.AppConfig
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 	defer func() { global.AppConfig = oldAppConfig }()
 
 	const actorEmail = "admin@example.com"

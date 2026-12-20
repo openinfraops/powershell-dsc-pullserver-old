@@ -2,15 +2,17 @@ package dsc
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestExtractRebootRequester(t *testing.T) {
@@ -92,7 +94,7 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 		global.AppConfig = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	// ?reboot_pending=true -> pending + loop (both have reboot_pending=1).
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?reboot_pending=true", nil)
@@ -142,7 +144,7 @@ func TestGetAgents_RebootStats(t *testing.T) {
 		global.AppConfig = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{Database: schema.DBConfig{Driver: "sqlite"}}
+	global.AppConfig = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?stats", nil)
 	rec := httptest.NewRecorder()

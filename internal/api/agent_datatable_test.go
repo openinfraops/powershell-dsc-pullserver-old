@@ -2,15 +2,16 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // TestListAgentsDataTable_CertAtRisk verifies that the server-side filter
@@ -42,8 +43,8 @@ func TestListAgentsDataTable_CertAtRisk(t *testing.T) {
 		global.AppConfig = oldAppConfig
 	}()
 	db.SetShared(database)
-	global.AppConfig = &schema.AppConfig{
-		Database: schema.DBConfig{Driver: "sqlite"},
+	global.AppConfig = &config.AppConfig{
+		Database: config.DBConfig{Driver: "sqlite"},
 	}
 
 	q := url.Values{}
