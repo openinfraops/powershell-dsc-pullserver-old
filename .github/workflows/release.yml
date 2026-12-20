@@ -126,8 +126,11 @@ jobs:
         run: |
           mkdir release
           copy DSC-Admin-Console.exe release\
-          xcopy internal\assets\web release\web /E /I
-          xcopy internal\assets\templates release\templates /E /I
+          # The web UI (templates + static assets) is embedded in the binary
+          # (internal/assets, //go:embed templates web), so it must NOT be shipped
+          # as loose folders in the zip: a stale copy would shadow the embedded
+          # assets and drift from the binary. An operator may still override them
+          # via the optional ui_dir (see doc/Configuration.md) at deploy time.
           xcopy scripts release\scripts /E /I
           xcopy contrib\zabbix release\monitoring /E /I
 
