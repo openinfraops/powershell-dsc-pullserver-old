@@ -95,11 +95,10 @@ func (f *agentsFlow) handleCount() {
 	_ = json.NewEncoder(f.w).Encode(map[string]int{"count": count})
 }
 
-// handleList writes the dynamically-filtered agent list, enriching each row with
-// its tags and effective group.
-func (f *agentsFlow) handleList() {
-	database := f.db
-	// Dynamic filtering
+// buildAgentListQuery assembles the dynamically-filtered SELECT and its args for
+// the agent list. It writes a response and returns ok=false on an invalid tag
+// filter.
+func (f *agentsFlow) buildAgentListQuery() (string, []interface{}, bool) {
 	q := `SELECT agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, registered_at, last_communication, has_error_last_report, needs_recompile, state, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, deleted_at, deleted_by, persistent, maintenance, maintenance_reason, maintenance_since FROM agents WHERE 1=1`
 	args := []interface{}{}
 	nodeName := f.r.URL.Query().Get("node_name")
@@ -140,12 +139,100 @@ func (f *agentsFlow) handleList() {
 		tagKey, tagValue, found := strings.Cut(rawTag, ":")
 		if !found || tagKey == "" || tagValue == "" {
 			http.Error(f.w, "Invalid tag filter, expected tag=key:value", http.StatusBadRequest)
-			return
+			return "", nil, false
 		}
 		q += " AND EXISTS (SELECT 1 FROM agent_tags at WHERE at.agent_id = agents.agent_id AND at.tag_key = ? AND at.tag_value = ?)"
 		args = append(args, tagKey, tagValue)
 	}
-	rows, err := database.Query(q, args...)
+	return q, args, true
+}
+
+// scanAgentRow scans a single agent row and enriches it with its tags and
+// effective group. It returns ok=false when the row could not be scanned.
+func (f *agentsFlow) scanAgentRow(rows *sql.Rows) (schema.Agent, bool) {
+	var a schema.Agent
+	var lcmVersion, registrationType, certificateThumbprint, certificateSubject, certificateIssuer, certificateNotBefore, certificateNotAfter, registeredAt, lastCommunication, state, deletedAt, deletedBy *string
+	var hasErrorBool bool
+	var needsRecompileBool bool
+	var rebootPendingBool, rebootLoopBool, persistentBool bool
+	var rebootPendingSince, rebootRequestedBy *string
+	var rebootRequestCount int
+	var maintenanceReason, maintenanceSince *string
+	if err := rows.Scan(&a.AgentId, &a.NodeName, &lcmVersion, &registrationType, &certificateThumbprint, &certificateSubject, &certificateIssuer, &certificateNotBefore, &certificateNotAfter, &registeredAt, &lastCommunication, &hasErrorBool, &needsRecompileBool, &state, &rebootPendingBool, &rebootPendingSince, &rebootRequestedBy, &rebootLoopBool, &rebootRequestCount, &deletedAt, &deletedBy, &persistentBool, &a.Maintenance, &maintenanceReason, &maintenanceSince); err != nil {
+		log.Printf("[API][DB] Agent skipped, scan error: %v", err)
+		return a, false
+	}
+	// For DataTables, return the expected fields even when empty
+	empty := ""
+	a.LCMVersion = lcmVersion
+	if a.LCMVersion == nil {
+		a.LCMVersion = &empty
+	}
+	a.RegistrationType = registrationType
+	if a.RegistrationType == nil {
+		a.RegistrationType = &empty
+	}
+	a.CertificateThumbprint = certificateThumbprint
+	if a.CertificateThumbprint == nil {
+		a.CertificateThumbprint = &empty
+	}
+	a.CertificateSubject = certificateSubject
+	if a.CertificateSubject == nil {
+		a.CertificateSubject = &empty
+	}
+	a.CertificateIssuer = certificateIssuer
+	if a.CertificateIssuer == nil {
+		a.CertificateIssuer = &empty
+	}
+	a.CertificateNotBefore = certificateNotBefore
+	if a.CertificateNotBefore == nil {
+		a.CertificateNotBefore = &empty
+	}
+	a.CertificateNotAfter = certificateNotAfter
+	if a.CertificateNotAfter == nil {
+		a.CertificateNotAfter = &empty
+	}
+	a.RegisteredAt = registeredAt
+	if a.RegisteredAt == nil {
+		a.RegisteredAt = &empty
+	}
+	// Correction for last_communication
+	if lastCommunication != nil {
+		a.LastCommunication = *lastCommunication
+	} else {
+		a.LastCommunication = empty
+	}
+	a.HasErrorLastReport = hasErrorBool
+	a.NeedsRecompile = needsRecompileBool
+	a.RebootPending = rebootPendingBool
+	a.RebootPendingSince = rebootPendingSince
+	a.RebootRequestedBy = rebootRequestedBy
+	a.RebootLoop = rebootLoopBool
+	a.RebootRequestCount = rebootRequestCount
+	a.Persistent = persistentBool
+	a.MaintenanceReason = maintenanceReason
+	a.MaintenanceSince = maintenanceSince
+	a.DeletedAt = deletedAt
+	a.DeletedBy = deletedBy
+	tags, tagErr := db.GetAgentTags(f.db, a.AgentId)
+	if tagErr == nil && len(tags) > 0 {
+		a.Tags = tags
+	}
+	if g, gErr := db.ResolveAgentGroup(f.db, a.AgentId); gErr == nil && g != nil {
+		a.Group = g
+	}
+	a.State = state
+	return a, true
+}
+
+// handleList writes the dynamically-filtered agent list, enriching each row with
+// its tags and effective group.
+func (f *agentsFlow) handleList() {
+	q, args, ok := f.buildAgentListQuery()
+	if !ok {
+		return
+	}
+	rows, err := f.db.Query(q, args...)
 	if err != nil {
 		http.Error(f.w, "DB query error", http.StatusInternalServerError)
 		return
@@ -154,78 +241,8 @@ func (f *agentsFlow) handleList() {
 
 	agents := []schema.Agent{}
 	for rows.Next() {
-		var a schema.Agent
-		var lcmVersion, registrationType, certificateThumbprint, certificateSubject, certificateIssuer, certificateNotBefore, certificateNotAfter, registeredAt, lastCommunication, state, deletedAt, deletedBy *string
-		var hasErrorBool bool
-		var needsRecompileBool bool
-		var rebootPendingBool, rebootLoopBool, persistentBool bool
-		var rebootPendingSince, rebootRequestedBy *string
-		var rebootRequestCount int
-		var maintenanceReason, maintenanceSince *string
-		if err := rows.Scan(&a.AgentId, &a.NodeName, &lcmVersion, &registrationType, &certificateThumbprint, &certificateSubject, &certificateIssuer, &certificateNotBefore, &certificateNotAfter, &registeredAt, &lastCommunication, &hasErrorBool, &needsRecompileBool, &state, &rebootPendingBool, &rebootPendingSince, &rebootRequestedBy, &rebootLoopBool, &rebootRequestCount, &deletedAt, &deletedBy, &persistentBool, &a.Maintenance, &maintenanceReason, &maintenanceSince); err == nil {
-			// For DataTables, return the expected fields even when empty
-			empty := ""
-			a.LCMVersion = lcmVersion
-			if a.LCMVersion == nil {
-				a.LCMVersion = &empty
-			}
-			a.RegistrationType = registrationType
-			if a.RegistrationType == nil {
-				a.RegistrationType = &empty
-			}
-			a.CertificateThumbprint = certificateThumbprint
-			if a.CertificateThumbprint == nil {
-				a.CertificateThumbprint = &empty
-			}
-			a.CertificateSubject = certificateSubject
-			if a.CertificateSubject == nil {
-				a.CertificateSubject = &empty
-			}
-			a.CertificateIssuer = certificateIssuer
-			if a.CertificateIssuer == nil {
-				a.CertificateIssuer = &empty
-			}
-			a.CertificateNotBefore = certificateNotBefore
-			if a.CertificateNotBefore == nil {
-				a.CertificateNotBefore = &empty
-			}
-			a.CertificateNotAfter = certificateNotAfter
-			if a.CertificateNotAfter == nil {
-				a.CertificateNotAfter = &empty
-			}
-			a.RegisteredAt = registeredAt
-			if a.RegisteredAt == nil {
-				a.RegisteredAt = &empty
-			}
-			// Correction for last_communication
-			if lastCommunication != nil {
-				a.LastCommunication = *lastCommunication
-			} else {
-				a.LastCommunication = empty
-			}
-			a.HasErrorLastReport = hasErrorBool
-			a.NeedsRecompile = needsRecompileBool
-			a.RebootPending = rebootPendingBool
-			a.RebootPendingSince = rebootPendingSince
-			a.RebootRequestedBy = rebootRequestedBy
-			a.RebootLoop = rebootLoopBool
-			a.RebootRequestCount = rebootRequestCount
-			a.Persistent = persistentBool
-			a.MaintenanceReason = maintenanceReason
-			a.MaintenanceSince = maintenanceSince
-			a.DeletedAt = deletedAt
-			a.DeletedBy = deletedBy
-			tags, tagErr := db.GetAgentTags(database, a.AgentId)
-			if tagErr == nil && len(tags) > 0 {
-				a.Tags = tags
-			}
-			if g, gErr := db.ResolveAgentGroup(database, a.AgentId); gErr == nil && g != nil {
-				a.Group = g
-			}
-			a.State = state
+		if a, ok := f.scanAgentRow(rows); ok {
 			agents = append(agents, a)
-		} else {
-			log.Printf("[API][DB] Agent skipped, scan error: %v", err)
 		}
 	}
 	f.w.Header().Set("Content-Type", "application/json")
