@@ -118,7 +118,7 @@ func TestExportReportsCSV_NeutralizesReportFields(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/AAAAAAAA-1111-2222-3333-444444444444/reports/export", nil)
 	req.SetPathValue("id", "AAAAAAAA-1111-2222-3333-444444444444")
 	rec := httptest.NewRecorder()
-	ExportAgentReportsCSVHandler(rec, req)
+	ExportAgentReportsCSVHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

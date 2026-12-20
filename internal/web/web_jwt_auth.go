@@ -2,6 +2,7 @@ package web
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
@@ -12,7 +13,7 @@ import (
 )
 
 // WebJWTAuthMiddleware protects the web routes by checking the 'token' (JWT) cookie
-func WebJWTAuthMiddleware(next http.Handler) http.Handler {
+func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var tokenStr string
 		// 1. Looks for the Authorization Bearer header
@@ -65,7 +66,6 @@ func WebJWTAuthMiddleware(next http.Handler) http.Handler {
 				return
 			}
 			if sub, ok := claims["sub"].(string); ok {
-				dbConn := db.Shared()
 				if dbConn != nil && !db.IsUserActive(dbConn, sub) {
 					http.Redirect(w, r, "/web/login", http.StatusFound)
 					return

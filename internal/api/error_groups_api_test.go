@@ -104,7 +104,7 @@ func TestErrorGroupsListHandler(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/error_groups", nil)
 	rec := httptest.NewRecorder()
-	ErrorGroupsListHandler(rec, req)
+	ErrorGroupsListHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -136,7 +136,7 @@ func TestErrorGroupGetHandler_EscapesSampleMessage(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/error_groups/bb", nil)
 	req.SetPathValue("fingerprint", "bb")
 	rec := httptest.NewRecorder()
-	ErrorGroupGetHandler(rec, req)
+	ErrorGroupGetHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -168,7 +168,7 @@ func TestErrorGroupNodesHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/error_groups/cc/nodes", nil)
 	req.SetPathValue("fingerprint", "cc")
 	rec := httptest.NewRecorder()
-	ErrorGroupNodesHandler(rec, req)
+	ErrorGroupNodesHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -210,7 +210,7 @@ func TestErrorGroupUpdateHandler_Admin(t *testing.T) {
 	req.SetPathValue("fingerprint", "dd")
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	ErrorGroupUpdateHandler(rec, req)
+	ErrorGroupUpdateHandler(database)(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -244,7 +244,7 @@ func TestErrorGroupUpdateHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("fingerprint", "ee")
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	ErrorGroupUpdateHandler(rec, req)
+	ErrorGroupUpdateHandler(database)(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

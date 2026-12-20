@@ -68,7 +68,7 @@ func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
 
 // TriggerNodeRecompileAsync runs a node's compilation in the background and
 // resets the needs_recompile flag to 0 on success. It holds no reference to the
-// process-wide db.Shared() pool: the connection pool is injected by the caller
+// process-wide shared pool: the connection pool is injected by the caller
 // (the handler that triggered the recompile), so a handler never reaches for a
 // global database handle (OPT6/F24). The node may be compiled after the handler
 // has already responded, so it runs on its own goroutine using the injected pool

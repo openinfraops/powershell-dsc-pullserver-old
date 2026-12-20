@@ -117,177 +117,187 @@ func errorDetectionParams() db.ErrorDetectionParams {
 // When the DataTables `draw` parameter is present the request is delegated to
 // the serverSide handler (pagination, column sorting, global search, archived
 // view), so the /web/errors page never loads the whole table.
-func ErrorGroupsListHandler(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("draw") != "" {
-		ErrorGroupsDataTableHandler(w, r)
-		return
-	}
-
-	database := db.Shared()
-	f, err := parseErrorGroupFilter(r)
-	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
-		return
-	}
-
-	groups, err := db.ListErrorGroups(database, f)
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupsListHandler: DB query error: " + err.Error())
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
-	}
-	total, err := db.CountErrorGroups(database, f)
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupsListHandler: DB count error: " + err.Error())
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
-	}
-
-	detMap := map[string]*db.DetectionResult{}
-	if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
-		for i := range detections {
-			d := detections[i]
-			detMap[d.Fingerprint] = &d
+func ErrorGroupsListHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("draw") != "" {
+			ErrorGroupsDataTableHandler(dbConn)(w, r)
+			return
 		}
-	}
 
-	responses := make([]errorGroupResponse, 0, len(groups))
-	for _, g := range groups {
-		responses = append(responses, toErrorGroupResponse(g, detMap[g.Fingerprint]))
-	}
+		database := dbConn
+		f, err := parseErrorGroupFilter(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
 
-	out := map[string]interface{}{
-		"groups": responses,
-		"total":  total,
-		"offset": f.Offset,
-		"limit":  f.Limit,
+		groups, err := db.ListErrorGroups(database, f)
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupsListHandler: DB query error: " + err.Error())
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+		total, err := db.CountErrorGroups(database, f)
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupsListHandler: DB count error: " + err.Error())
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+
+		detMap := map[string]*db.DetectionResult{}
+		if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
+			for i := range detections {
+				d := detections[i]
+				detMap[d.Fingerprint] = &d
+			}
+		}
+
+		responses := make([]errorGroupResponse, 0, len(groups))
+		for _, g := range groups {
+			responses = append(responses, toErrorGroupResponse(g, detMap[g.Fingerprint]))
+		}
+
+		out := map[string]interface{}{
+			"groups": responses,
+			"total":  total,
+			"offset": f.Offset,
+			"limit":  f.Limit,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
 }
 
 // ErrorGroupGetHandler handles GET /api/v1/error_groups/{fingerprint}.
-func ErrorGroupGetHandler(w http.ResponseWriter, r *http.Request) {
-	fingerprint := r.PathValue("fingerprint")
-	database := db.Shared()
-	g, err := db.GetErrorGroup(database, fingerprint)
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupGetHandler: DB query error: " + err.Error())
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
-	}
-	if g == nil {
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-	var det *db.DetectionResult
-	if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
-		for i := range detections {
-			if detections[i].Fingerprint == fingerprint {
-				d := detections[i]
-				det = &d
-				break
+func ErrorGroupGetHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fingerprint := r.PathValue("fingerprint")
+		database := dbConn
+		g, err := db.GetErrorGroup(database, fingerprint)
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupGetHandler: DB query error: " + err.Error())
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+		if g == nil {
+			http.Error(w, "Not found", http.StatusNotFound)
+			return
+		}
+		var det *db.DetectionResult
+		if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
+			for i := range detections {
+				if detections[i].Fingerprint == fingerprint {
+					d := detections[i]
+					det = &d
+					break
+				}
 			}
 		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(toErrorGroupResponse(*g, det))
 	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(toErrorGroupResponse(*g, det))
 }
 
 // ErrorGroupNodesHandler handles GET /api/v1/error_groups/{fingerprint}/nodes.
-func ErrorGroupNodesHandler(w http.ResponseWriter, r *http.Request) {
-	fingerprint := r.PathValue("fingerprint")
-	database := db.Shared()
-	offset := parseIntDefault(r.URL.Query().Get("offset"), 0)
-	limit := parseIntDefault(r.URL.Query().Get("limit"), 100)
-	occ, err := db.ListErrorGroupNodes(database, fingerprint, offset, limit)
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupNodesHandler: DB query error: " + err.Error())
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
+func ErrorGroupNodesHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fingerprint := r.PathValue("fingerprint")
+		database := dbConn
+		offset := parseIntDefault(r.URL.Query().Get("offset"), 0)
+		limit := parseIntDefault(r.URL.Query().Get("limit"), 100)
+		occ, err := db.ListErrorGroupNodes(database, fingerprint, offset, limit)
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupNodesHandler: DB query error: " + err.Error())
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+		out := map[string]interface{}{
+			"nodes":  occ,
+			"offset": offset,
+			"limit":  limit,
+			"count":  len(occ),
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
 	}
-	out := map[string]interface{}{
-		"nodes":  occ,
-		"offset": offset,
-		"limit":  limit,
-		"count":  len(occ),
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(out)
 }
 
 // ErrorGroupUpdateHandler handles PUT /api/v1/error_groups/{fingerprint} (admin
 // only): set status known/resolved/open and add a note.
-func ErrorGroupUpdateHandler(w http.ResponseWriter, r *http.Request) {
-	fingerprint := r.PathValue("fingerprint")
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-	var req struct {
-		Status string `json:"status"`
-		Note   string `json:"note"`
-	}
-	body := http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(body).Decode(&req); err != nil {
-		http.Error(w, "Invalid body", http.StatusBadRequest)
-		return
-	}
-	if req.Status == "" {
-		http.Error(w, "status is required", http.StatusBadRequest)
-		return
-	}
+func ErrorGroupUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fingerprint := r.PathValue("fingerprint")
+		database := dbConn
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			Status string `json:"status"`
+			Note   string `json:"note"`
+		}
+		body := http.MaxBytesReader(w, r.Body, 1<<20)
+		if err := json.NewDecoder(body).Decode(&req); err != nil {
+			http.Error(w, "Invalid body", http.StatusBadRequest)
+			return
+		}
+		if req.Status == "" {
+			http.Error(w, "status is required", http.StatusBadRequest)
+			return
+		}
 
-	rows, err := db.UpdateErrorGroupStatus(database, fingerprint, req.Status, currentUserEmail(r, database), req.Note, time.Now())
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupUpdateHandler: DB update error: " + err.Error())
-		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
-		return
+		rows, err := db.UpdateErrorGroupStatus(database, fingerprint, req.Status, currentUserEmail(r, database), req.Note, time.Now())
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupUpdateHandler: DB update error: " + err.Error())
+			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if rows == 0 {
+			http.Error(w, "Not found", http.StatusNotFound)
+			return
+		}
+		action := "error_group." + req.Status
+		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if rows == 0 {
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-	action := "error_group." + req.Status
-	_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // ErrorGroupArchiveHandler handles PUT /api/v1/error_groups/{fingerprint}/archive
 // (admin only): archive (archived=true) or unarchive (archived=false) a group.
-func ErrorGroupArchiveHandler(w http.ResponseWriter, r *http.Request) {
-	fingerprint := r.PathValue("fingerprint")
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-	var req struct {
-		Archived bool `json:"archived"`
-	}
-	body := http.MaxBytesReader(w, r.Body, 1<<20)
-	if err := json.NewDecoder(body).Decode(&req); err != nil {
-		http.Error(w, "Invalid body", http.StatusBadRequest)
-		return
-	}
+func ErrorGroupArchiveHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		fingerprint := r.PathValue("fingerprint")
+		database := dbConn
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		var req struct {
+			Archived bool `json:"archived"`
+		}
+		body := http.MaxBytesReader(w, r.Body, 1<<20)
+		if err := json.NewDecoder(body).Decode(&req); err != nil {
+			http.Error(w, "Invalid body", http.StatusBadRequest)
+			return
+		}
 
-	rows, err := db.UpdateErrorGroupArchived(database, fingerprint, req.Archived, currentUserEmail(r, database), time.Now())
-	if err != nil {
-		logs.WriteLogFile("ErrorGroupArchiveHandler: DB update error: " + err.Error())
-		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
-		return
+		rows, err := db.UpdateErrorGroupArchived(database, fingerprint, req.Archived, currentUserEmail(r, database), time.Now())
+		if err != nil {
+			logs.WriteLogFile("ErrorGroupArchiveHandler: DB update error: " + err.Error())
+			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if rows == 0 {
+			http.Error(w, "Not found", http.StatusNotFound)
+			return
+		}
+		action := "error_group.archive"
+		if !req.Archived {
+			action = "error_group.unarchive"
+		}
+		_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
+		w.WriteHeader(http.StatusNoContent)
 	}
-	if rows == 0 {
-		http.Error(w, "Not found", http.StatusNotFound)
-		return
-	}
-	action := "error_group.archive"
-	if !req.Archived {
-		action = "error_group.unarchive"
-	}
-	_ = db.InsertAudit(database, global.AppConfig.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, global.AppConfig.WebUI.TrustedProxies))
-	w.WriteHeader(http.StatusNoContent)
 }
 
 // currentUserEmail resolves the email of the authenticated user from the request

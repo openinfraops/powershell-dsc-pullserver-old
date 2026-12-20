@@ -56,7 +56,7 @@ func TestAgentReportsList_KeepsSuccessReports(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/"+agentID+"/reports", nil)
 	req.SetPathValue("id", agentID)
 	rec := httptest.NewRecorder()
-	AgentReportsListHandler(rec, req)
+	AgentReportsListHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (%s)", rec.Code, rec.Body.String())

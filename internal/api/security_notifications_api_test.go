@@ -124,7 +124,7 @@ func TestSecurityNotificationSummaryHandler(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/notifications/summary", nil)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	SecurityNotificationSummaryHandler(rec, req)
+	SecurityNotificationSummaryHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -166,7 +166,7 @@ func TestSecurityNotificationListAndAcknowledge(t *testing.T) {
 	listReq := httptest.NewRequest(http.MethodGet, "/api/v1/notifications?status=open", nil)
 	listReq.Header.Set("Authorization", "Token "+token)
 	listRec := httptest.NewRecorder()
-	SecurityNotificationListHandler(listRec, listReq)
+	SecurityNotificationListHandler(database)(listRec, listReq)
 	if listRec.Code != http.StatusOK {
 		t.Fatalf("list expected 200, got %d (body: %s)", listRec.Code, listRec.Body.String())
 	}
@@ -189,7 +189,7 @@ func TestSecurityNotificationListAndAcknowledge(t *testing.T) {
 	ackReq.SetPathValue("id", jsonInt(id))
 	ackReq.Header.Set("Authorization", "Token "+token)
 	ackRec := httptest.NewRecorder()
-	SecurityNotificationAcknowledgeHandler(ackRec, ackReq)
+	SecurityNotificationAcknowledgeHandler(database)(ackRec, ackReq)
 	if ackRec.Code != http.StatusOK {
 		t.Fatalf("acknowledge expected 200, got %d (body: %s)", ackRec.Code, ackRec.Body.String())
 	}
