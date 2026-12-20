@@ -97,11 +97,24 @@ func nullIfEmpty(s string) interface{} {
 }
 
 // formatDBTime normalises a value read from / intended for a timestamp column
-// into the "2006-01-02 15:04:05" text form accepted by both SQLite and MSSQL.
-// It is the counterpart of parseDBTime.
+// into the form each driver binds correctly. It is the counterpart of
+// parseDBTime.
+//
+//   - SQLite stores timestamps as the text "2006-01-02 15:04:05" and its driver
+//     binds a string directly, so the value is returned in that text form.
+//   - MSSQL DATETIME columns must receive a time.Time (bound natively by
+//     go-mssqldb): a "2006-01-02 15:04:05" string is implicitly converted
+//     nvarchar->datetime using the session DATEFORMAT, which silently swaps the
+//     day and month when both are &lt;= 12 (e.g. "2026-12-01" becomes Jan 12)
+//     and fails with error 242 ("out of range") when the day-of-month is &gt; 12
+//     (e.g. Dec 20) — so the running application could not persist error groups,
+//     drift events, security notifications or reboot state on SQL Server.
 func formatDBTime(v interface{}) interface{} {
 	if v == nil {
 		return nil
+	}
+	if isMSSQL() {
+		return mssqlDatetimeParam(v)
 	}
 	switch t := v.(type) {
 	case time.Time:
@@ -113,6 +126,29 @@ func formatDBTime(v interface{}) interface{} {
 		return t
 	case []byte:
 		return string(t)
+	default:
+		return v
+	}
+}
+
+// mssqlDatetimeParam converts a value go-mssqldb may hand back (a time.Time, a
+// "2006-01-02 15:04:05" string, or its []byte) into a time.Time suitable for
+// binding into a SQL Server DATETIME parameter, so no session-DATEFORMAT
+// dependent string conversion takes place.
+func mssqlDatetimeParam(v interface{}) interface{} {
+	switch t := v.(type) {
+	case time.Time:
+		return t.UTC()
+	case string:
+		if ts, ok := parseDBTimeString(t); ok {
+			return ts.UTC()
+		}
+		return v
+	case []byte:
+		if ts, ok := parseDBTimeString(string(t)); ok {
+			return ts.UTC()
+		}
+		return v
 	default:
 		return v
 	}

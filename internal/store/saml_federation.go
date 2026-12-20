@@ -3,7 +3,6 @@ package store
 import (
 	"database/sql"
 	"strings"
-	"time"
 )
 
 // SAML NameID formats (SAML 2.0 / SAML 1.1). Only a *stable* format may be used
@@ -59,7 +58,7 @@ func CreateSamlUser(db *sql.DB, issuer, subject, subjectFormat, email, firstName
 	// last_logon_date is bound as a parameter (computed in Go as UTC) so nothing
 	// dynamic is concatenated into the SQL, removing the SQL-injection surface.
 	result, err := db.Exec("INSERT INTO users (first_name, last_name, email, password_hash, is_active, last_logon_date, source, role, saml_issuer, saml_subject, saml_subject_format) VALUES (?, ?, ?, '', 1, ?, 'saml', ?, ?, ?, ?)",
-		firstName, lastName, email, time.Now().UTC().Format("2006-01-02 15:04:05"), role, issuer, subject, subjectFormat)
+		firstName, lastName, email, NowValue(currentDriver()), role, issuer, subject, subjectFormat)
 	if err != nil {
 		return 0, err
 	}
@@ -237,6 +236,6 @@ func UpdateSamlUserProfile(db *sql.DB, userID interface{}, email, firstName, las
 	// last_logon_date is bound as a parameter (computed in Go as UTC) so nothing
 	// dynamic is concatenated into the SQL, removing the SQL-injection surface.
 	_, err := db.Exec("UPDATE users SET first_name=?, last_name=?, email=?, role=?, last_logon_date=? WHERE id=?",
-		firstName, lastName, email, role, time.Now().UTC().Format("2006-01-02 15:04:05"), userID)
+		firstName, lastName, email, role, NowValue(currentDriver()), userID)
 	return err
 }

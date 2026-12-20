@@ -40,6 +40,7 @@ import (
 	"time"
 
 	_ "github.com/microsoft/go-mssqldb"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // mssqlTestConfig is read from the environment. Missing password → test skips.
@@ -627,4 +628,93 @@ func TestMSSQL_SchedulerHistoryTimestamps(t *testing.T) {
 	if createdAt == nil {
 		t.Fatalf("scheduler_task_runs.created_at is NULL; the write did not persist a datetime")
 	}
+}
+
+// assertDBTime reads a single timestamp column and asserts it round-trips to the
+// exact instant `want` (UTC). It is the shared assertion for the formatDBTime
+// write paths: the value must not be rejected nor silently re-interpreted.
+func assertDBTime(t *testing.T, db *sql.DB, query string, want time.Time) {
+	t.Helper()
+	var raw interface{}
+	if err := db.QueryRow(query).Scan(&raw); err != nil {
+		t.Fatalf("%s: read: %v", query, err)
+	}
+	got, ok := parseDBTime(raw)
+	if !ok {
+		t.Fatalf("%s: unparseable datetime %v (%T)", query, raw, raw)
+	}
+	if !got.Equal(want) {
+		t.Fatalf("%s = %s, want %s", query, got, want)
+	}
+}
+
+// TestMSSQL_DateTimeBinding is the shared-root-cause regression test for the
+// formatDBTime write path on a real SQL Server. The scheduler fix established
+// that DATETIME columns must receive a time.Time bound natively by go-mssqldb
+// rather than a "2006-01-02 15:04:05" string, which SQL Server implicitly
+// converts nvarchar->datetime using the session DATEFORMAT: under a dmy/mdy
+// language it silently swaps the day and month when both are <= 12 (e.g.
+// "2026-12-01" -> Jan 12) and fails with error 242 ("out of range") when the
+// day-of-month is > 12 (e.g. Dec 20 — the current date when this test was
+// written).
+//
+// The same defect was in formatDBTime, which is used by the error-group
+// (ApplyErrorGroupsTx), security-notification (InsertOrBumpSecurityNotification),
+// drift (ApplyDriftTx) and reboot (ApplyRebootReportState) write paths. This test
+// forces config.Current to the mssql driver (the realistic production state — the
+// app sets it at start-up; the store's isMSSQL() reads it, so formatDBTime and the
+// TOP/n vs LIMIT/n dialect branches all take their MSSQL path) and drives every
+// one of those write paths with a base time whose day-of-month is 20. Before the
+// formatDBTime fix each write failed with 242 (or, for a <=12 day, silently stored
+// the wrong date); after it each persists the exact base instant.
+func TestMSSQL_DateTimeBinding(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	// The store's driver-conditional helpers read config.Current (isMSSQL()).
+	// There is no t.Parallel() in the store tests, so mutating this package-level
+	// variable is safe; restore it so sibling tests keep the SQLite string path.
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	// Dec 20: a day-of-month > 12, the case that fails with 242 (and, for the
+	// last run of this suite, is today's date) when a DATEFORMAT-dependent string
+	// is bound.
+	base := time.Date(2026, 12, 20, 12, 0, 0, 0, time.UTC)
+
+	// 1. error_groups: ApplyErrorGroupsTx persists first_seen/last_seen (+ the
+	// seeded agent's registered_at) through formatDBTime.
+	msg := "Failed on n1 accessing C:\\data\\file.txt guid 12345678-1234-1234-1234-123456789012"
+	seedErrAgent(t, db, "n1", base.Add(-time.Hour))
+	assertDBTime(t, db, `SELECT registered_at FROM agents WHERE agent_id = 'n1'`, base.Add(-time.Hour))
+	applyErrorGroups(t, db, ErrorGroupWriteInput{
+		AgentID: "n1", ReportID: 1,
+		Errors: []string{msg}, StatusData: []string{},
+		Now: base, Rules: nil, DailyLimit: 1000,
+	})
+	assertDBTime(t, db, `SELECT first_seen FROM error_groups`, base)
+
+	// 2. security_notifications: InsertOrBumpSecurityNotification persists
+	// first_seen/last_seen through formatDBTime.
+	if err := InsertOrBumpSecurityNotification(db, "mssql", "agent.overwrite", "agent", "node:a1", "high", "overwrite a1", base); err != nil {
+		t.Fatalf("InsertOrBumpSecurityNotification: %v", err)
+	}
+	assertDBTime(t, db, `SELECT first_seen FROM security_notifications`, base)
+
+	// 3. drift: ApplyDriftTx persists drift_state.first_seen/last_seen through
+	// formatDBTime.
+	seedDriftAgent(t, db, "d1", "NODE-D1")
+	applyDrift(t, db, DriftInput{
+		AgentID: "d1", ReportID: 1,
+		StatusData: []string{driftSD("AABBCCDD00112233", "R1", "Res1", false)},
+		Now:        base, Threshold: 2, Period: 24 * time.Hour,
+	})
+	assertDBTime(t, db, `SELECT first_seen FROM drift_state WHERE agent_id = 'd1'`, base)
+
+	// 4. reboot: ApplyRebootReportState freezes agents.reboot_pending_since at
+	// `now` through formatDBTime.
+	seedAgent(t, db, "a1")
+	applyReboot(t, db, "a1", true, "admin", base, 3, 60)
+	assertDBTime(t, db, `SELECT reboot_pending_since FROM agents WHERE agent_id = 'a1'`, base)
 }

@@ -2,7 +2,21 @@ package store
 
 import (
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
+
+// currentDriver returns the configured database driver, falling back to "sqlite"
+// when config.Current is unset (unit tests). It is the established driver
+// accessor for store functions that need the driver but do not receive it as a
+// parameter (see isMSSQL in error_groups.go); the application always sets
+// config.Current at start-up.
+func currentDriver() string {
+	if config.Current != nil && config.Current.Database.Driver != "" {
+		return config.Current.Database.Driver
+	}
+	return "sqlite"
+}
 
 // NowValue returns a value to bind (as a SQL parameter, never concatenated)
 // that preserves the on-disk timestamp format each driver has historically
