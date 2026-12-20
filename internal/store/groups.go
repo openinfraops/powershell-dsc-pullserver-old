@@ -413,6 +413,8 @@ func groupNameFor(database *sql.DB, groupID int64) string {
 // IsAgentOrphaned reports whether an agent has no effective group (no forced
 // assignment and no enabled matching rule) but carries at least one tag, so it
 // is served last (R3). A node with no tag at all is quarantined, not orphaned.
+// It is fail-open on a database error (returns false); production serving and
+// management-list paths must use AgentOrphanedState and fail closed.
 func IsAgentOrphaned(database *sql.DB, agentID string) bool {
 	g, q, err := resolveAgentMembership(database, agentID)
 	return err == nil && g == nil && !q
@@ -421,10 +423,28 @@ func IsAgentOrphaned(database *sql.DB, agentID string) bool {
 // IsAgentQuarantined reports whether an agent has no tag and no effective group
 // (no forced assignment and no enabled matching rule), so it must not be served
 // any configuration (R3). It is fail-open on a database error (returns false);
-// serving paths must use AgentQuarantineState and fail closed (F9).
+// production serving and management-list paths must use AgentQuarantineState and
+// fail closed (F9).
 func IsAgentQuarantined(database *sql.DB, agentID string) bool {
 	q, err := AgentQuarantineState(database, agentID)
 	return err == nil && q
+}
+
+// AgentOrphanedState reports whether an agent has no effective group but carries
+// at least one tag (orphaned, served last). It is the fail-closed counterpart of
+// IsAgentOrphaned: a legacy database that predates the membership tables is
+// treated as "not orphaned" (the same way AgentQuarantineState treats a missing
+// table), but any other database error is returned so the caller can fail closed
+// rather than silently under-reporting a management list/count.
+func AgentOrphanedState(database *sql.DB, agentID string) (bool, error) {
+	g, q, err := resolveAgentMembership(database, agentID)
+	if err != nil {
+		if isMissingTable(err) || isMissingColumn(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return g == nil && !q, nil
 }
 
 // AgentQuarantineState reports whether an agent is quarantined (no tag and no
@@ -454,7 +474,11 @@ func ListOrphanedAgentIDs(database *sql.DB) ([]string, error) {
 	}
 	var out []string
 	for _, id := range ids {
-		if IsAgentOrphaned(database, id) {
+		orph, oerr := AgentOrphanedState(database, id)
+		if oerr != nil {
+			return nil, fmt.Errorf("read orphan state for agent %s: %w", id, oerr)
+		}
+		if orph {
 			out = append(out, id)
 		}
 	}
@@ -469,7 +493,11 @@ func CountOrphanedAgents(database *sql.DB) (int, error) {
 	}
 	count := 0
 	for _, id := range ids {
-		if IsAgentOrphaned(database, id) {
+		orph, oerr := AgentOrphanedState(database, id)
+		if oerr != nil {
+			return 0, fmt.Errorf("read orphan state for agent %s: %w", id, oerr)
+		}
+		if orph {
 			count++
 		}
 	}
@@ -497,7 +525,11 @@ func ListOrphanedAgents(database *sql.DB) ([]schema.GroupAssignment, error) {
 	}
 	var out []schema.GroupAssignment
 	for _, id := range ids {
-		if !IsAgentOrphaned(database, id) {
+		orph, oerr := AgentOrphanedState(database, id)
+		if oerr != nil {
+			return nil, fmt.Errorf("read orphan state for agent %s: %w", id, oerr)
+		}
+		if !orph {
 			continue
 		}
 		var nodeName, state string
@@ -522,7 +554,11 @@ func ListQuarantinedAgentIDs(database *sql.DB) ([]string, error) {
 	}
 	var out []string
 	for _, id := range ids {
-		if IsAgentQuarantined(database, id) {
+		q, qerr := AgentQuarantineState(database, id)
+		if qerr != nil {
+			return nil, fmt.Errorf("read quarantine state for agent %s: %w", id, qerr)
+		}
+		if q {
 			out = append(out, id)
 		}
 	}
@@ -537,7 +573,11 @@ func CountQuarantinedAgents(database *sql.DB) (int, error) {
 	}
 	count := 0
 	for _, id := range ids {
-		if IsAgentQuarantined(database, id) {
+		q, qerr := AgentQuarantineState(database, id)
+		if qerr != nil {
+			return 0, fmt.Errorf("read quarantine state for agent %s: %w", id, qerr)
+		}
+		if q {
 			count++
 		}
 	}
@@ -564,7 +604,11 @@ func ListQuarantinedAgents(database *sql.DB) ([]schema.GroupAssignment, error) {
 	}
 	var out []schema.GroupAssignment
 	for _, id := range ids {
-		if !IsAgentQuarantined(database, id) {
+		q, qerr := AgentQuarantineState(database, id)
+		if qerr != nil {
+			return nil, fmt.Errorf("read quarantine state for agent %s: %w", id, qerr)
+		}
+		if !q {
 			continue
 		}
 		var nodeName, state string

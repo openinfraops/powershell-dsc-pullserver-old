@@ -95,12 +95,19 @@ production-like database, then promote it.
 The F32 upgrade guarantee is enforced in CI:
 
 - **SQLite** — the `upgrade-matrix` job runs
-  `go test -run 'TestUpgrade_|TestMigrate_' ./internal/store/`, which proves that
+  `go test -run 'TestUpgrade_|TestMigrate' ./internal/store/`, which proves that
   a database upgraded from the pre-2.0 baseline ends up with the *same* schema as
   a fresh 2.0.0 install, that data (agent ids, defaults, `db_version`) is
   preserved, and that a second `migrate` is a no-op.
 - **SQL Server** — the `mssql-test` job runs `TestMSSQL_*` on a real engine,
   including `TestMSSQL_UpgradeSchemaEqualsFresh`.
+
+The "legacy" starting schema in these tests is the **0001_initial baseline**
+reconstructed by the test (the pre-2.0 schema), not a database produced by the
+v1.16.0 binary. The test therefore proves the migration is correct *given* that
+schema shape; to confirm that shape is byte-for-byte what a real v1.16.0
+install writes, run the [recipe](#3-release-candidate-rc-procedure-major--minor)
+on a copy of a production database before cutting the release.
 
 A database whose recorded schema version is older than the minimum supported
 source version (v1.16.0) is refused with an explicit "upgrade to the most recent
