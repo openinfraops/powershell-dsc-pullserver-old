@@ -351,7 +351,7 @@ func TestAgentAuditListHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", "agent-1")
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentAuditListHandler(rec, req)
+	AgentAuditListHandler(db.NewAuditStore(database, ""))(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -376,7 +376,7 @@ func TestAgentAuditListHandler_AdminHistory(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentAuditListHandler(rec, req)
+	AgentAuditListHandler(db.NewAuditStore(database, ""))(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

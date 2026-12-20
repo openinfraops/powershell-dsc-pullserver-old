@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
@@ -38,7 +39,7 @@ func TestAuditExportJSONHandler(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/audit/export/json", nil)
 	rec := httptest.NewRecorder()
-	AuditExportJSONHandler(rec, req)
+	AuditExportJSONHandler(db.NewAuditStore(database, ""))(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -61,7 +62,7 @@ func TestAuditExportJSONHandler(t *testing.T) {
 	// Incremental cursor: request only rows with id > the first row id.
 	cursorReq := httptest.NewRequest(http.MethodGet, "/api/v1/audit/export/json?after_id="+jsonInt(entries[0].ID), nil)
 	cursorRec := httptest.NewRecorder()
-	AuditExportJSONHandler(cursorRec, cursorReq)
+	AuditExportJSONHandler(db.NewAuditStore(database, ""))(cursorRec, cursorReq)
 	if cursorRec.Code != http.StatusOK {
 		t.Fatalf("expected 200 for after_id, got %d", cursorRec.Code)
 	}

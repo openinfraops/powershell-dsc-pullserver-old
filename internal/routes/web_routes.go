@@ -69,6 +69,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	tagStore := db.NewTagStore(dbConn, driver)
 	groupStore := db.NewGroupStore(dbConn, driver)
 	rolloutStore := db.NewRolloutStore(dbConn, driver)
+	auditStore := db.NewAuditStore(dbConn, driver)
 
 	// Handler for the admin audit page
 	// Admin-only middleware for user management
@@ -299,7 +300,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("GET /api/v1/agents/{id}/tags", jwtAuthMiddleware(api.AgentTagsListHandler(tagStore)))
 	mux.Handle("PUT /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(api.AgentTagsSetHandler(tagStore))))
 	mux.Handle("DELETE /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(api.AgentTagsDeleteHandler(tagStore))))
-	mux.Handle("GET /api/v1/agents/{id}/audit", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentAuditListHandler))))
+	mux.Handle("GET /api/v1/agents/{id}/audit", jwtAuthMiddleware(adminOnly(api.AgentAuditListHandler(auditStore))))
 	mux.Handle("POST /api/v1/agents/{id}/recompile", jwtAuthMiddleware(adminOnly(api.AgentRecompileHandler(nodeStore))))
 	mux.Handle("POST /api/v1/agents/{id}/rotate-certificate", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRotateCertificateHandler))))
 	mux.Handle("DELETE /api/v1/agents/{id}/rotate-certificate", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRotateCertificateHandler))))
@@ -320,10 +321,10 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("DELETE /api/v1/agents/{id}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.DeleteNodeHandler))))
 	mux.Handle("/web/admin/audit", web.WebJWTAuthMiddleware(middleware.WebAdminOnly(dbConn, renderDenied)(http.HandlerFunc(web.WebAuditHandler))))
 	mux.Handle("/web/admin/notifications", web.WebJWTAuthMiddleware(middleware.WebAdminOnly(dbConn, renderDenied)(http.HandlerFunc(web.WebSecurityNotificationsHandler))))
-	mux.Handle("GET /api/v1/audit", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AuditListHandler))))
-	mux.Handle("GET /api/v1/audit/filters", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AuditFilterOptionsHandler))))
-	mux.Handle("GET /api/v1/audit/export", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AuditExportCSVHandler))))
-	mux.Handle("GET /api/v1/audit/export/json", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AuditExportJSONHandler))))
+	mux.Handle("GET /api/v1/audit", jwtAuthMiddleware(adminOnly(api.AuditListHandler(auditStore))))
+	mux.Handle("GET /api/v1/audit/filters", jwtAuthMiddleware(adminOnly(api.AuditFilterOptionsHandler(auditStore))))
+	mux.Handle("GET /api/v1/audit/export", jwtAuthMiddleware(adminOnly(api.AuditExportCSVHandler(auditStore))))
+	mux.Handle("GET /api/v1/audit/export/json", jwtAuthMiddleware(adminOnly(api.AuditExportJSONHandler(auditStore))))
 }
 
 // samlServeCurrent dispatches a SAML endpoint through the LIVE runtime

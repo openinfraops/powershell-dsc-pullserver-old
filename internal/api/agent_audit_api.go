@@ -3,10 +3,8 @@ package api
 import (
 	"encoding/json"
 	"net/http"
-	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -27,54 +25,44 @@ type agentAuditEntry struct {
 const maxAgentAuditEntries = 100
 
 // AgentAuditListHandler returns the modification history of an agent
-// (GET /api/v1/agents/{id}/audit), from most recent to oldest.
+// (GET /api/v1/agents/{id}/audit), from most recent to oldest. The store is
+// injected at route registration (OPT6/F24).
 //
 // Restricted to admins (audit is sensitive information): the route is
 // wrapped by adminOnly and auth.IsAdmin is also checked here. Entries
 // are looked up by the node id, which appears in the audit message of the
 // actions that concern it (preenroll, tag.set, tag.delete, trash, restore...).
-func AgentAuditListHandler(w http.ResponseWriter, r *http.Request) {
-	agentId := r.PathValue("id")
-	database := db.Shared()
-	if !auth.IsAdmin(r, database) {
-		http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-		return
-	}
-	if agentId == "" {
-		http.Error(w, "Agent id required", http.StatusBadRequest)
-		return
-	}
-
-	like := "%" + strings.ToLower(agentId) + "%"
-	var query string
-	var args []interface{}
-	if global.AppConfig.Database.Driver == "mssql" || global.AppConfig.Database.Driver == "sqlserver" {
-		query = `SELECT id, user_email, action, target, details, ip_address, created_at
-			FROM audit WHERE LOWER(COALESCE(details, '')) LIKE ?
-			ORDER BY created_at DESC OFFSET 0 ROWS FETCH NEXT ? ROWS ONLY`
-		args = []interface{}{like, maxAgentAuditEntries}
-	} else {
-		query = `SELECT id, user_email, action, target, details, ip_address, created_at
-			FROM audit WHERE LOWER(COALESCE(details, '')) LIKE ?
-			ORDER BY created_at DESC LIMIT ?`
-		args = []interface{}{like, maxAgentAuditEntries}
-	}
-
-	rows, err := database.Query(query, args...)
-	if err != nil {
-		http.Error(w, "DB query error", http.StatusInternalServerError)
-		return
-	}
-	defer rows.Close()
-
-	items := make([]agentAuditEntry, 0)
-	for rows.Next() {
-		var e agentAuditEntry
-		if err := rows.Scan(&e.ID, &e.UserEmail, &e.Action, &e.Target, &e.Details, &e.IPAddress, &e.CreatedAt); err == nil {
-			items = append(items, e)
+func AgentAuditListHandler(s *db.AuditStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		agentId := r.PathValue("id")
+		if !auth.IsAdmin(r, s.DB()) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
 		}
-	}
+		if agentId == "" {
+			http.Error(w, "Agent id required", http.StatusBadRequest)
+			return
+		}
 
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(items)
+		rows, err := s.AgentAudit(agentId, maxAgentAuditEntries)
+		if err != nil {
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+
+		items := make([]agentAuditEntry, 0, len(rows))
+		for _, a := range rows {
+			items = append(items, agentAuditEntry{
+				ID:        a.ID,
+				UserEmail: a.UserEmail,
+				Action:    a.Action,
+				Target:    a.Target,
+				Details:   a.Details,
+				IPAddress: a.IPAddress,
+				CreatedAt: a.CreatedAt,
+			})
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(items)
+	}
 }
