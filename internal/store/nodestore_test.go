@@ -48,6 +48,47 @@ func TestNodeStore_RotateCertificate(t *testing.T) {
 	if exists, _ := s.NodeExists("00000000-0000-0000-0000-000000000000"); exists {
 		t.Fatal("NodeExists: an unknown agent should not exist")
 	}
+
+	name, found, err := s.NodeName(testAgentID)
+	if err != nil || !found || name != "NODE" {
+		t.Fatalf("NodeName: name=%q found=%v err=%v", name, found, err)
+	}
+	if _, found, err := s.NodeName("00000000-0000-0000-0000-000000000000"); err != nil || found {
+		t.Fatalf("NodeName on missing row: found=%v err=%v", found, err)
+	}
+}
+
+// TestNodeStore_GetReportAndLatestReport exercises the report reads (OPT6/F24):
+// GetReport returns the report for a given job, GetLatestReport returns the most
+// recent one, and both report sql.ErrNoRows when none match.
+func TestNodeStore_GetReportAndLatestReport(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	s := db.NewNodeStore(database, "sqlite")
+	if _, err := database.Exec(`CREATE TABLE reports (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		agent_id TEXT,
+		job_id TEXT,
+		created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+		raw_json TEXT)`); err != nil {
+		t.Fatalf("create reports: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO reports (agent_id, job_id, created_at, raw_json) VALUES (?, ?, ?, ?), (?, ?, ?, ?)`,
+		testAgentID, "job-1", "2026-01-01T00:00:00Z", `{"JobId":"job-1"}`,
+		testAgentID, "job-2", "2026-01-02T00:00:00Z", `{"JobId":"job-2"}`); err != nil {
+		t.Fatalf("seed reports: %v", err)
+	}
+
+	raw, err := s.GetLatestReport(testAgentID)
+	if err != nil || raw != `{"JobId":"job-2"}` {
+		t.Fatalf("GetLatestReport: raw=%q err=%v", raw, err)
+	}
+	raw, err = s.GetReport(testAgentID, "job-1")
+	if err != nil || raw != `{"JobId":"job-1"}` {
+		t.Fatalf("GetReport: raw=%q err=%v", raw, err)
+	}
+	if _, err := s.GetLatestReport("00000000-0000-0000-0000-000000000000"); err == nil {
+		t.Fatal("GetLatestReport on missing agent should return an error")
+	}
 }
 
 // TestNodeStore_EmptyAgentReads verifies the read methods behave on a missing

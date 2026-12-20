@@ -2,44 +2,35 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 )
 
-// AgentReportsLatestHandler returns the latest report of an agent
-func AgentReportsLatestHandler(w http.ResponseWriter, r *http.Request) {
-	agentId := r.PathValue("id")
-	if agentId == "" {
-		http.Error(w, "Missing agent ID", http.StatusBadRequest)
-		return
-	}
-	database := db.Shared()
+// AgentReportsLatestHandler returns the latest report of an agent. The store is
+// injected at route registration (OPT6/F24): the handler holds no sql.DB handle
+// and runs no SQL of its own.
+func AgentReportsLatestHandler(s *db.NodeStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		agentId := r.PathValue("id")
+		if agentId == "" {
+			http.Error(w, "Missing agent ID", http.StatusBadRequest)
+			return
+		}
 
-	var query string
-	switch global.AppConfig.Database.Driver {
-	case "sqlite":
-		query = `SELECT raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1`
-	case "mssql":
-		query = `SELECT TOP 1 raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC`
-	default:
-		query = `SELECT raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC`
+		raw, err := s.GetLatestReport(agentId)
+		if err != nil {
+			http.Error(w, "No report found", http.StatusNotFound)
+			return
+		}
+		var report schema.DscReport
+		if err := json.Unmarshal([]byte(raw), &report); err != nil {
+			log.Printf("[API][REPORTS] Error parsing JSON: %v", err)
+			http.Error(w, "Error parsing JSON", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(report)
 	}
-	row := database.QueryRow(query, agentId)
-	var raw string
-	err := row.Scan(&raw)
-	if err != nil {
-		http.Error(w, "No report found", http.StatusNotFound)
-		return
-	}
-	var report schema.DscReport
-	if err := json.Unmarshal([]byte(raw), &report); err != nil {
-		log.Printf("[API][REPORTS] Error parsing JSON: %v", err)
-		http.Error(w, "Error parsing JSON", http.StatusInternalServerError)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(report)
 }

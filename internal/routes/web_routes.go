@@ -4,8 +4,10 @@ import (
 	"database/sql"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/middleware"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 	"io/fs"
 	"mime"
@@ -57,6 +59,14 @@ func cacheControlForAsset(relativePath string, versioned bool) string {
 
 // RegisterWebRoutes sets up all web/API endpoints on the provided mux
 func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware func(http.Handler) http.Handler, samlMiddleware http.Handler, webFS fs.FS) {
+	// Per-domain stores (OPT6/F24), built here and injected into the handlers so
+	// they hold no sql.DB handle and never reach for the process-wide pool.
+	driver := ""
+	if global.AppConfig != nil {
+		driver = global.AppConfig.Database.Driver
+	}
+	nodeStore := db.NewNodeStore(dbConn, driver)
+
 	// Handler for the admin audit page
 	// Admin-only middleware for user management
 	adminOnly := func(next http.Handler) http.Handler {
@@ -192,8 +202,8 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("DELETE /api/v1/agents/{id}/configs", jwtAuthMiddleware(http.HandlerFunc(api.AgentConfigsAPIHandlerPostDelete)))
 	mux.Handle("GET /api/v1/agents/{id}/reports", jwtAuthMiddleware(http.HandlerFunc(api.AgentReportsListHandler)))
 	mux.Handle("GET /api/v1/agents/{id}/reports/export", jwtAuthMiddleware(http.HandlerFunc(api.ExportAgentReportsCSVHandler)))
-	mux.Handle("GET /api/v1/agents/{id}/reports/latest", jwtAuthMiddleware(http.HandlerFunc(api.AgentReportsLatestHandler)))
-	mux.Handle("GET /api/v1/agents/{id}/reports/{jobid}", jwtAuthMiddleware(http.HandlerFunc(api.AgentReportsByJobIdHandler)))
+	mux.Handle("GET /api/v1/agents/{id}/reports/latest", jwtAuthMiddleware(api.AgentReportsLatestHandler(nodeStore)))
+	mux.Handle("GET /api/v1/agents/{id}/reports/{jobid}", jwtAuthMiddleware(api.AgentReportsByJobIdHandler(nodeStore)))
 	mux.Handle("GET /api/v1/agents/{id}", jwtAuthMiddleware(http.HandlerFunc(api.AgentByIdAPIHandler)))
 	mux.Handle("GET /api/v1/error_groups", jwtAuthMiddleware(http.HandlerFunc(api.ErrorGroupsListHandler)))
 	mux.Handle("GET /api/v1/error_groups/{fingerprint}", jwtAuthMiddleware(http.HandlerFunc(api.ErrorGroupGetHandler)))
@@ -287,7 +297,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	mux.Handle("PUT /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentTagsSetHandler))))
 	mux.Handle("DELETE /api/v1/agents/{id}/tags", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentTagsDeleteHandler))))
 	mux.Handle("GET /api/v1/agents/{id}/audit", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentAuditListHandler))))
-	mux.Handle("POST /api/v1/agents/{id}/recompile", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRecompileHandler))))
+	mux.Handle("POST /api/v1/agents/{id}/recompile", jwtAuthMiddleware(adminOnly(api.AgentRecompileHandler(nodeStore))))
 	mux.Handle("POST /api/v1/agents/{id}/rotate-certificate", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRotateCertificateHandler))))
 	mux.Handle("DELETE /api/v1/agents/{id}/rotate-certificate", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.AgentRotateCertificateHandler))))
 	mux.Handle("POST /api/v1/agents/{id}/restore", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RestoreNodeHandler))))

@@ -49,6 +49,22 @@ func (s *NodeStore) GetReport(agentID, jobID string) (string, error) {
 	return raw, err
 }
 
+// GetLatestReport returns the raw JSON of the most recent report of a node,
+// honouring the dialect (LIMIT 1 / TOP 1). Returns sql.ErrNoRows when the node
+// has no report.
+func (s *NodeStore) GetLatestReport(agentID string) (string, error) {
+	var query string
+	switch s.driver {
+	case "mssql", "sqlserver":
+		query = `SELECT TOP 1 raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC`
+	default:
+		query = `SELECT raw_json FROM reports WHERE agent_id = ? ORDER BY created_at DESC LIMIT 1`
+	}
+	var raw string
+	err := s.db.QueryRow(query, agentID).Scan(&raw)
+	return raw, err
+}
+
 // ConfigurationBoundToNode reports whether the named configuration is linked to
 // the node (case-insensitive), preventing an arbitrary MOF download by name.
 func (s *NodeStore) ConfigurationBoundToNode(agentID, configName string) (bool, error) {
@@ -87,6 +103,15 @@ func (s *NodeStore) NodeExists(agentID string) (bool, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, agentID).Scan(&n)
 	return n > 0, err
+}
+
+// NodeName returns the node_name of a node, reporting whether the row exists
+// (found=false when the node is absent). A real DB error is returned so a
+// serving path can fail closed.
+func (s *NodeStore) NodeName(agentID string) (string, bool, error) {
+	var name string
+	found, err := QueryOptional(s.db.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentID), &name)
+	return name, found, err
 }
 
 // NodeThumbprint returns the current certificate thumbprint of a node, reporting
