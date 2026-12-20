@@ -2,8 +2,9 @@
 
 > **Purpose.** Register a client (node/LCM) with the server. This is the
 > « registration point » that binds an `AgentId` (UUID) to the certificate and the
-> node metadata. **This is the operation affected by the soft `AgentId`/`NodeName`
-> validation (roadmap item 1, v1.16, log-only).**
+> node metadata. **This is the operation affected by the soft/strict
+> `AgentId`/`NodeName` validation, which depends on `registration_validation_mode`
+> (strict on a fresh install, lax on an upgrade).**
 
 ## 1. Summary
 
@@ -141,10 +142,12 @@ Actual structure (from [json-schema.md](json-schema.md)):
 
 > **Item-1 attention point.** `AgentInformation.NodeName` is declared
 > `["string","null"]`: the schema does **not** require a node name. In addition, the
-> `AgentId` in the URI must be a **UUID** (§3.9, `AgentID = UUID`). The server
-> therefore performs a **soft** validation (log-only audit
-> `agent.register_validation`, no notification) of a malformed `AgentId` or an empty
-> `NodeName`, instead of rejecting them. See
+> `AgentId` in the URI must be a **UUID** (§3.9, `AgentID = UUID`). The server's
+> validation of a malformed `AgentId` or an empty/unsafe `NodeName` depends on
+> `registration_validation_mode` (**strict** — reject `400`, audited — on a fresh
+> 2.0.0 install; **lax** — accept and log `agent.register_validation`, mark the
+> name unsafe and never compile it — on an upgrade) rather than always being
+> log-only. See
 > [`../dscpull/protocol-implementation.md`](../dscpull/protocol-implementation.md#message-headers).
 
 ## 6. Response body — `RegisterDscAgentContent`
