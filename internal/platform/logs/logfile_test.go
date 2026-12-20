@@ -195,6 +195,63 @@ func TestIsErrorLevelMessage(t *testing.T) {
 
 // TestWriteLogFileWritesErrorFile checks that an error-level message is mirrored
 // to dsc-pull-server-error.log.
+// TestSanitizeLogMessageStripsCRLF is the F25 regression guard for log-line
+// injection: user-controlled fields (URL, RemoteAddr, DSC client-certificate
+// Subject, request body excerpts...) are rendered into log lines, and a value
+// carrying a CR/LF would otherwise forge a second log line. SanitizeLogMessage
+// must neutralize every control character so a single log entry can never be
+// split into multiple lines or smuggled injection content.
+func TestSanitizeLogMessageStripsCRLF(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{name: "plain text unchanged", in: "INFO [HTTP] GET /api/v1/agents 200", want: "INFO [HTTP] GET /api/v1/agents 200"},
+		{name: "CRLF becomes spaces", in: "legit\r\n[FAKE] injected", want: "legit  [FAKE] injected"},
+		{name: "CR only becomes space", in: "a\rb", want: "a b"},
+		{name: "LF only becomes space", in: "a\nb", want: "a b"},
+		{name: "tab becomes space", in: "a\tb", want: "a b"},
+		{name: "no trailing newline remains", in: "line\n", want: "line "},
+		{name: "double newline becomes two spaces", in: "a\n\nb", want: "a  b"},
+		{name: "other control chars become question mark", in: "a\x01b\x02c", want: "a?b?c"},
+		{name: "DEL becomes question mark", in: "ok\x7f", want: "ok?"},
+		{name: "utf-8 preserved", in: "caf\xc3\xa9", want: "caf\xc3\xa9"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := SanitizeLogMessage(tc.in); got != tc.want {
+				t.Fatalf("SanitizeLogMessage(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+// TestSanitizeLogMessageNeverLeavesALineBreak is the invariant form of the
+// previous test: whatever the input, the sanitized output must never contain a
+// raw CR or LF, so a single log write can never forge an additional line.
+func TestSanitizeLogMessageNeverLeavesALineBreak(t *testing.T) {
+	hostile := []string{
+		"\r\n\r\n[FAKE] ERROR attacker-controlled\r\n",
+		"Subject=CN=evil\r\nO=Injected\r\n",
+		"body=\x00\x01\x02",
+		"multi\r\nline\r\ninjection",
+	}
+	for _, in := range hostile {
+		got := SanitizeLogMessage(in)
+		if strings.ContainsAny(got, "\r\n") {
+			t.Fatalf("SanitizeLogMessage(%q) left a line break: %q", in, got)
+		}
+		if strings.Contains(got, "attacker-controlled") && strings.Contains(got, "[FAKE]") {
+			// The injected marker must be on the same line (space-separated), never
+			// a fresh line.
+			if strings.Contains(got, "\n[FAKE]") || strings.Contains(got, "\r[FAKE]") {
+				t.Fatalf("injection forged a new line: %q", got)
+			}
+		}
+	}
+}
+
 func TestWriteLogFileWritesErrorFile(t *testing.T) {
 	prev := config.Current
 	config.Current = &config.AppConfig{}

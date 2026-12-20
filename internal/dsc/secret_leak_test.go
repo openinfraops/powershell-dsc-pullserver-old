@@ -10,6 +10,8 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
+
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // Secret values used by the F25 secret-leak regression tests. They must never
@@ -102,5 +104,44 @@ func TestSecretLeak_APITokenNotLogged(t *testing.T) {
 	}
 	if strings.Contains(buf.String(), secretAPIToken) {
 		t.Fatalf("API token leaked into log output:\n%s", buf.String())
+	}
+}
+
+// TestSecretLeak_CertificateRotationNeutralizesCRLF is the F25 regression guard
+// for log-line injection through a user-controlled field on the CertificateRotation
+// path: the handler logs the raw node path segment (rawId) before any identity
+// check. A hostile node that smuggles a CR/LF into the path must be neutralized
+// (SanitizeLogMessage turns it into a space) so it can never forge an extra log
+// line on the DSC log.
+func TestSecretLeak_CertificateRotationNeutralizesCRLF(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	testutil.InjectShared(t, database, true)
+
+	buf := captureSlog(t)
+
+	// ExtractAgentId still recovers the GUID, so the handler reaches the "Start"
+	// log line that echoes the raw node path segment (rawId). The injected marker
+	// rides the same segment: if the CR/LF were not neutralized, it would be
+	// rendered as a fresh log line.
+	const agentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
+	const rawID = "Nodes(AgentId='" + agentID + "')\r\n[FAKE] INJECTED-SENTINEL-xyz"
+
+	body := `{"CertificateInformation":{"Thumbprint":"aabbccddeeff00112233445566778899aabbccdd"}}`
+	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/Nodes(AgentId='"+agentID+"')/CertificateRotation", strings.NewReader(body))
+	req.SetPathValue("node", rawID)
+
+	rec := httptest.NewRecorder()
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
+
+	out := buf.String()
+	// The hostile marker IS present (the raw segment is echoed in the Start line),
+	// so the assertion is non-vacuous...
+	if !strings.Contains(out, "[FAKE] INJECTED-SENTINEL-xyz") {
+		t.Fatalf("expected the raw node path to be echoed in the log (non-vacuous), got:\n%s", out)
+	}
+	// ...but never at the start of a fresh line: the CR/LF must have been
+	// neutralized to spaces.
+	if strings.Contains(out, "\n[FAKE]") || strings.Contains(out, "\r[FAKE]") {
+		t.Fatalf("hostile CR/LF forged a new log line:\n%s", out)
 	}
 }
