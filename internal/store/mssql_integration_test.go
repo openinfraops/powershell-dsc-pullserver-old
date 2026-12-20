@@ -589,3 +589,42 @@ func TestMSSQL_UpgradeSchemaEqualsFresh(t *testing.T) {
 		t.Fatalf("db_version = %q, want 2.0.0", dbVersion)
 	}
 }
+
+// TestMSSQL_SchedulerHistoryTimestamps proves the scheduler task/run lifecycle
+// functions persist their timestamp columns on a real SQL Server. The DATETIME
+// columns (scheduler_tasks.next_run_at/last_run_at/updated_at and
+// scheduler_task_runs.started_at/finished_at/created_at) must receive a
+// time.Time bound natively by go-mssqldb; binding a "2006-01-02 15:04:05" string
+// makes SQL Server implicitly convert nvarchar->datetime using the session
+// DATEFORMAT, which fails with error 242 ("out of range") under a dmy/mdy
+// language. This test fails on before the fix that binds time.Time for MSSQL.
+func TestMSSQL_SchedulerHistoryTimestamps(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+	const task = "test_rollout_monitor"
+
+	next := time.Now().UTC().Add(5 * time.Minute)
+	if err := UpsertSchedulerTask(db, "mssql", task, "Test rollout monitor", &next); err != nil {
+		t.Fatalf("UpsertSchedulerTask: %v", err)
+	}
+	started := time.Now().UTC()
+	if err := BeginSchedulerTaskRun(db, "mssql", task, "Test rollout monitor", "automatic", started, &next); err != nil {
+		t.Fatalf("BeginSchedulerTaskRun: %v", err)
+	}
+	finished := time.Now().UTC()
+	if err := CompleteSchedulerTaskRun(db, "mssql", task, "success", "done", finished, &next); err != nil {
+		t.Fatalf("CompleteSchedulerTaskRun: %v", err)
+	}
+
+	// The run row must be persisted with a real timestamp.
+	var startedAt, createdAt interface{}
+	if err := db.QueryRow(`SELECT started_at, created_at FROM scheduler_task_runs WHERE task_name = ?`, task).Scan(&startedAt, &createdAt); err != nil {
+		t.Fatalf("read scheduler_task_runs: %v", err)
+	}
+	if startedAt == nil {
+		t.Fatalf("scheduler_task_runs.started_at is NULL; the write did not persist a datetime")
+	}
+	if createdAt == nil {
+		t.Fatalf("scheduler_task_runs.created_at is NULL; the write did not persist a datetime")
+	}
+}

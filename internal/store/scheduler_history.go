@@ -34,6 +34,27 @@ func formatTS(t time.Time) string {
 	return t.UTC().Format("2006-01-02 15:04:05")
 }
 
+// tsValue returns a value to bind into a timestamp column for the given driver.
+// SQLite stores timestamps as the text "2006-01-02 15:04:05"; MSSQL DATETIME
+// columns must receive a time.Time, bound natively by go-mssqldb. Binding a
+// formatted string makes SQL Server implicitly convert nvarchar->datetime using
+// the session DATEFORMAT, which fails with error 242 ("out of range") under a
+// dmy/mdy language (a leading 4-digit token is misread as the day/month).
+func tsValue(driver string, t time.Time) interface{} {
+	if IsMSSQL(driver) {
+		return t.UTC()
+	}
+	return formatTS(t)
+}
+
+// tsValuePtr behaves like tsValue for a nullable pointer (nil -> SQL NULL).
+func tsValuePtr(driver string, t *time.Time) interface{} {
+	if t == nil {
+		return nil
+	}
+	return tsValue(driver, *t)
+}
+
 func anyToString(v interface{}) (string, bool) {
 	if v == nil {
 		return "", false
@@ -63,10 +84,7 @@ func anyToString(v interface{}) (string, bool) {
 }
 
 func UpsertSchedulerTask(db *sql.DB, driver, taskName, displayName string, nextRunAt *time.Time) error {
-	var nextAny interface{}
-	if nextRunAt != nil {
-		nextAny = formatTS(*nextRunAt)
-	}
+	nextAny := tsValuePtr(driver, nextRunAt)
 	now := NowValue(driver)
 	if IsMSSQL(driver) {
 		_, err := db.Exec(`
@@ -94,11 +112,8 @@ func BeginSchedulerTaskRun(db *sql.DB, driver, taskName, displayName, triggerSou
 	if err := UpsertSchedulerTask(db, driver, taskName, displayName, nextRunAt); err != nil {
 		return err
 	}
-	started := formatTS(startedAt)
-	var nextAny interface{}
-	if nextRunAt != nil {
-		nextAny = formatTS(*nextRunAt)
-	}
+	started := tsValue(driver, startedAt)
+	nextAny := tsValuePtr(driver, nextRunAt)
 	now := NowValue(driver)
 	if IsMSSQL(driver) {
 		if _, err := db.Exec(`UPDATE scheduler_tasks SET last_run_at = ?, next_run_at = ?, last_status = 'running', last_message = NULL, updated_at = ? WHERE task_name = ?`, started, nextAny, now, taskName); err != nil {
@@ -115,12 +130,9 @@ func BeginSchedulerTaskRun(db *sql.DB, driver, taskName, displayName, triggerSou
 }
 
 func CompleteSchedulerTaskRun(db *sql.DB, driver, taskName, status, message string, finishedAt time.Time, nextRunAt *time.Time) error {
-	finished := formatTS(finishedAt)
+	finished := tsValue(driver, finishedAt)
 	now := NowValue(driver)
-	var nextAny interface{}
-	if nextRunAt != nil {
-		nextAny = formatTS(*nextRunAt)
-	}
+	nextAny := tsValuePtr(driver, nextRunAt)
 	if IsMSSQL(driver) {
 		if _, err := db.Exec(`
 WITH latest AS (
