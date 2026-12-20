@@ -8,8 +8,8 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux.

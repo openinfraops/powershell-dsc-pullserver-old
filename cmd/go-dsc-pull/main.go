@@ -27,11 +27,11 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/middleware"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/routes"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // httpServerTimeouts returns the HTTP server timeout durations for a config

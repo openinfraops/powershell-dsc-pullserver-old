@@ -17,8 +17,8 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // MetricsHandler returns the GET /metrics endpoint (Prometheus text format).

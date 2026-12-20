@@ -13,7 +13,7 @@ import (
 	_ "github.com/microsoft/go-mssqldb"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	_ "modernc.org/sqlite"
 )
 

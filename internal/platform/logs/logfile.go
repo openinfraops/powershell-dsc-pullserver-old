@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 )
 
 const (

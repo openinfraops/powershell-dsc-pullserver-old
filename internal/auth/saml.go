@@ -15,7 +15,7 @@ import (
 	samlsp "github.com/crewjam/saml/samlsp"
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 )
 
 // samlRuntimeState holds the live SAML middleware that the web routes dispatch

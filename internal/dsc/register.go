@@ -14,10 +14,9 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	internalutils "github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	utils "github.com/openinfraops/powershell-dsc-pullserver/utils"
 )
 
 // shouldCompileOnEnrollment reports whether a freshly-enrolled node should be
@@ -84,7 +83,7 @@ func (f *registerFlow) readRequest() bool {
 		return false
 	}
 	xmsDate := f.r.Header.Get("x-ms-date")
-	valid, _ := internalutils.ValidateDSCRegistrationKey(body, xmsDate, authHeader, registrationKeyPlain)
+	valid, _ := utils.ValidateDSCRegistrationKey(body, xmsDate, authHeader, registrationKeyPlain)
 	if !valid {
 		log.Print("[REGISTER][AUTH] invalid DSC registration signature")
 		http.Error(f.w, "Unauthorized: invalid signature", http.StatusUnauthorized)
