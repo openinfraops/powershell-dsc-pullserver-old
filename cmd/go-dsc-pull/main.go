@@ -100,6 +100,57 @@ func hasSubcommand(args []string, cmd string) bool {
 	return false
 }
 
+// runMigrate applies the versioned schema migrations out of band (the `--migrate`
+// subcommand). It is the same runner the server invokes at start-up, so the
+// manual (MSSQL) path and the automatic path cannot drift (F26/FN3). It loads the
+// configuration, opens the database, applies any pending migration and reports
+// the versions now recorded as applied.
+func runMigrate() int {
+	logs.RedirectStdLog()
+
+	appCfg, err := internal.LoadAppConfig("config.json")
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] Failed to load config: %v", err))
+		return 1
+	}
+
+	dbCfg := &schema.DBConfig{
+		Driver:                 appCfg.Database.Driver,
+		Server:                 appCfg.Database.Server,
+		Port:                   appCfg.Database.Port,
+		User:                   appCfg.Database.User,
+		Password:               appCfg.Database.Password,
+		Database:               appCfg.Database.Database,
+		UseEncryption:          appCfg.Database.UseEncryption,
+		TrustServerCertificate: appCfg.Database.TrustServerCertificate,
+	}
+	if dbCfg.Driver == "sqlite" && !filepath.IsAbs(dbCfg.Database) && dbCfg.Database != "" {
+		if exePath, exErr := utils.ExePath(); exErr == nil {
+			dbCfg.Database = filepath.Join(filepath.Dir(exePath), dbCfg.Database)
+		}
+	}
+
+	dbConn, err := db.OpenDB(dbCfg)
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] Failed to open DB: %v", err))
+		return 1
+	}
+	defer dbConn.Close()
+
+	if err := db.Migrate(dbConn, appCfg.Database.Driver); err != nil {
+		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] %v", err))
+		return 1
+	}
+
+	applied, err := db.AppliedMigrations(dbConn)
+	if err != nil {
+		logs.WriteLogFile(fmt.Sprintf("WARN [MIGRATE] Could not read applied migrations: %v", err))
+		applied = nil
+	}
+	logs.WriteLogFile(fmt.Sprintf("INFO [MIGRATE] Schema migrations up to date (applied versions: %v)", applied))
+	return 0
+}
+
 func main() {
 
 	// Route the standard "log" package through the file logging so that errors
@@ -150,6 +201,14 @@ func main() {
 	// local account or an already-bound account can never be overwritten.
 	if hasSubcommand(os.Args, "migrate-saml-account") {
 		os.Exit(app.RunMigrateSamlAccount())
+	}
+
+	// CLI mode: apply the versioned schema migrations manually (the SQL Server /
+	// MSSQL path in particular, where an operator may prefer to run them out of
+	// band). This is the same migration runner the server runs at start-up, so the
+	// manual and automatic paths cannot drift (F26/FN3).
+	if hasSubcommand(os.Args, "migrate") {
+		os.Exit(runMigrate())
 	}
 
 	runApp := func(ctx context.Context) error {

@@ -77,64 +77,14 @@ func InitDB(cfg *schema.DBConfig) {
 	// reading it afterwards would never reveal that this is an upgrade.
 	origDBVersion := readDBVersion(database)
 
-	var schemaFile string
-	switch cfg.Driver {
-	case "sqlite":
-		schemaFile = "schema_sqlite.sql"
-	case "mssql", "sqlserver":
-		schemaFile = "schema_mssql.sql"
-	default:
-		schemaFile = "schema_sqlite.sql" // fallback
-	}
-	schema, err := ReadSchemaFile(schemaFile)
-	if err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to read " + schemaFile + ": " + err.Error())
-		os.Exit(1)
-	}
-
-	_, err = database.Exec(string(schema))
-	if err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to execute SQL schema: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureAuditSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure audit schema columns/triggers: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureSecurityNotificationsSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure security notifications schema: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureInfraSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure infra schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureAgentSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure agent schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureConfigurationRepoSettingsSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure configuration repo settings schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureDscSettingsSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure dsc_settings schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureAPITokenSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure user_api_tokens schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureRolloutSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure rollout schema columns/tables: " + err.Error())
+	// Apply the versioned migration runner (F26/FN3): it is the single source of
+	// truth for the schema. On a fresh database it builds the whole baseline
+	// (0001_initial, which folds in the old *_schema_ensure.go statements); on a
+	// database created by the old schema+ensure code it stamps the baseline and
+	// applies only the migrations after it. It refuses to start on an invalid or
+	// library-mismatched schema (a modified migration or a newer database).
+	if err := Migrate(database, cfg.Driver); err != nil {
+		logs.WriteLogFile("ERROR [INITDB] Failed to apply migrations: " + err.Error())
 		os.Exit(1)
 	}
 
@@ -160,21 +110,6 @@ func InitDB(cfg *schema.DBConfig) {
 	// replaced the bcrypt verification path). Idempotent per database/driver.
 	if err := DropLegacyAPITokenHashColumn(database, cfg.Driver); err != nil {
 		logs.WriteLogFile("ERROR [INITDB] Failed to drop the legacy token_hash column: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureSAMLUsersSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure users SAML federation schema columns: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureDriftSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure drift schema: " + err.Error())
-		os.Exit(1)
-	}
-
-	if err := EnsureErrorGroupsSchema(database, cfg.Driver); err != nil {
-		logs.WriteLogFile("ERROR [INITDB] Failed to ensure error_groups schema columns: " + err.Error())
 		os.Exit(1)
 	}
 
