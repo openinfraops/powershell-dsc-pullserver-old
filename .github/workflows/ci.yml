@@ -73,6 +73,24 @@ jobs:
           fi
           echo "No handler references db.Shared()."
 
+      # Fails the job when a lower layer reaches up into the API package. The
+      # dependency was once repaired (dsc -> api) and nothing must bring it back:
+      # internal/dsc, internal/store and internal/service are below internal/api
+      # and must never import it, or the layering (and the ability to test the
+      # core without an HTTP handler) degrades. Test files are excluded (they may
+      # import the API to exercise a handler end-to-end).
+      - name: Layering (dsc/store/service must not import api)
+        shell: bash
+        run: |
+          set -euo pipefail
+          REACHES=$(git grep -n '"github.com/openinfraops/powershell-dsc-pullserver/internal/api"' -- 'internal/dsc/*.go' 'internal/store/*.go' 'internal/service/*.go' | grep -v '_test\.go' || true)
+          if [ -n "$REACHES" ]; then
+            echo "::error::internal/dsc, internal/store and internal/service must not import internal/api:"
+            echo "${REACHES}"
+            exit 1
+          fi
+          echo "Layering ok: lower layers do not import internal/api."
+
       # Fails the job when any named Go function spans more than 120 lines
       # (OPT7/F23). Self-contained Go AST check (cmd/funlencheck), so it does not
       # need golangci-lint. The committed funlen.allowlist documents, with a
