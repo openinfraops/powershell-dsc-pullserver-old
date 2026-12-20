@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
@@ -41,7 +40,10 @@ func extractJobId(raw string) string {
 // (§3.11 of MS-DSCPM). Returns the full report (raw_json) exactly as it was
 // sent by the client via SendReport — that is the "ReportContent" (BLOB) of the
 // spec — with Content-Type application/json and ProtocolVersion 2.0.
-func GetReportsHandler(w http.ResponseWriter, r *http.Request) {
+//
+// The store is injected at route registration (OPT6/F24): the handler holds no
+// sql.DB handle and runs no SQL of its own.
+func GetReportsHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
 	nodeRaw := r.PathValue("node")
 	reportsRaw := r.PathValue("reports")
 	agentId := utils.ExtractAgentId(nodeRaw)
@@ -52,7 +54,7 @@ func GetReportsHandler(w http.ResponseWriter, r *http.Request) {
 	}
 	log.Printf("[GETREPORTS] AgentId=%s JobId=%s (raw node=%q reports=%q)", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), nodeRaw, reportsRaw)
 
-	database := db.Shared()
+	database := s.DB()
 	if database == nil {
 		http.Error(w, "Internal server error", http.StatusInternalServerError)
 		return
@@ -66,17 +68,8 @@ func GetReportsHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var query string
-	switch global.AppConfig.Database.Driver {
-	case "sqlite":
-		query = `SELECT raw_json FROM reports WHERE agent_id = ? AND job_id = ? ORDER BY created_at DESC LIMIT 1`
-	case "mssql", "sqlserver":
-		query = `SELECT TOP 1 raw_json FROM reports WHERE agent_id = ? AND job_id = ? ORDER BY created_at DESC`
-	default:
-		query = `SELECT raw_json FROM reports WHERE agent_id = ? AND job_id = ? ORDER BY created_at DESC LIMIT 1`
-	}
-	var raw string
-	if err := database.QueryRow(query, agentId, jobId).Scan(&raw); err != nil {
+	raw, err := s.GetReport(agentId, jobId)
+	if err != nil {
 		log.Printf("[GETREPORTS] Report not found for agentId=%s jobId=%s: %v", logs.SanitizeLogMessage(agentId), logs.SanitizeLogMessage(jobId), err)
 		http.Error(w, "Not found", http.StatusNotFound)
 		return

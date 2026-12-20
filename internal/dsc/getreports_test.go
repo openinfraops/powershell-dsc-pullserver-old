@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"log"
 	"net/http"
@@ -35,6 +36,7 @@ func TestExtractJobId(t *testing.T) {
 func TestGetReportsHandler_RawJSON(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, true)
+	nodeStore := db.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE reports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		agent_id TEXT,
@@ -65,7 +67,7 @@ func TestGetReportsHandler_RawJSON(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetReportsHandler(rec, req)
+	GetReportsHandler(nodeStore, rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -90,6 +92,7 @@ func TestGetReportsHandler_RawJSON(t *testing.T) {
 func TestGetReportsHandler_LogInjectionNeutralized(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, false)
+	nodeStore := db.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE reports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		agent_id TEXT,
@@ -116,7 +119,7 @@ func TestGetReportsHandler_LogInjectionNeutralized(t *testing.T) {
 	req.SetPathValue("reports", "Reports(JobId='"+injectedJobID+"')")
 
 	rec := httptest.NewRecorder()
-	GetReportsHandler(rec, req)
+	GetReportsHandler(nodeStore, rec, req)
 
 	// Client-certificate validation is disabled, so the binding check passes and
 	// the handler reaches the not-found log path (no matching report).

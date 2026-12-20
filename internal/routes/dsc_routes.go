@@ -3,20 +3,34 @@ package routes
 import (
 	"database/sql"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"net/http"
 	"strings"
 )
 
-// RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux
+// RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux.
+//
+// The per-domain stores (OPT6/F24) are built here and injected into the
+// handlers, so a handler holds no sql.DB handle and never reaches for the
+// process-wide db.Shared() pool.
 func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
+	driver := ""
+	if global.AppConfig != nil {
+		driver = global.AppConfig.Database.Driver
+	}
+	nodeStore := db.NewNodeStore(dbConn, driver)
+
 	// Strict MS-DSCPM registration route: PUT only.
 	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler)
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", dsc.ConfigurationContentHandler)
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler)
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", dsc.CertificateRotationHandler)
-	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", dsc.GetReportsHandler)
+	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", func(w http.ResponseWriter, r *http.Request) {
+		dsc.GetReportsHandler(nodeStore, w, r)
+	})
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{id}/GetDscAction", func(w http.ResponseWriter, r *http.Request) {
 		raw := r.PathValue("id")
 		agentId := utils.ExtractAgentId(raw)
