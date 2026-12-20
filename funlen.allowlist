@@ -2,12 +2,10 @@
 # the F23 splitting scope. Each entry is "<package-dir>/<function>": <reason>.
 #
 # F23 (OPT6) split every long function (>120 l.). These remaining functions are
-# intentionally not split in 2.0.0 — they are big schema-ensure and DataTable/CSV
+# intentionally not split in 2.0.0 — they are big DataTable/CSV/certificate
 # handlers whose decomposition is deferred to a later pass. The gate must stay
 # green, so they are allow-listed with a reason. Keep this list minimal and shrink
 # it to empty as those are split.
-internal/store/EnsureDscSettingsSchema: schema ensure (SQL), out of F23 scope
-internal/store/ensureRolloutSchemaSQLite: schema ensure (SQLite), out of F23 scope
 internal/dsc/CertificateRotationHandler: certificate rotation handler, out of F23 scope
 internal/api/ErrorGroupsDataTableHandler: DataTable handler, out of F23 scope
 internal/api/ListConfigurationModelsDataTableHandler: DataTable handler, out of F23 scope
