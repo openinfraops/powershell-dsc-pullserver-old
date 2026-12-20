@@ -57,68 +57,13 @@ func ErrorGroupsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		database := dbConn
-
 		draw, _ := strconv.Atoi(r.URL.Query().Get("draw"))
-		start, _ := strconv.Atoi(r.URL.Query().Get("start"))
-		length, _ := strconv.Atoi(r.URL.Query().Get("length"))
-		if length <= 0 || length > 5000 {
-			length = 25
-		}
-		if start < 0 {
-			start = 0
-		}
 
-		search := strings.TrimSpace(r.URL.Query().Get("search[value]"))
-
-		// Sorting: the DataTable column index is validated and mapped to a fixed
-		// SQL token (errorGroupOrderClause whitelists it); the user value is never
-		// concatenated into the query. Direction is limited to asc/desc.
-		orderColIdx, _ := strconv.Atoi(r.URL.Query().Get("order[0][column]"))
-		orderCol := "last_seen"
-		switch orderColIdx {
-		case 0:
-			orderCol = "fingerprint"
-		case 1:
-			orderCol = "category"
-		case 2:
-			orderCol = "sample_message"
-		case 3:
-			orderCol = "status"
-		case 4:
-			orderCol = "node_count"
-		case 7:
-			orderCol = "first_seen"
-		case 8:
-			orderCol = "last_seen"
-		}
-		orderDir := "asc"
-		if r.URL.Query().Get("order[0][dir]") == "desc" {
-			orderDir = "desc"
-		}
-
-		// Build the view filter (status/category/since/min_nodes/tag/archived) and
-		// the global search.
-		f, err := parseErrorGroupFilter(r)
+		f, err := buildErrorGroupDTFilter(r)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if raw := r.URL.Query().Get("archived"); raw == "true" || raw == "1" {
-			v := true
-			f.Archived = &v
-		} else if raw == "false" || raw == "0" {
-			v := false
-			f.Archived = &v
-		} else {
-			// Default view: active (non-archived) groups.
-			v := false
-			f.Archived = &v
-		}
-		f.Search = search
-		f.OrderBy = orderCol
-		f.OrderDir = orderDir
-		f.Offset = start
-		f.Limit = length
 
 		// recordsTotal reflects the current view (archived + status/category/...)
 		// without the global search; recordsFiltered additionally applies the
@@ -144,51 +89,131 @@ func ErrorGroupsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		// Compute detection flags only for the rows on the current page (never a
 		// full-table scan on every page change).
-		detMap := map[string]*store.DetectionResult{}
-		fingerprints := make([]string, len(groups))
-		for i, g := range groups {
-			fingerprints[i] = g.Fingerprint
-		}
-		if detections, derr := store.ComputeGroupDetectionScoped(database, errorDetectionParams(), fingerprints); derr == nil {
-			for i := range detections {
-				d := detections[i]
-				detMap[d.Fingerprint] = &d
-			}
-		}
+		detMap := computeErrorGroupDetections(database, groups)
+		data := scanErrorGroupRows(groups, detMap)
 
-		data := make([]errorGroupDTRow, 0, len(groups))
-		for _, g := range groups {
-			row := errorGroupDTRow{
-				Fingerprint:        g.Fingerprint,
-				Category:           g.Category,
-				ResourceType:       g.ResourceType,
-				SampleMessage:      html.EscapeString(g.SampleMessage),
-				Status:             g.Status,
-				NodeCount:          g.NodeCount,
-				FirstSeen:          timePtr(g.FirstSeen, !g.FirstSeen.IsZero()),
-				LastSeen:           timePtr(g.LastSeen, !g.LastSeen.IsZero()),
-				FirstConfigVersion: g.FirstConfigVersion,
-				Archived:           g.Archived,
-			}
-			if det := detMap[g.Fingerprint]; det != nil {
-				row.Spike = det.Spike
-				row.New = det.New
-				row.AfterDeployment = det.AfterDeployment
-				row.Trend = det.Trend
-				row.NodeCountLastHour = det.NodeCountLastHour
-				row.NodeCountPrevHour = det.NodeCountPrevHour
-				row.DetectionAlerted = det.Alerted
-				row.DetectionSuppressed = det.Suppressed
-			}
-			data = append(data, row)
-		}
-
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(errorGroupDTResponse{
+		writeErrorGroupDTJSON(w, errorGroupDTResponse{
 			Draw:            draw,
 			RecordsTotal:    recordsTotal,
 			RecordsFiltered: recordsFiltered,
 			Data:            data,
 		})
 	}
+}
+
+// buildErrorGroupDTFilter parses the DataTables pagination / search / sorting
+// parameters and the view filter into the store.ErrorGroupFilter used by the
+// count and list queries. The sort column index is validated and mapped to a
+// fixed SQL token — the user value is never concatenated into the query — and the
+// direction is limited to asc/desc.
+func buildErrorGroupDTFilter(r *http.Request) (store.ErrorGroupFilter, error) {
+	start, _ := strconv.Atoi(r.URL.Query().Get("start"))
+	length, _ := strconv.Atoi(r.URL.Query().Get("length"))
+	if length <= 0 || length > 5000 {
+		length = 25
+	}
+	if start < 0 {
+		start = 0
+	}
+	search := strings.TrimSpace(r.URL.Query().Get("search[value]"))
+
+	orderColIdx, _ := strconv.Atoi(r.URL.Query().Get("order[0][column]"))
+	orderCol := "last_seen"
+	switch orderColIdx {
+	case 0:
+		orderCol = "fingerprint"
+	case 1:
+		orderCol = "category"
+	case 2:
+		orderCol = "sample_message"
+	case 3:
+		orderCol = "status"
+	case 4:
+		orderCol = "node_count"
+	case 7:
+		orderCol = "first_seen"
+	case 8:
+		orderCol = "last_seen"
+	}
+	orderDir := "asc"
+	if r.URL.Query().Get("order[0][dir]") == "desc" {
+		orderDir = "desc"
+	}
+
+	f, err := parseErrorGroupFilter(r)
+	if err != nil {
+		return store.ErrorGroupFilter{}, err
+	}
+	if raw := r.URL.Query().Get("archived"); raw == "true" || raw == "1" {
+		v := true
+		f.Archived = &v
+	} else if raw == "false" || raw == "0" {
+		v := false
+		f.Archived = &v
+	} else {
+		// Default view: active (non-archived) groups.
+		v := false
+		f.Archived = &v
+	}
+	f.Search = search
+	f.OrderBy = orderCol
+	f.OrderDir = orderDir
+	f.Offset = start
+	f.Limit = length
+	return f, nil
+}
+
+// computeErrorGroupDetections computes the detection flags (spike/new/trend/...)
+// only for the fingerprints on the current page.
+func computeErrorGroupDetections(database *sql.DB, groups []store.ErrorGroup) map[string]*store.DetectionResult {
+	detMap := map[string]*store.DetectionResult{}
+	fingerprints := make([]string, len(groups))
+	for i, g := range groups {
+		fingerprints[i] = g.Fingerprint
+	}
+	if detections, derr := store.ComputeGroupDetectionScoped(database, errorDetectionParams(), fingerprints); derr == nil {
+		for i := range detections {
+			d := detections[i]
+			detMap[d.Fingerprint] = &d
+		}
+	}
+	return detMap
+}
+
+// scanErrorGroupRows maps a page of store.ErrorGroup rows into the DataTable row
+// shape, escaping the sample message and overlaying the detection flags.
+func scanErrorGroupRows(groups []store.ErrorGroup, detMap map[string]*store.DetectionResult) []errorGroupDTRow {
+	data := make([]errorGroupDTRow, 0, len(groups))
+	for _, g := range groups {
+		row := errorGroupDTRow{
+			Fingerprint:        g.Fingerprint,
+			Category:           g.Category,
+			ResourceType:       g.ResourceType,
+			SampleMessage:      html.EscapeString(g.SampleMessage),
+			Status:             g.Status,
+			NodeCount:          g.NodeCount,
+			FirstSeen:          timePtr(g.FirstSeen, !g.FirstSeen.IsZero()),
+			LastSeen:           timePtr(g.LastSeen, !g.LastSeen.IsZero()),
+			FirstConfigVersion: g.FirstConfigVersion,
+			Archived:           g.Archived,
+		}
+		if det := detMap[g.Fingerprint]; det != nil {
+			row.Spike = det.Spike
+			row.New = det.New
+			row.AfterDeployment = det.AfterDeployment
+			row.Trend = det.Trend
+			row.NodeCountLastHour = det.NodeCountLastHour
+			row.NodeCountPrevHour = det.NodeCountPrevHour
+			row.DetectionAlerted = det.Alerted
+			row.DetectionSuppressed = det.Suppressed
+		}
+		data = append(data, row)
+	}
+	return data
+}
+
+// writeErrorGroupDTJSON writes the DataTables serverSide JSON response.
+func writeErrorGroupDTJSON(w http.ResponseWriter, resp errorGroupDTResponse) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(resp)
 }

@@ -40,60 +40,11 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		q := `SELECT node_name, agent_id, lcm_version, registration_type, state, registered_at, last_communication, certificate_notafter, needs_recompile, deleted_at, deleted_by FROM agents WHERE 1=1`
-		args := []interface{}{}
-
-		if nodeName := strings.TrimSpace(r.URL.Query().Get("node_name")); nodeName != "" {
-			q += " AND node_name = ?"
-			args = append(args, nodeName)
+		q, args, err := buildAgentsCSVQuery(r)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
 		}
-
-		// Trash filter: ?deleted=true lists deleted nodes, otherwise active ones.
-		if r.URL.Query().Get("deleted") == "true" {
-			q += " AND deleted_at IS NOT NULL"
-		} else {
-			q += " AND deleted_at IS NULL"
-		}
-
-		switch r.URL.Query().Get("has_error_last_report") {
-		case "true":
-			q += " AND has_error_last_report = 1"
-		case "false":
-			q += " AND has_error_last_report = 0"
-		}
-
-		// "Silent nodes" filter: last communication too old.
-		if r.URL.Query().Get("stale") == "true" {
-			staleDays, _ := strconv.Atoi(r.URL.Query().Get("stale_days"))
-			cutoff := staleCutoff(staleDays)
-			if store.IsMSSQL(config.Current.Database.Driver) {
-				q += " AND (last_communication IS NULL OR last_communication < ?)"
-				args = append(args, cutoff)
-			} else {
-				q += " AND COALESCE(julianday(COALESCE(last_communication, '')), 0) < julianday(?)"
-				args = append(args, cutoff.Format("2006-01-02 15:04:05"))
-			}
-		}
-
-		// "At-risk certificates" filter: expired or expiring within X days.
-		if r.URL.Query().Get("cert_at_risk") == "true" {
-			days, _ := strconv.Atoi(r.URL.Query().Get("cert_expiring_days"))
-			clause, cutoff := certAtRiskClause(config.Current.Database.Driver, days)
-			q += clause
-			args = append(args, cutoff)
-		}
-
-		for _, rawTag := range r.URL.Query()["tag"] {
-			tagKey, tagValue, found := strings.Cut(rawTag, ":")
-			if !found || tagKey == "" || tagValue == "" {
-				http.Error(w, "Invalid tag filter, expected tag=key:value", http.StatusBadRequest)
-				return
-			}
-			q += " AND EXISTS (SELECT 1 FROM agent_tags at WHERE at.agent_id = agents.agent_id AND at.tag_key = ? AND at.tag_value = ?)"
-			args = append(args, tagKey, tagValue)
-		}
-
-		q += " ORDER BY node_name ASC"
 
 		// #nosec G701 -- query is composed from fixed fragments plus parameterized
 		// `?` placeholders (all user values travel in args); ORDER BY is a constant.
@@ -111,42 +62,112 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		cw := csv.NewWriter(w)
 		defer cw.Flush()
-		_ = cw.Write([]string{
-			"node_name",
-			"agent_id",
-			"lcm_version",
-			"registration_type",
-			"state",
-			"registered_at",
-			"last_communication",
-			"certificate_notafter",
-			"needs_recompile",
-			"deleted_at",
-			"deleted_by",
-		})
+		writeAgentsCSVHeader(cw)
+		writeAgentsCSVRows(cw, rows)
+	}
+}
 
-		for rows.Next() {
-			var nodeName, agentID string
-			var lcmVersion, registrationType, state, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
-			var needsRecompile bool
-			if err := rows.Scan(&nodeName, &agentID, &lcmVersion, &registrationType, &state, &registeredAt, &lastComm, &certNotAfter, &needsRecompile, &deletedAt, &deletedBy); err != nil {
-				slog.Error(fmt.Sprintf("[CSV][AGENTS] row skipped, scan error: %v", err))
-				continue
-			}
-			_ = cw.Write([]string{
-				neutralCSVFormula(nodeName),
-				neutralCSVFormula(agentID),
-				neutralCSVFormula(deref(lcmVersion)),
-				neutralCSVFormula(deref(registrationType)),
-				neutralCSVFormula(deref(state)),
-				neutralCSVFormula(deref(registeredAt)),
-				neutralCSVFormula(deref(lastComm)),
-				neutralCSVFormula(deref(certNotAfter)),
-				strconv.FormatBool(needsRecompile),
-				neutralCSVFormula(deref(deletedAt)),
-				neutralCSVFormula(deref(deletedBy)),
-			})
+// buildAgentsCSVQuery builds the SELECT that mirrors the GetAgentsHandler filters
+// (deleted=true for the trash, node_name, has_error_last_report, stale,
+// cert_at_risk and tag=key:value) so the exported dataset matches the Nodes page.
+func buildAgentsCSVQuery(r *http.Request) (string, []interface{}, error) {
+	q := `SELECT node_name, agent_id, lcm_version, registration_type, state, registered_at, last_communication, certificate_notafter, needs_recompile, deleted_at, deleted_by FROM agents WHERE 1=1`
+	args := []interface{}{}
+
+	if nodeName := strings.TrimSpace(r.URL.Query().Get("node_name")); nodeName != "" {
+		q += " AND node_name = ?"
+		args = append(args, nodeName)
+	}
+
+	// Trash filter: ?deleted=true lists deleted nodes, otherwise active ones.
+	if r.URL.Query().Get("deleted") == "true" {
+		q += " AND deleted_at IS NOT NULL"
+	} else {
+		q += " AND deleted_at IS NULL"
+	}
+
+	switch r.URL.Query().Get("has_error_last_report") {
+	case "true":
+		q += " AND has_error_last_report = 1"
+	case "false":
+		q += " AND has_error_last_report = 0"
+	}
+
+	// "Silent nodes" filter: last communication too old.
+	if r.URL.Query().Get("stale") == "true" {
+		staleDays, _ := strconv.Atoi(r.URL.Query().Get("stale_days"))
+		cutoff := staleCutoff(staleDays)
+		if store.IsMSSQL(config.Current.Database.Driver) {
+			q += " AND (last_communication IS NULL OR last_communication < ?)"
+			args = append(args, cutoff)
+		} else {
+			q += " AND COALESCE(julianday(COALESCE(last_communication, '')), 0) < julianday(?)"
+			args = append(args, cutoff.Format("2006-01-02 15:04:05"))
 		}
+	}
+
+	// "At-risk certificates" filter: expired or expiring within X days.
+	if r.URL.Query().Get("cert_at_risk") == "true" {
+		days, _ := strconv.Atoi(r.URL.Query().Get("cert_expiring_days"))
+		clause, cutoff := certAtRiskClause(config.Current.Database.Driver, days)
+		q += clause
+		args = append(args, cutoff)
+	}
+
+	for _, rawTag := range r.URL.Query()["tag"] {
+		tagKey, tagValue, found := strings.Cut(rawTag, ":")
+		if !found || tagKey == "" || tagValue == "" {
+			return "", nil, fmt.Errorf("Invalid tag filter, expected tag=key:value")
+		}
+		q += " AND EXISTS (SELECT 1 FROM agent_tags at WHERE at.agent_id = agents.agent_id AND at.tag_key = ? AND at.tag_value = ?)"
+		args = append(args, tagKey, tagValue)
+	}
+
+	q += " ORDER BY node_name ASC"
+	return q, args, nil
+}
+
+// writeAgentsCSVHeader writes the CSV column header row.
+func writeAgentsCSVHeader(cw *csv.Writer) {
+	_ = cw.Write([]string{
+		"node_name",
+		"agent_id",
+		"lcm_version",
+		"registration_type",
+		"state",
+		"registered_at",
+		"last_communication",
+		"certificate_notafter",
+		"needs_recompile",
+		"deleted_at",
+		"deleted_by",
+	})
+}
+
+// writeAgentsCSVRows streams the scanned agents as CSV rows, neutralizing any
+// spreadsheet-formula-leading character in every database-derived cell.
+func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows) {
+	for rows.Next() {
+		var nodeName, agentID string
+		var lcmVersion, registrationType, state, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
+		var needsRecompile bool
+		if err := rows.Scan(&nodeName, &agentID, &lcmVersion, &registrationType, &state, &registeredAt, &lastComm, &certNotAfter, &needsRecompile, &deletedAt, &deletedBy); err != nil {
+			slog.Error(fmt.Sprintf("[CSV][AGENTS] row skipped, scan error: %v", err))
+			continue
+		}
+		_ = cw.Write([]string{
+			neutralCSVFormula(nodeName),
+			neutralCSVFormula(agentID),
+			neutralCSVFormula(deref(lcmVersion)),
+			neutralCSVFormula(deref(registrationType)),
+			neutralCSVFormula(deref(state)),
+			neutralCSVFormula(deref(registeredAt)),
+			neutralCSVFormula(deref(lastComm)),
+			neutralCSVFormula(deref(certNotAfter)),
+			strconv.FormatBool(needsRecompile),
+			neutralCSVFormula(deref(deletedAt)),
+			neutralCSVFormula(deref(deletedBy)),
+		})
 	}
 }
 

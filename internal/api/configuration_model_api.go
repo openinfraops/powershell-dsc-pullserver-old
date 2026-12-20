@@ -26,125 +26,175 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
 			return
 		}
-		// Bound the size of the MOF upload multipart body.
-		r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBody)
-		file, header, err := r.FormFile("mof_file")
-		if err != nil {
-			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte("Missing MOF file"))
+		name, mofBytes, ok := readConfigurationUpload(w, r)
+		if !ok {
 			return
 		}
-		defer file.Close()
-		// Check the .mof extension
-		filename := strings.ToLower(header.Filename)
-		slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Uploading configuration model: %s", filename))
-		if len(filename) < 5 || filename[len(filename)-4:] != ".mof" {
-			w.WriteHeader(http.StatusBadRequest)
-			w.Write([]byte("The file must be in .mof format"))
-			return
-		}
-		// Compute the model name (file name without .mof)
-		name := strings.ToLower(filename[:len(filename)-4])
-		slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Base name extracted: %s", name))
-		mofBytes, err := ioutil.ReadAll(file)
+		previousID, identical, err := versionExistingConfiguration(dbConn, name, mofBytes)
 		if err != nil {
+			logs.Errorf("Error updating configuration_model versioning: %s", err.Error())
 			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Versioning error"))
 			return
 		}
-
-		// 1. Fetch the configuration with the same name (if any), rename its "name" field to the "versioned" name, and store this configuration's ID in a variable
-		var previousID *int64 = nil
-		var existingId int64
-		var existingDate string
-		var originalName sql.NullString
-		var existingMof []byte
-		err = dbConn.QueryRow(`SELECT id, upload_date, original_name, mof_file FROM configuration_model WHERE name = ?`, name).Scan(&existingId, &existingDate, &originalName, &existingMof)
-		var newName string
-		if err == nil && existingId > 0 {
-			// Content check: if the file is identical to the current version, return 200 OK with a message
-			if string(existingMof) == string(mofBytes) {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusOK)
-				json.NewEncoder(w).Encode(map[string]string{"info": "Configuration identical to current version, no update performed."})
-				return
-			}
-			safeDate := existingDate
-			safeDate = strings.ReplaceAll(safeDate, ":", "")
-			safeDate = strings.ReplaceAll(safeDate, "-", "")
-			safeDate = strings.ReplaceAll(safeDate, " ", "_")
-			newName = name + "-" + safeDate
-			_, errUpdate := dbConn.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", newName, existingId)
-			if errUpdate != nil {
-				logs.Errorf("Error updating configuration_model versioning: %s", errUpdate.Error())
-				w.WriteHeader(http.StatusInternalServerError)
-				w.Write([]byte("Versioning error"))
-				return
-			}
-			previousID = &existingId
+		if identical {
+			writeIdenticalConfigurationResponse(w)
+			return
 		}
-
-		// 2. Attempt to create the configuration, and if needed indicate the ID of the previous configuration (the one modified earlier) in the field reserved for that
-		// Actor identity: resolve from the request context (JWT subject or
-		// API-token user id). For uploads authenticated via a bearer JWT (API
-		// integration) the context is not populated, so fall back to the
-		// Authorization header.
-		uploadedBy := currentUserEmail(r, dbConn)
-		if uploadedBy == "" {
-			if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 {
-				tokenStr := authHeader[7:]
-				secretValue := auth.ResolveJWTSecret(config.Current)
-				if secretValue == "" {
-					w.WriteHeader(http.StatusInternalServerError)
-					w.Write([]byte("Missing shared_secret"))
-					return
-				}
-				secret := []byte(secretValue)
-				token, _ := jwt.Parse(tokenStr, func(token *jwt.Token) (interface{}, error) { return secret, nil })
-				if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
-					if sub, ok := claims["sub"].(string); ok {
-						uploadedBy = sub
-					}
-				}
-			}
+		uploadedBy, secretMissing := resolveConfigurationUploader(r, dbConn)
+		if secretMissing {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte("Missing shared_secret"))
+			return
 		}
-
-		cm := &schema.ConfigurationModel{
-			Name:         name,
-			OriginalName: &name,
-			UploadedBy:   uploadedBy,
-			MofFile:      mofBytes,
-			PreviousID:   previousID,
-		}
-		err = store.CreateConfigurationModel(dbConn, cm)
-
-		// 3. If the creation step fails, restore the previous configuration's name (from versioned to non-versioned) and return the operation as failed (and log the reason in ERROR)
-		if err != nil {
-			if previousID != nil {
-				_, _ = dbConn.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", name, *previousID)
-			}
+		if err := createConfigurationModel(dbConn, name, uploadedBy, mofBytes, previousID); err != nil {
 			logs.Errorf("Error creating configuration_model: %s", err.Error())
 			w.WriteHeader(http.StatusInternalServerError)
 			w.Write([]byte("Creation error"))
 			return
 		}
-
-		// Audit creation
-		driverName := config.Current.Database.Driver
-		_ = store.InsertAudit(dbConn, driverName, uploadedBy, "create", "configuration_model", "Created configuration: "+name, "")
-
-		// Update the status of the agents linked to this configuration. Pre-enrolled
-		// nodes (waiting_for_registration / pending_enroll legacy) stay in
-		// pre-enrollment: they only move to pending_apply upon their actual
-		// registration.
-		var res sql.Result
-		res, err = dbConn.Exec("UPDATE agents SET state = 'pending_apply' WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')", name)
-		if err != nil {
-			logs.Errorf("Error updating agents pending_apply: %s", err.Error())
-		} else {
-			n, _ := res.RowsAffected()
-			logs.Infof("New configuration uploaded, impacted nodes: %d", n)
-		}
+		auditConfigurationModelCreate(dbConn, name, uploadedBy)
+		markConfigurationAgentsPendingApply(dbConn, name)
 		w.WriteHeader(http.StatusCreated)
+	}
+}
+
+// readConfigurationUpload reads and validates the MOF upload multipart form,
+// returning the derived configuration name and the file bytes. It writes the
+// refusal response and returns ok=false on any failure.
+func readConfigurationUpload(w http.ResponseWriter, r *http.Request) (string, []byte, bool) {
+	// Bound the size of the MOF upload multipart body.
+	r.Body = http.MaxBytesReader(w, r.Body, maxUploadRequestBody)
+	file, header, err := r.FormFile("mof_file")
+	if err != nil {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("Missing MOF file"))
+		return "", nil, false
+	}
+	defer file.Close()
+	// Check the .mof extension
+	filename := strings.ToLower(header.Filename)
+	slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Uploading configuration model: %s", filename))
+	if len(filename) < 5 || filename[len(filename)-4:] != ".mof" {
+		w.WriteHeader(http.StatusBadRequest)
+		w.Write([]byte("The file must be in .mof format"))
+		return "", nil, false
+	}
+	// Compute the model name (file name without .mof)
+	name := strings.ToLower(filename[:len(filename)-4])
+	slog.Info(fmt.Sprintf("[REGISTER][CONFIG] Base name extracted: %s", name))
+	mofBytes, err := ioutil.ReadAll(file)
+	if err != nil {
+		w.WriteHeader(http.StatusInternalServerError)
+		return "", nil, false
+	}
+	return name, mofBytes, true
+}
+
+// versionExistingConfiguration fetches the configuration with the same name (if
+// any). When the uploaded MOF is byte-identical to the current version it reports
+// identical=true (no update); otherwise it renames the prior configuration to its
+// versioned name and returns its id as previousID.
+func versionExistingConfiguration(database *sql.DB, name string, mofBytes []byte) (*int64, bool, error) {
+	var previousID *int64 = nil
+	var existingId int64
+	var existingDate string
+	var originalName sql.NullString
+	var existingMof []byte
+	err := database.QueryRow(`SELECT id, upload_date, original_name, mof_file FROM configuration_model WHERE name = ?`, name).Scan(&existingId, &existingDate, &originalName, &existingMof)
+	_ = originalName
+	if err == nil && existingId > 0 {
+		// Content check: if the file is identical to the current version, return
+		// 200 OK with a message (no update performed).
+		if string(existingMof) == string(mofBytes) {
+			return nil, true, nil
+		}
+		safeDate := existingDate
+		safeDate = strings.ReplaceAll(safeDate, ":", "")
+		safeDate = strings.ReplaceAll(safeDate, "-", "")
+		safeDate = strings.ReplaceAll(safeDate, " ", "_")
+		newName := name + "-" + safeDate
+		if _, errUpdate := database.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", newName, existingId); errUpdate != nil {
+			return nil, false, errUpdate
+		}
+		previousID = &existingId
+	}
+	return previousID, false, nil
+}
+
+// writeIdenticalConfigurationResponse writes the 200 "no update" body when the
+// uploaded MOF matches the current version.
+func writeIdenticalConfigurationResponse(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusOK)
+	_ = json.NewEncoder(w).Encode(map[string]string{"info": "Configuration identical to current version, no update performed."})
+}
+
+// resolveConfigurationUploader resolves the acting user from the request context
+// (JWT subject or API-token user id), falling back to the Authorization header.
+// It returns secretMissing=true when an Authorization header is present but no
+// JWT secret is configured (a server configuration error, not an empty actor).
+func resolveConfigurationUploader(r *http.Request, dbConn *sql.DB) (uploadedBy string, secretMissing bool) {
+	uploadedBy = currentUserEmail(r, dbConn)
+	if uploadedBy != "" {
+		return uploadedBy, false
+	}
+	if authHeader := r.Header.Get("Authorization"); len(authHeader) > 7 {
+		tokenStr := authHeader[7:]
+		secretValue := auth.ResolveJWTSecret(config.Current)
+		if secretValue == "" {
+			return "", true
+		}
+		secret := []byte(secretValue)
+		token, _ := jwt.Parse(tokenStr, func(token *jwt.Token) (interface{}, error) { return secret, nil })
+		if claims, ok := token.Claims.(jwt.MapClaims); ok && token.Valid {
+			if sub, ok := claims["sub"].(string); ok {
+				uploadedBy = sub
+			}
+		}
+	}
+	return uploadedBy, false
+}
+
+// createConfigurationModel inserts the new version. When a previous version was
+// renamed (previousID set) and the insert fails, it restores the previous name so
+// the operation leaves no partial state.
+func createConfigurationModel(database *sql.DB, name, uploadedBy string, mofBytes []byte, previousID *int64) error {
+	cm := &schema.ConfigurationModel{
+		Name:         name,
+		OriginalName: &name,
+		UploadedBy:   uploadedBy,
+		MofFile:      mofBytes,
+		PreviousID:   previousID,
+	}
+	if err := store.CreateConfigurationModel(database, cm); err != nil {
+		// Restore the previous configuration's name (versioned -> non-versioned).
+		if previousID != nil {
+			_, _ = database.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", name, *previousID)
+		}
+		return err
+	}
+	return nil
+}
+
+// auditConfigurationModelCreate writes the configuration creation audit entry.
+func auditConfigurationModelCreate(database *sql.DB, name, uploadedBy string) {
+	driverName := config.Current.Database.Driver
+	_ = store.InsertAudit(database, driverName, uploadedBy, "create", "configuration_model", "Created configuration: "+name, "")
+}
+
+// markConfigurationAgentsPendingApply moves the agents linked to this
+// configuration to pending_apply. Pre-enrolled nodes (waiting_for_registration /
+// pending_enroll legacy) stay in pre-enrollment: they only move to pending_apply
+// upon their actual registration.
+func markConfigurationAgentsPendingApply(database *sql.DB, name string) {
+	res, err := database.Exec("UPDATE agents SET state = 'pending_apply' WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')", name)
+	if err != nil {
+		logs.Errorf("Error updating agents pending_apply: %s", err.Error())
+		return
+	}
+	if n, err := res.RowsAffected(); err == nil {
+		logs.Infof("New configuration uploaded, impacted nodes: %d", n)
 	}
 }
 
