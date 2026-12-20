@@ -68,6 +68,7 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	nodeStore := db.NewNodeStore(dbConn, driver)
 	tagStore := db.NewTagStore(dbConn, driver)
 	groupStore := db.NewGroupStore(dbConn, driver)
+	rolloutStore := db.NewRolloutStore(dbConn, driver)
 
 	// Handler for the admin audit page
 	// Admin-only middleware for user management
@@ -150,16 +151,16 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	// in the main nav to non-admin roles); force/freeze/policy/dependency
 	// mutations are admin only, enforced both by the route middleware and in the
 	// handler (defense in depth).
-	mux.Handle("PUT /api/v1/rollout/pause", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutPauseHandler))))
-	mux.Handle("GET /api/v1/rollout", jwtAuthMiddleware(http.HandlerFunc(api.RolloutOverviewHandler)))
-	mux.Handle("GET /api/v1/rollout/gates/{id}/events", jwtAuthMiddleware(http.HandlerFunc(api.RolloutGateEventsHandler)))
-	mux.Handle("POST /api/v1/rollout/gates/{id}/force", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutGateForceHandler))))
-	mux.Handle("POST /api/v1/rollout/gates/{id}/freeze", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutGateFreezeHandler))))
-	mux.Handle("POST /api/v1/rollout/gates/{id}/unfreeze", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutGateUnfreezeHandler))))
-	mux.Handle("PUT /api/v1/rollout/groups/{id}/policy", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutPolicyHandler))))
-	mux.Handle("GET /api/v1/rollout/groups/{id}/dependencies", jwtAuthMiddleware(http.HandlerFunc(api.RolloutDependenciesHandler)))
-	mux.Handle("POST /api/v1/rollout/groups/{id}/dependencies", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutDependencyAddHandler))))
-	mux.Handle("DELETE /api/v1/rollout/groups/{id}/dependencies/{depId}", jwtAuthMiddleware(adminOnly(http.HandlerFunc(api.RolloutDependencyRemoveHandler))))
+	mux.Handle("PUT /api/v1/rollout/pause", jwtAuthMiddleware(adminOnly(api.RolloutPauseHandler(rolloutStore))))
+	mux.Handle("GET /api/v1/rollout", jwtAuthMiddleware(api.RolloutOverviewHandler(rolloutStore)))
+	mux.Handle("GET /api/v1/rollout/gates/{id}/events", jwtAuthMiddleware(api.RolloutGateEventsHandler(rolloutStore)))
+	mux.Handle("POST /api/v1/rollout/gates/{id}/force", jwtAuthMiddleware(adminOnly(api.RolloutGateForceHandler(rolloutStore))))
+	mux.Handle("POST /api/v1/rollout/gates/{id}/freeze", jwtAuthMiddleware(adminOnly(api.RolloutGateFreezeHandler(rolloutStore))))
+	mux.Handle("POST /api/v1/rollout/gates/{id}/unfreeze", jwtAuthMiddleware(adminOnly(api.RolloutGateUnfreezeHandler(rolloutStore))))
+	mux.Handle("PUT /api/v1/rollout/groups/{id}/policy", jwtAuthMiddleware(adminOnly(api.RolloutPolicyHandler(rolloutStore))))
+	mux.Handle("GET /api/v1/rollout/groups/{id}/dependencies", jwtAuthMiddleware(api.RolloutDependenciesHandler(rolloutStore)))
+	mux.Handle("POST /api/v1/rollout/groups/{id}/dependencies", jwtAuthMiddleware(adminOnly(api.RolloutDependencyAddHandler(rolloutStore))))
+	mux.Handle("DELETE /api/v1/rollout/groups/{id}/dependencies/{depId}", jwtAuthMiddleware(adminOnly(api.RolloutDependencyRemoveHandler(rolloutStore))))
 	// Scheduler tasks and history are read-only and visible to any authenticated
 	// user; execution (POST .../run) and configuration (GET/PUT .../config, which
 	// may contain secrets) stay admin-only.

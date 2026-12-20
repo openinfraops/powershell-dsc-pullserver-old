@@ -65,7 +65,7 @@ func TestRolloutOverviewHandler_ReadableByUser(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -108,7 +108,7 @@ func TestRolloutOverviewHandler_ExcludesQuarantine(t *testing.T) {
 	}
 
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -143,7 +143,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, userToken, `{"reason":"go"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(w, req)
+		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for user, got %d", w.Code)
@@ -154,7 +154,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, adminToken, `{"reason":""}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(w2, req)
+		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty reason, got %d (body=%s)", w2.Code, w2.Body.String())
@@ -165,7 +165,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, adminToken, `{"reason":"expedite"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(w3, req)
+		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w3, req)
 	}
 	if w3.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w3.Code, w3.Body.String())
@@ -193,7 +193,7 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url+"/freeze", adminToken, `{"reason":"rollback"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateFreezeHandler(w, req)
+		RolloutGateFreezeHandler(db.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 freeze, got %d (body=%s)", w.Code, w.Body.String())
@@ -207,7 +207,7 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url+"/unfreeze", adminToken, `{"reason":"resume"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateUnfreezeHandler(w2, req)
+		RolloutGateUnfreezeHandler(db.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 unfreeze, got %d (body=%s)", w2.Code, w2.Body.String())
@@ -230,7 +230,7 @@ func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/groups/"+itoa64(g1)+"/dependencies", adminToken, `{"depends_on_group_id":`+itoa64(g1)+`}`)
 		req.SetPathValue("id", itoa64(g1))
-		RolloutDependencyAddHandler(w, req)
+		RolloutDependencyAddHandler(db.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for self-dependency, got %d (body=%s)", w.Code, w.Body.String())
@@ -241,7 +241,7 @@ func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/groups/"+itoa64(g2)+"/dependencies", adminToken, `{"depends_on_group_id":`+itoa64(g1)+`}`)
 		req.SetPathValue("id", itoa64(g2))
-		RolloutDependencyAddHandler(w2, req)
+		RolloutDependencyAddHandler(db.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 add dependency, got %d (body=%s)", w2.Code, w2.Body.String())

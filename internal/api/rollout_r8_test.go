@@ -28,7 +28,7 @@ func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 
 	// Non-admin: counts + state present, sensitive fields blank.
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -72,7 +72,7 @@ func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 
 	// Admin: sensitive fields unchanged.
 	w2 := httptest.NewRecorder()
-	RolloutOverviewHandler(w2, rolloutReq(t, http.MethodGet, "/api/v1/rollout", adminToken, ""))
+	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w2, rolloutReq(t, http.MethodGet, "/api/v1/rollout", adminToken, ""))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w2.Code, w2.Body.String())
 	}
@@ -124,7 +124,7 @@ func TestRolloutGateEventsHandler_R8NonAdminDropsActorDetails(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodGet, url, userToken, "")
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateEventsHandler(w, req)
+		RolloutGateEventsHandler(db.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
@@ -152,7 +152,7 @@ func TestRolloutGateEventsHandler_R8NonAdminDropsActorDetails(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodGet, url, adminToken, "")
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateEventsHandler(w2, req)
+		RolloutGateEventsHandler(db.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w2.Code, w2.Body.String())
