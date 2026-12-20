@@ -12,7 +12,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // errorGroupResponse is the JSON payload for a single error group, enriched with
@@ -48,7 +48,7 @@ func timePtr(t time.Time, ok bool) *time.Time {
 	return &t
 }
 
-func toErrorGroupResponse(g db.ErrorGroup, det *db.DetectionResult) errorGroupResponse {
+func toErrorGroupResponse(g store.ErrorGroup, det *store.DetectionResult) errorGroupResponse {
 	r := errorGroupResponse{
 		Fingerprint:        g.Fingerprint,
 		Category:           g.Category,
@@ -79,8 +79,8 @@ func toErrorGroupResponse(g db.ErrorGroup, det *db.DetectionResult) errorGroupRe
 
 // errorDetectionParams computes the detection tuning knobs from configuration,
 // applying the documented defaults.
-func errorDetectionParams() db.ErrorDetectionParams {
-	p := db.ErrorDetectionParams{
+func errorDetectionParams() store.ErrorDetectionParams {
+	p := store.ErrorDetectionParams{
 		Now:              time.Now().UTC(),
 		SpikeMinNodes:    5,
 		SpikePercent:     10,
@@ -131,21 +131,21 @@ func ErrorGroupsListHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		groups, err := db.ListErrorGroups(database, f)
+		groups, err := store.ListErrorGroups(database, f)
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupsListHandler: DB query error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
-		total, err := db.CountErrorGroups(database, f)
+		total, err := store.CountErrorGroups(database, f)
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupsListHandler: DB count error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
 
-		detMap := map[string]*db.DetectionResult{}
-		if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
+		detMap := map[string]*store.DetectionResult{}
+		if detections, derr := store.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
 			for i := range detections {
 				d := detections[i]
 				detMap[d.Fingerprint] = &d
@@ -173,7 +173,7 @@ func ErrorGroupGetHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		fingerprint := r.PathValue("fingerprint")
 		database := dbConn
-		g, err := db.GetErrorGroup(database, fingerprint)
+		g, err := store.GetErrorGroup(database, fingerprint)
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupGetHandler: DB query error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -183,8 +183,8 @@ func ErrorGroupGetHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "Not found", http.StatusNotFound)
 			return
 		}
-		var det *db.DetectionResult
-		if detections, derr := db.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
+		var det *store.DetectionResult
+		if detections, derr := store.ComputeGroupDetection(database, errorDetectionParams()); derr == nil {
 			for i := range detections {
 				if detections[i].Fingerprint == fingerprint {
 					d := detections[i]
@@ -205,7 +205,7 @@ func ErrorGroupNodesHandler(dbConn *sql.DB) http.HandlerFunc {
 		database := dbConn
 		offset := parseIntDefault(r.URL.Query().Get("offset"), 0)
 		limit := parseIntDefault(r.URL.Query().Get("limit"), 100)
-		occ, err := db.ListErrorGroupNodes(database, fingerprint, offset, limit)
+		occ, err := store.ListErrorGroupNodes(database, fingerprint, offset, limit)
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupNodesHandler: DB query error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -246,7 +246,7 @@ func ErrorGroupUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		rows, err := db.UpdateErrorGroupStatus(database, fingerprint, req.Status, currentUserEmail(r, database), req.Note, time.Now())
+		rows, err := store.UpdateErrorGroupStatus(database, fingerprint, req.Status, currentUserEmail(r, database), req.Note, time.Now())
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupUpdateHandler: DB update error: " + err.Error())
 			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
@@ -257,7 +257,7 @@ func ErrorGroupUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		action := "error_group." + req.Status
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" to "+req.Status, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -281,7 +281,7 @@ func ErrorGroupArchiveHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		rows, err := db.UpdateErrorGroupArchived(database, fingerprint, req.Archived, currentUserEmail(r, database), time.Now())
+		rows, err := store.UpdateErrorGroupArchived(database, fingerprint, req.Archived, currentUserEmail(r, database), time.Now())
 		if err != nil {
 			logs.WriteLogFile("ErrorGroupArchiveHandler: DB update error: " + err.Error())
 			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
@@ -295,7 +295,7 @@ func ErrorGroupArchiveHandler(dbConn *sql.DB) http.HandlerFunc {
 		if !req.Archived {
 			action = "error_group.unarchive"
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database), action, "error_groups", "Set error group "+fingerprint+" archived="+strconv.FormatBool(req.Archived), auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -338,8 +338,8 @@ func currentUserEmail(r *http.Request, database *sql.DB) string {
 }
 
 // parseErrorGroupFilter builds an ErrorGroupFilter from query parameters.
-func parseErrorGroupFilter(r *http.Request) (db.ErrorGroupFilter, error) {
-	f := db.ErrorGroupFilter{
+func parseErrorGroupFilter(r *http.Request) (store.ErrorGroupFilter, error) {
+	f := store.ErrorGroupFilter{
 		Status:   r.URL.Query().Get("status"),
 		Category: r.URL.Query().Get("category"),
 	}

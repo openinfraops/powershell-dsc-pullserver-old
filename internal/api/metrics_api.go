@@ -18,7 +18,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // MetricsHandler returns the GET /metrics endpoint (Prometheus text format).
@@ -81,10 +81,10 @@ func validMetricsToken(r *http.Request, expected string, dbConn *sql.DB) bool {
 
 	// 2. Fall back to a valid user API token, so the same {TOKEN_API} used for
 	//    /api/v1/* can also scrape /metrics.
-	if userId, err := internaldb.CheckAPIToken(dbConn, provided); err == nil && userId > 0 {
+	if userId, err := store.CheckAPIToken(dbConn, provided); err == nil && userId > 0 {
 		// The owning user must still be active: disabling a user revokes API
 		// token access used to scrape metrics too (GHSA-5x62).
-		if internaldb.IsUserActiveByID(dbConn, userId) {
+		if store.IsUserActiveByID(dbConn, userId) {
 			return true
 		}
 	}
@@ -99,11 +99,11 @@ type metricsData struct {
 	totalNodes             int
 	states                 map[string]int
 	stalestAge             int64
-	tasks                  []internaldb.SchedulerTaskInfo
+	tasks                  []store.SchedulerTaskInfo
 	rebootPending          int
 	rebootLoop             int
-	rc                     internaldb.ReleaseCheckState
-	rolloutMetrics         internaldb.RolloutMetrics
+	rc                     store.ReleaseCheckState
+	rolloutMetrics         store.RolloutMetrics
 	errorGroupsByStatus    map[string]int
 	errorGroupsNewByStatus map[string]int
 	openGroupsByCategory   map[string]int
@@ -117,42 +117,42 @@ func gatherMetricsData(dbConn *sql.DB) (metricsData, bool) {
 	d := metricsData{}
 	dbUp := true
 
-	if n, err := internaldb.CountAgents(dbConn); err == nil {
+	if n, err := store.CountAgents(dbConn); err == nil {
 		d.totalNodes = n
 	} else {
 		dbUp = false
 	}
-	if st, err := internaldb.AgentsByState(dbConn); err == nil {
+	if st, err := store.AgentsByState(dbConn); err == nil {
 		d.states = st
 	} else {
 		dbUp = false
 	}
-	if age, err := internaldb.StalestLastReportAge(dbConn, time.Now()); err == nil {
+	if age, err := store.StalestLastReportAge(dbConn, time.Now()); err == nil {
 		d.stalestAge = age
 	} else {
 		dbUp = false
 	}
-	if t, err := internaldb.ListSchedulerTasks(dbConn); err == nil {
+	if t, err := store.ListSchedulerTasks(dbConn); err == nil {
 		d.tasks = t
 	} else {
 		dbUp = false
 	}
-	if n, err := internaldb.CountRebootPending(dbConn); err == nil {
+	if n, err := store.CountRebootPending(dbConn); err == nil {
 		d.rebootPending = n
 	} else {
 		dbUp = false
 	}
-	if n, err := internaldb.CountRebootLoop(dbConn); err == nil {
+	if n, err := store.CountRebootLoop(dbConn); err == nil {
 		d.rebootLoop = n
 	} else {
 		dbUp = false
 	}
-	rc, rcErr := internaldb.GetReleaseCheckState(dbConn)
+	rc, rcErr := store.GetReleaseCheckState(dbConn)
 	if rcErr != nil {
 		dbUp = false
 	}
 	d.rc = rc
-	rolloutMetrics, rmErr := internaldb.GatherRolloutMetrics(dbConn)
+	rolloutMetrics, rmErr := store.GatherRolloutMetrics(dbConn)
 	if rmErr != nil {
 		dbUp = false
 	}
@@ -168,9 +168,9 @@ func gatherMetricsData(dbConn *sql.DB) (metricsData, bool) {
 	// lets a Zabbix trigger subtract the noise without hitting an unsupported
 	// item. The label value "unknown" mirrors DefaultErrorCategory.
 	d.openGroupsByCategory = map[string]int{"unknown": 0}
-	statuses := []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved}
+	statuses := []string{store.ErrorGroupStatusOpen, store.ErrorGroupStatusKnown, store.ErrorGroupStatusResolved}
 	for _, st := range statuses {
-		if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st}); err == nil {
+		if n, err := store.CountErrorGroups(dbConn, store.ErrorGroupFilter{Status: st}); err == nil {
 			d.errorGroupsByStatus[st] = n
 		} else {
 			dbUp = false
@@ -178,13 +178,13 @@ func gatherMetricsData(dbConn *sql.DB) (metricsData, bool) {
 	}
 	since := time.Now().UTC().Add(-24 * time.Hour)
 	for _, st := range statuses {
-		if n, err := internaldb.CountErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: st, Since: since}); err == nil {
+		if n, err := store.CountErrorGroups(dbConn, store.ErrorGroupFilter{Status: st, Since: since}); err == nil {
 			d.errorGroupsNewByStatus[st] = n
 		} else {
 			dbUp = false
 		}
 	}
-	if groups, err := internaldb.ListErrorGroups(dbConn, internaldb.ErrorGroupFilter{Status: internaldb.ErrorGroupStatusOpen}); err == nil {
+	if groups, err := store.ListErrorGroups(dbConn, store.ErrorGroupFilter{Status: store.ErrorGroupStatusOpen}); err == nil {
 		for _, g := range groups {
 			cat := strings.TrimSpace(g.Category)
 			if cat == "" {
@@ -282,12 +282,12 @@ func writeDBMetrics(b *strings.Builder, d metricsData) {
 
 	// Error group metrics.
 	writeMetricHeader(b, "dsc_error_groups", "Number of distinct error groups by status.", "gauge")
-	for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
+	for _, st := range []string{store.ErrorGroupStatusOpen, store.ErrorGroupStatusKnown, store.ErrorGroupStatusResolved} {
 		writeSample(b, "dsc_error_groups", "status="+promEscape(st), float64(d.errorGroupsByStatus[st]))
 	}
 
 	writeMetricHeader(b, "dsc_error_groups_new_24h", "Number of error groups first seen in the last 24 hours, by status.", "gauge")
-	for _, st := range []string{internaldb.ErrorGroupStatusOpen, internaldb.ErrorGroupStatusKnown, internaldb.ErrorGroupStatusResolved} {
+	for _, st := range []string{store.ErrorGroupStatusOpen, store.ErrorGroupStatusKnown, store.ErrorGroupStatusResolved} {
 		writeSample(b, "dsc_error_groups_new_24h", "status="+promEscape(st), float64(d.errorGroupsNewByStatus[st]))
 	}
 

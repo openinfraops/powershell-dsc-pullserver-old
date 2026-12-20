@@ -11,7 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -38,7 +38,7 @@ func tagOverlapResponse(w http.ResponseWriter, matched []schema.ResolvedGroup) {
 // node's tags match the rules of at most one ring, or the caller confirmed the
 // overlap (confirm). When it returns false it has already written a 409.
 func assertTagOverlapAllowed(w http.ResponseWriter, database *sql.DB, nodeName string, tags map[string][]string, confirm bool) bool {
-	matched, err := db.MatchingGroups(database, nodeName, tags)
+	matched, err := store.MatchingGroups(database, nodeName, tags)
 	if err != nil {
 		logs.WriteLogFile("assertTagOverlapAllowed: DB query error: " + err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -72,7 +72,7 @@ func tagOverlapResponseBulk(w http.ResponseWriter, agents []string, key, value s
 // the caller confirmed (confirm). When it returns false it has already written a
 // 409.
 func assertTagOverlapForAgent(w http.ResponseWriter, database *sql.DB, agentID, key, value string, confirm bool) bool {
-	matched, err := db.MatchingGroupsAfterTagAdd(database, agentID, key, value)
+	matched, err := store.MatchingGroupsAfterTagAdd(database, agentID, key, value)
 	if err != nil {
 		logs.WriteLogFile("assertTagOverlapForAgent: DB query error: " + err.Error())
 		http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -91,7 +91,7 @@ func assertTagOverlapForAgent(w http.ResponseWriter, database *sql.DB, agentID, 
 // auditTagOverlapConfirm writes the SEC2/F31 confirmation audit when an admin
 // deliberately accepted a tag overlap.
 func auditTagOverlapConfirm(r *http.Request, database *sql.DB, agentID, key, value string) {
-	_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+	_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 		"tag.overlap.confirm", "agent",
 		fmt.Sprintf("Admin confirmed an overlapping tag %s=%s on agent %s", key, value, agentID),
 		auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
@@ -124,7 +124,7 @@ func listActiveAgentIDs(database *sql.DB) ([]string, error) {
 func snapshotResolvedGroups(database *sql.DB, ids []string) map[string]*schema.ResolvedGroup {
 	out := make(map[string]*schema.ResolvedGroup, len(ids))
 	for _, id := range ids {
-		g, _ := db.ResolveAgentGroup(database, id)
+		g, _ := store.ResolveAgentGroup(database, id)
 		out[id] = g
 	}
 	return out
@@ -196,7 +196,7 @@ func applyGroupChangeWithMovePreview(w http.ResponseWriter, r *http.Request, dat
 		return false
 	}
 	if left > 0 {
-		_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			action, "group",
 			fmt.Sprintf("%s: %d node(s) left a ring, %d entered one", detail, left, entered),
 			strconv.FormatInt(int64(left), 10), strconv.FormatInt(int64(entered), 10), auth.ClientIP(r, config.Current.WebUI.TrustedProxies))

@@ -8,7 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // SAMLConfigAPIHandler handles GET and PUT for SAML config
@@ -102,7 +102,7 @@ func SAMLConfigAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			// Audit the SAML config modification (opens a temporary DB connection)
 			driverName := config.Current.Database.Driver
 			user := currentUserEmail(r, dbConn)
-			_ = internaldb.InsertAudit(dbConn, driverName, user, "update", "saml_config", "Updated SAML configuration", "")
+			_ = store.InsertAudit(dbConn, driverName, user, "update", "saml_config", "Updated SAML configuration", "")
 
 			w.WriteHeader(http.StatusNoContent)
 		default:

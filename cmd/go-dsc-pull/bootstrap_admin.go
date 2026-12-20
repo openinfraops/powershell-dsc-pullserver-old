@@ -11,7 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -84,8 +84,8 @@ func runInitBootstrapAdmin() int {
 		}
 	}
 
-	db.InitDB(dbCfg)
-	database, err := db.OpenDB(dbCfg)
+	store.InitDB(dbCfg)
+	database, err := store.OpenDB(dbCfg)
 	if err != nil {
 		fmt.Printf("Error: failed to open the database: %v\n", err)
 		return 1

@@ -18,7 +18,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // clientCertThumbprint returns the SHA-1 thumbprint (lowercase hex) of the first
@@ -241,5 +241,5 @@ func notifySoftDeletedAgentContact(dbConn *sql.DB, agentId string) error {
 		driver = config.Current.Database.Driver
 	}
 	details := fmt.Sprintf("soft-deleted agent attempted communication: agent_id=%s", agentId)
-	return db.InsertOrBumpSecurityNotification(dbConn, driver, "agent.deleted.communication", agentId, "", "medium", details, time.Now().UTC())
+	return store.InsertOrBumpSecurityNotification(dbConn, driver, "agent.deleted.communication", agentId, "", "medium", details, time.Now().UTC())
 }

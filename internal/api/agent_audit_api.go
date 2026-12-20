@@ -5,7 +5,7 @@ import (
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentAuditEntry is the JSON representation of an audit entry returned by
@@ -31,8 +31,8 @@ const maxAgentAuditEntries = 100
 // Restricted to admins (audit is sensitive information): the route is
 // wrapped by adminOnly and auth.IsAdmin is also checked here. Entries
 // are looked up by the node id, which appears in the audit message of the
-// actions that concern it (preenroll, tag.set, tag.delete, trash, restore...).
-func AgentAuditListHandler(s *db.AuditStore) http.HandlerFunc {
+// actions that concern it (preenroll, tag.set, tag.delete, trash, restore..).
+func AgentAuditListHandler(s *store.AuditStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		agentId := r.PathValue("id")
 		if !auth.IsAdmin(r, s.DB()) {

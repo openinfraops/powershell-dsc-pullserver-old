@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -88,7 +88,7 @@ func TestCertificateRotationHandler_ForceFlagAcceptsWhenDisabled(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201 when force-flagged even if disabled, got %d (body: %s)", rec.Code, rec.Body.String())

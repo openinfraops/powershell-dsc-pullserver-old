@@ -9,7 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // bulkAgentReq is the common body of bulk operations on nodes.
@@ -67,7 +67,7 @@ func writeBulkResult(w http.ResponseWriter, processed, failed int, errs []string
 // registration (OPT6/F24).
 //
 //	POST /api/v1/agents/bulk/recompile  {"agent_ids": ["..."]}
-func BulkAgentsRecompileHandler(s *db.NodeStore) http.HandlerFunc {
+func BulkAgentsRecompileHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -102,7 +102,7 @@ func BulkAgentsRecompileHandler(s *db.NodeStore) http.HandlerFunc {
 // BulkAgentsTrashHandler moves several nodes to trash (soft delete).
 //
 //	POST /api/v1/agents/bulk/trash  {"agent_ids": ["..."]}
-func BulkAgentsTrashHandler(s *db.NodeStore) http.HandlerFunc {
+func BulkAgentsTrashHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -129,7 +129,7 @@ func BulkAgentsTrashHandler(s *db.NodeStore) http.HandlerFunc {
 				errs = append(errs, id+": "+err.Error())
 				continue
 			}
-			_ = db.InsertAudit(s.DB(), driver, deletedBy, "trash", "agent", "Moved agent to trash: "+id, "")
+			_ = store.InsertAudit(s.DB(), driver, deletedBy, "trash", "agent", "Moved agent to trash: "+id, "")
 			processed++
 		}
 		writeBulkResult(w, processed, failed, errs)
@@ -139,7 +139,7 @@ func BulkAgentsTrashHandler(s *db.NodeStore) http.HandlerFunc {
 // BulkAgentsRestoreHandler brings several nodes out of the trash.
 //
 //	POST /api/v1/agents/bulk/restore  {"agent_ids": ["..."]}
-func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
+func BulkAgentsRestoreHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -170,7 +170,7 @@ func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
 			_ = s.MarkAgentNeedsRecompile(id)
 			nodeName, _, _ := s.NodeName(id)
 			TriggerNodeRecompileAsync(s.DB(), id, nodeName)
-			_ = db.InsertAudit(s.DB(), driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
+			_ = store.InsertAudit(s.DB(), driver, deletedBy, "restore", "agent", "Restored agent from trash: "+id, "")
 			processed++
 		}
 		writeBulkResult(w, processed, failed, errs)
@@ -180,7 +180,7 @@ func BulkAgentsRestoreHandler(s *db.NodeStore) http.HandlerFunc {
 // BulkAgentsTagsHandler applies a key/value tag to several nodes.
 //
 //	PUT /api/v1/agents/bulk/tags  {"agent_ids": ["..."], "key": "env", "value": "prod"}
-func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
+func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPut {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -243,12 +243,12 @@ func BulkAgentsTagsHandler(s *db.TagStore) http.HandlerFunc {
 			triggerNodeRecompilesAsync(s.DB(), released)
 		}
 		if processed > 0 {
-			_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
+			_ = store.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
 				"tag.set", "agent",
 				fmt.Sprintf("Bulk set tag %s=%s on %d agent(s): %s", req.Key, req.Value, processed, strings.Join(changes, ", ")),
 				auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 			if req.ConfirmOverlap && len(overlapping) > 0 {
-				_ = db.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
+				_ = store.InsertAudit(s.DB(), driver, currentUserEmail(r, s.DB()),
 					"tag.overlap.confirm", "agent",
 					fmt.Sprintf("Admin confirmed an overlapping bulk tag %s=%s on %d agent(s)", req.Key, req.Value, len(overlapping)),
 					auth.ClientIP(r, config.Current.WebUI.TrustedProxies))

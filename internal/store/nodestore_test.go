@@ -1,9 +1,9 @@
-package db_test
+package store_test
 
 import (
 	"testing"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -14,7 +14,7 @@ const testAgentID = "09b8df8d-2a1e-11ee-84b4-005056b8d6be"
 // carries an empty value (COALESCE), and the forced-renewal flag is cleared.
 func TestNodeStore_RotateCertificate(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
-	s := db.NewNodeStore(database, "sqlite")
+	s := store.NewNodeStore(database, "sqlite")
 
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, certificate_thumbprint, certificate_public_key, certificate_key_algorithm, force_cert_rotation) VALUES (?, ?, ?, ?, ?, 1)`,
 		testAgentID, "NODE", "OLD-THUMB", "OLD-KEY", "OLD-ALGO"); err != nil {
@@ -63,7 +63,7 @@ func TestNodeStore_RotateCertificate(t *testing.T) {
 // recent one, and both report sql.ErrNoRows when none match.
 func TestNodeStore_GetReportAndLatestReport(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
-	s := db.NewNodeStore(database, "sqlite")
+	s := store.NewNodeStore(database, "sqlite")
 	if _, err := database.Exec(`CREATE TABLE reports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		agent_id TEXT,
@@ -96,7 +96,7 @@ func TestNodeStore_GetReportAndLatestReport(t *testing.T) {
 // the agent row, and both report sql.ErrNoRows/empty on a missing agent.
 func TestNodeStore_AgentConfigNamesAndGetAgentByID(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
-	s := db.NewNodeStore(database, "sqlite")
+	s := store.NewNodeStore(database, "sqlite")
 	if _, err := database.Exec(`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`); err != nil {
 		t.Fatalf("create agent_configurations: %v", err)
 	}
@@ -126,7 +126,7 @@ func TestNodeStore_AgentConfigNamesAndGetAgentByID(t *testing.T) {
 // and a zero force, without a spurious error.
 func TestNodeStore_EmptyAgentReads(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
-	s := db.NewNodeStore(database, "sqlite")
+	s := store.NewNodeStore(database, "sqlite")
 
 	if _, found, err := s.NodeThumbprint("00000000-0000-0000-0000-000000000000"); err != nil || found {
 		t.Fatalf("NodeThumbprint on missing row: found=%v err=%v", found, err)

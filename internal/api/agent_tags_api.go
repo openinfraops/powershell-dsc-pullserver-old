@@ -9,7 +9,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentTagsListHandler lists all key/value tags of an agent. The store is
@@ -17,7 +17,7 @@ import (
 // and runs no SQL of its own.
 //
 //	GET /api/v1/agents/{id}/tags
-func AgentTagsListHandler(s *db.TagStore) http.HandlerFunc {
+func AgentTagsListHandler(s *store.TagStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		agentId := r.PathValue("id")
 		tags, err := s.GetAgentTags(agentId)
@@ -35,7 +35,7 @@ func AgentTagsListHandler(s *db.TagStore) http.HandlerFunc {
 // injected at route registration (OPT6/F24).
 //
 //	PUT /api/v1/agents/{id}/tags
-func AgentTagsSetHandler(s *db.TagStore) http.HandlerFunc {
+func AgentTagsSetHandler(s *store.TagStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		agentId := r.PathValue("id")
 		database := s.DB()
@@ -77,7 +77,7 @@ func AgentTagsSetHandler(s *db.TagStore) http.HandlerFunc {
 		// F1 — every tag writer applies the same effects: refresh membership, mark
 		// the config stale, and recompile a node that just left quarantine.
 		applyTagChangeEffects(s, agentId, beforeQuarantined)
-		_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"tag.set", "agent",
 			fmt.Sprintf("Set tag %s=%s on agent %s (previous: %s)", req.Key, req.Value, agentId, prev),
 			prev, req.Value, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
@@ -93,7 +93,7 @@ func AgentTagsSetHandler(s *db.TagStore) http.HandlerFunc {
 // store is injected at route registration (OPT6/F24).
 //
 //	DELETE /api/v1/agents/{id}/tags
-func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
+func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		agentId := r.PathValue("id")
 		database := s.DB()
@@ -135,7 +135,7 @@ func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).
 			applyTagChangeEffects(s, agentId, beforeQuarantined)
-			_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
+			_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 				"tag.delete", "agent",
 				fmt.Sprintf("Delete tag %s=%s on agent %s (previous: %s)", key, value, agentId, prev),
 				prev, "(removed)", auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
@@ -151,7 +151,7 @@ func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).
 			applyTagChangeEffects(s, agentId, beforeQuarantined)
-			_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
+			_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 				"tag.delete", "agent",
 				fmt.Sprintf("Delete all tags on agent %s (previous: %s)", agentId, prev),
 				prev, "(removed)", auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
@@ -165,7 +165,7 @@ func AgentTagsDeleteHandler(s *db.TagStore) http.HandlerFunc {
 // marks its configuration stale. It is the shared core of applyTagChangeEffects,
 // split out so the bulk path can refresh and then batch the recompile step
 // instead of firing one compile per released node (F1).
-func refreshAgentAfterTagWrite(s *db.TagStore, agentID string) {
+func refreshAgentAfterTagWrite(s *store.TagStore, agentID string) {
 	_ = s.RefreshAgentMembershipCache(agentID)
 	_ = s.MarkAgentNeedsRecompile(agentID)
 }
@@ -175,7 +175,7 @@ func refreshAgentAfterTagWrite(s *db.TagStore, agentID string) {
 // compile a node that has just left quarantine (F1). Every tag writer must call
 // it so no path can forget the effects (the bulk path previously skipped the
 // refresh and the release, leaving a node stuck in quarantine / never compiled).
-func applyTagChangeEffects(s *db.TagStore, agentID string, wasQuarantined bool) {
+func applyTagChangeEffects(s *store.TagStore, agentID string, wasQuarantined bool) {
 	refreshAgentAfterTagWrite(s, agentID)
 	releaseNodeAfterTagChange(s, agentID, wasQuarantined)
 }
@@ -188,7 +188,7 @@ func applyTagChangeEffects(s *db.TagStore, agentID string, wasQuarantined bool) 
 // the force path (groups_api.go) and the group-rule paths already do. If the node
 // is still quarantined afterwards (e.g. delete-all removed its last tag) nothing
 // is compiled: it is not served.
-func releaseNodeAfterTagChange(s *db.TagStore, agentId string, wasQuarantined bool) {
+func releaseNodeAfterTagChange(s *store.TagStore, agentId string, wasQuarantined bool) {
 	if !wasQuarantined {
 		return
 	}

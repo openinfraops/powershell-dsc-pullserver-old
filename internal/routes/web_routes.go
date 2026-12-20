@@ -13,7 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/middleware"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/staticassets"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 )
 
@@ -69,11 +69,11 @@ type webRouteCtx struct {
 	webFS             fs.FS
 	adminOnly         func(http.Handler) http.Handler
 	renderDenied      func(http.ResponseWriter, *http.Request)
-	nodeStore         *db.NodeStore
-	tagStore          *db.TagStore
-	groupStore        *db.GroupStore
-	rolloutStore      *db.RolloutStore
-	auditStore        *db.AuditStore
+	nodeStore         *store.NodeStore
+	tagStore          *store.TagStore
+	groupStore        *store.GroupStore
+	rolloutStore      *store.RolloutStore
+	auditStore        *store.AuditStore
 	webStatic         http.Handler
 }
 
@@ -382,11 +382,11 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	if config.Current != nil {
 		driver = config.Current.Database.Driver
 	}
-	nodeStore := db.NewNodeStore(dbConn, driver)
-	tagStore := db.NewTagStore(dbConn, driver)
-	groupStore := db.NewGroupStore(dbConn, driver)
-	rolloutStore := db.NewRolloutStore(dbConn, driver)
-	auditStore := db.NewAuditStore(dbConn, driver)
+	nodeStore := store.NewNodeStore(dbConn, driver)
+	tagStore := store.NewTagStore(dbConn, driver)
+	groupStore := store.NewGroupStore(dbConn, driver)
+	rolloutStore := store.NewRolloutStore(dbConn, driver)
+	auditStore := store.NewAuditStore(dbConn, driver)
 
 	// Handler for the admin audit page. Admin-only middleware for user
 	// management: the user is already authenticated (jwtAuthMiddleware runs

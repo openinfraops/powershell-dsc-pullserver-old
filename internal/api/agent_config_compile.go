@@ -8,21 +8,21 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // compileNodeConfig compiles a node's configuration from the configuration
 // repository and assigns the generated MOFs to the agent. Returns nil if
 // compilation is not enabled or the repository is incomplete (nothing to do).
 func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
-	repoSettings, err := db.GetConfigurationRepoSettings(database)
+	repoSettings, err := store.GetConfigurationRepoSettings(database)
 	if err != nil || !repoSettings.CompileOnNodeRegistration {
 		return nil
 	}
 	if strings.TrimSpace(repoSettings.URL) == "" || strings.TrimSpace(repoSettings.Directory) == "" || strings.TrimSpace(repoSettings.CompilerScript) == "" {
 		return nil
 	}
-	nodeTags, _ := db.GetLegacyCompilationTags(database, agentId)
+	nodeTags, _ := store.GetLegacyCompilationTags(database, agentId)
 	if nodeTags == nil {
 		nodeTags = map[string][]string{}
 	}
@@ -54,14 +54,14 @@ func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
 	// Node's CURRENT certificate (DER base64) used to encrypt the MOF
 	// credentials. Empty if unavailable/stale (the compiler will then inject
 	// no encrypted value, without breaking the compilation).
-	certDER, _ := db.GetAgentCurrentCertificateDER(database, agentId)
+	certDER, _ := store.GetAgentCurrentCertificateDER(database, agentId)
 	_, compileErr := service.RunConfigurationRepoSyncForNodeContext(repoConfig, configNames, nodeName, nodeTags, certDER, func(compiled []service.CompiledConfiguration) (int, error) {
 		assignments := make(map[string]string, len(compiled)+1)
 		assignments[strings.ToLower(strings.TrimSpace(nodeName))] = agentId
 		for _, configuration := range compiled {
 			assignments[strings.ToLower(strings.TrimSpace(configuration.Name))] = agentId
 		}
-		return db.ImportCompiledConfigurationsAndAssign(database, compiled, assignments)
+		return store.ImportCompiledConfigurationsAndAssign(database, compiled, assignments)
 	})
 	return compileErr
 }

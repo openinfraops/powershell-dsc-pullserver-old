@@ -1,9 +1,9 @@
-package db_test
+package store_test
 
 import (
 	"testing"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -23,7 +23,7 @@ func TestTagStore_SetDeleteAndListTags(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name) VALUES (?, ?)`, testAgentID, "NODE"); err != nil {
 		t.Fatalf("seed agent: %v", err)
 	}
-	s := db.NewTagStore(database, "sqlite")
+	s := store.NewTagStore(database, "sqlite")
 
 	if err := s.SetAgentTag(testAgentID, "environment", "prod"); err != nil {
 		t.Fatalf("SetAgentTag: %v", err)
@@ -72,7 +72,7 @@ func TestTagStore_MarkAgentNeedsRecompileAndNodeName(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name) VALUES (?, ?)`, testAgentID, "NODE"); err != nil {
 		t.Fatalf("seed agent: %v", err)
 	}
-	s := db.NewTagStore(database, "sqlite")
+	s := store.NewTagStore(database, "sqlite")
 
 	if err := s.MarkAgentNeedsRecompile(testAgentID); err != nil {
 		t.Fatalf("MarkAgentNeedsRecompile: %v", err)

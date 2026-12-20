@@ -6,7 +6,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // samlSubjectFormatClaim is the binding format recorded when the federated
@@ -32,7 +32,7 @@ func RunListSamlMigratable() int {
 	}
 	defer dbConn.Close()
 
-	accounts, err := db.ListMigratableSamlAccounts(dbConn)
+	accounts, err := store.ListMigratableSamlAccounts(dbConn)
 	if err != nil {
 		fmt.Printf("Error: failed to list migratable SAML accounts: %v\n", err)
 		return 1
@@ -93,16 +93,16 @@ func RunMigrateSamlAccount() int {
 	}
 
 	// Load the migration-eligible account (fail closed if local / already bound).
-	var account db.MigratableSamlAccount
+	var account store.MigratableSamlAccount
 	if email != "" {
-		account, err = db.GetMigratableSamlAccountByEmail(dbConn, email)
+		account, err = store.GetMigratableSamlAccountByEmail(dbConn, email)
 	} else {
 		var id int64
 		if _, perr := fmt.Sscanf(idStr, "%d", &id); perr != nil || id <= 0 {
 			fmt.Printf("Error: invalid --id %q.\n", idStr)
 			return 1
 		}
-		account, err = db.GetMigratableSamlAccountByID(dbConn, id)
+		account, err = store.GetMigratableSamlAccountByID(dbConn, id)
 	}
 	if err == sql.ErrNoRows {
 		fmt.Println("Refusing to migrate: this account is NOT a SAML account pending migration (it may be a local account or already bound to a stable identity).")
@@ -143,7 +143,7 @@ func RunMigrateSamlAccount() int {
 	}
 
 	// Promote (fail closed: only applies to a still migration-eligible account).
-	if err := db.PromoteSamlBinding(dbConn, account.ID, issuer, subject, subjectFormat); err != nil {
+	if err := store.PromoteSamlBinding(dbConn, account.ID, issuer, subject, subjectFormat); err != nil {
 		if err == sql.ErrNoRows {
 			fmt.Println("Refusing to migrate: the account changed state (already bound to a stable identity or no longer a SAML account). Nothing was modified.")
 			return 1
@@ -153,7 +153,7 @@ func RunMigrateSamlAccount() int {
 	}
 
 	// Audit the administrator-reviewed migration action.
-	_ = db.InsertAudit(dbConn, appCfg.Database.Driver, account.Email, "saml.migration.promoted", "user",
+	_ = store.InsertAudit(dbConn, appCfg.Database.Driver, account.Email, "saml.migration.promoted", "user",
 		"Admin promoted SAML account to immutable federated identity (issuer: "+issuer+")", "admin-cli")
 
 	fmt.Printf("Migrated SAML account %s (id=%d): bound to issuer=%q subject=%q (format=%q).\n",
@@ -175,6 +175,6 @@ func openCLIAppDB(appCfg *config.AppConfig) (*sql.DB, error) {
 		UseEncryption:          appCfg.Database.UseEncryption,
 		TrustServerCertificate: appCfg.Database.TrustServerCertificate,
 	}
-	db.InitDB(dbCfg)
-	return db.OpenDB(dbCfg)
+	store.InitDB(dbCfg)
+	return store.OpenDB(dbCfg)
 }

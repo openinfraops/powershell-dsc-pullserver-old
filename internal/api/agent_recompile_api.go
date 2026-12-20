@@ -6,14 +6,14 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentRecompileHandler triggers the recompilation of an agent's
 // configuration. Restricted to admins. The compilation runs in the background;
 // the agent's needs_recompile flag is reset to 0 when it succeeds. The store is
 // injected at route registration (OPT6/F24).
-func AgentRecompileHandler(s *db.NodeStore) http.HandlerFunc {
+func AgentRecompileHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)

@@ -14,7 +14,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // testCredKey returns the credential-encryption key used by these tests, so the
@@ -40,7 +40,7 @@ func schedulerConfigDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() {
 		database.Close()
-		db.SetShared(nil)
+		store.SetShared(nil)
 	})
 	testutil.MustExec(t, database, `CREATE TABLE configuration_repo_settings (
 		id INTEGER PRIMARY KEY CHECK (id = 1),
@@ -59,15 +59,15 @@ func schedulerConfigDB(t *testing.T) *sql.DB {
 	)`)
 	testutil.MustExec(t, database, `INSERT INTO configuration_repo_settings (id, repository_password) VALUES (1, ?)`, "orig-secret")
 
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldCfg := config.Current
 	t.Cleanup(func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldCfg
-		db.SetCredentialEncryptionKey(nil)
+		store.SetCredentialEncryptionKey(nil)
 	})
-	db.SetShared(database)
-	db.SetCredentialEncryptionKey(testCredKey(t))
+	store.SetShared(database)
+	store.SetCredentialEncryptionKey(testCredKey(t))
 	config.Current = &config.AppConfig{
 		Database:      config.DBConfig{Driver: "sqlite"},
 		DSCPullServer: config.HTTPConfig{},

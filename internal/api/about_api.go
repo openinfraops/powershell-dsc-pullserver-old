@@ -7,7 +7,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 type aboutResponse struct {
@@ -43,7 +43,7 @@ func AboutAPIHandler(db *sql.DB) http.HandlerFunc {
 		releaseCheckEnabled := config.Current != nil && config.Current.DSCPullServer.EnableReleaseCheck
 		response.ReleaseCheckEnabled = releaseCheckEnabled
 		if releaseCheckEnabled {
-			if storedState, storedErr := internaldb.GetReleaseCheckState(db); storedErr == nil {
+			if storedState, storedErr := store.GetReleaseCheckState(db); storedErr == nil {
 				response.LatestRelease = storedState.LatestRelease
 				response.LatestReleaseURL = storedState.LatestReleaseURL
 				response.UpdateAvailable = storedState.UpdateAvailable

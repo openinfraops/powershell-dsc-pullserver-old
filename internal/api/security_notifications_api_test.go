@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupSecurityNotifAPIDB creates a DB with the full production schema (via the
@@ -24,22 +24,22 @@ func TestSecurityNotificationsGeneratedFromAudit(t *testing.T) {
 	testutil.InjectShared(t, database, false)
 
 	// A sensitive audit action materializes an open security notification.
-	if err := internaldb.InsertAudit(database, "sqlite", "node:a1", "agent.overwrite", "agent",
+	if err := store.InsertAudit(database, "sqlite", "node:a1", "agent.overwrite", "agent",
 		"Identity overwrite for node_name=n1 agent_id=a1: certificate thumbprint changed A -> B (registration_type=renewal)", "10.0.0.1"); err != nil {
 		t.Fatalf("insert audit (overwrite): %v", err)
 	}
 	// A denied re-registration also surfaces a notification.
-	if err := internaldb.InsertAudit(database, "sqlite", "node:a2", "agent.reregistration", "agent",
+	if err := store.InsertAudit(database, "sqlite", "node:a2", "agent.reregistration", "agent",
 		"Reregistration policy for node_name=n2 agent_id=a2: mode=deny outcome=denied certificate_thumbprint A -> B", "10.0.0.2"); err != nil {
 		t.Fatalf("insert audit (rereg): %v", err)
 	}
 	// A benign audit action must NOT create a notification.
-	if err := internaldb.InsertAudit(database, "sqlite", "node:a3", "configuration.download", "configuration_model",
+	if err := store.InsertAudit(database, "sqlite", "node:a3", "configuration.download", "configuration_model",
 		"Configuration (MOF) downloaded", "10.0.0.3"); err != nil {
 		t.Fatalf("insert audit (download): %v", err)
 	}
 
-	got, err := internaldb.CountOpenSecurityNotifications(database)
+	got, err := store.CountOpenSecurityNotifications(database)
 	if err != nil {
 		t.Fatalf("count open: %v", err)
 	}
@@ -142,7 +142,7 @@ func TestSecurityNotificationListAndAcknowledge(t *testing.T) {
 		t.Fatalf("acknowledge expected 200, got %d (body: %s)", ackRec.Code, ackRec.Body.String())
 	}
 
-	got, err := internaldb.CountOpenSecurityNotifications(database)
+	got, err := store.CountOpenSecurityNotifications(database)
 	if err != nil {
 		t.Fatalf("count open after ack: %v", err)
 	}

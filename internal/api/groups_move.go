@@ -7,7 +7,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // groupLabel returns a human label for a resolved group, for audit/notification
@@ -29,10 +29,10 @@ func auditAgentGroupMove(database *sql.DB, agentID, actor, ip, trigger string, b
 	if beforeName == afterName {
 		return
 	}
-	_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, actor, "group.move", "agent",
+	_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, actor, "group.move", "agent",
 		fmt.Sprintf("Node %s group changed from %s to %s (trigger: %s)", agentID, beforeName, afterName, trigger),
 		beforeName, afterName, ip)
-	_ = db.InsertOrBumpSecurityNotification(database, config.Current.Database.Driver, "group.node.moved", agentID, actor, "medium",
+	_ = store.InsertOrBumpSecurityNotification(database, config.Current.Database.Driver, "group.node.moved", agentID, actor, "medium",
 		fmt.Sprintf("Node %s moved from group %s to %s (trigger: %s)", agentID, beforeName, afterName, trigger),
 		time.Now().UTC())
 	// A group change makes the node's configuration stale.
@@ -43,7 +43,7 @@ func auditAgentGroupMove(database *sql.DB, agentID, actor, ip, trigger string, b
 // raises the move audit/notification when it changed since before. It is called
 // after a mutation (e.g. a tag set/delete) that may re-classify the node.
 func detectAgentGroupMove(database *sql.DB, agentID, actor, ip, trigger string, before *schema.ResolvedGroup) {
-	after, err := db.ResolveAgentGroup(database, agentID)
+	after, err := store.ResolveAgentGroup(database, agentID)
 	if err != nil {
 		return
 	}

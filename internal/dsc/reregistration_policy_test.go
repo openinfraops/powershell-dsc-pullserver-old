@@ -18,7 +18,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -36,7 +36,7 @@ func setupReregDB(t *testing.T) *sql.DB {
 	// all pool connections see the same schema and data.
 	t.Cleanup(func() {
 		database.Close()
-		db.SetShared(nil)
+		store.SetShared(nil)
 	})
 
 	for _, stmt := range []string{
@@ -125,7 +125,7 @@ func setupReregDB(t *testing.T) *sql.DB {
 		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { config.Current = old })
-	db.SetShared(database)
+	store.SetShared(database)
 	return database
 }
 
@@ -748,7 +748,7 @@ func TestGetDscAction_PendingReregBlocksConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-1/GetDscAction", strings.NewReader(`{}`))
 	req.SetPathValue("node", "agent-1")
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-1")
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), w, req, "agent-1")
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 (configuration not served) for pending re-registration, got %d (body=%s)", w.Code, w.Body.String())

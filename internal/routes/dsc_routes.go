@@ -9,7 +9,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux.
@@ -22,7 +22,7 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 	if config.Current != nil {
 		driver = config.Current.Database.Driver
 	}
-	nodeStore := db.NewNodeStore(dbConn, driver)
+	nodeStore := store.NewNodeStore(dbConn, driver)
 
 	// Strict MS-DSCPM registration route: PUT only.
 	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler(dbConn))

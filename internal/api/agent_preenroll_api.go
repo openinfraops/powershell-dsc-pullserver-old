@@ -13,7 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ptr returns a pointer to a string (utility)
@@ -92,7 +92,7 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 			if tag.Key == "" || tag.Value == "" {
 				continue
 			}
-			if err := db.SetAgentTag(database, config.Current.Database.Driver, tempAgentId, tag.Key, tag.Value); err != nil {
+			if err := store.SetAgentTag(database, config.Current.Database.Driver, tempAgentId, tag.Key, tag.Value); err != nil {
 				_ = logs.WriteLogFile(fmt.Sprintf("ERROR [API][PRE-ENROLL] Error applying tag %s=%s: %v", tag.Key, tag.Value, err))
 			}
 		}
@@ -113,9 +113,9 @@ func PreEnrollAgentHandler(dbConn *sql.DB) http.HandlerFunc {
 		if len(tagSummary) > 0 {
 			details += " tags=[" + strings.Join(tagSummary, ", ") + "]"
 		}
-		_ = db.InsertAudit(database, driverName, actor, "preenroll", "agent", details, ip)
+		_ = store.InsertAudit(database, driverName, actor, "preenroll", "agent", details, ip)
 		if req.ConfirmOverlap {
-			_ = db.InsertAudit(database, driverName, actor, "tag.overlap.confirm", "agent",
+			_ = store.InsertAudit(database, driverName, actor, "tag.overlap.confirm", "agent",
 				fmt.Sprintf("Admin confirmed an overlapping pre-enrollment tag set for %s (%s)", tempAgentId, req.NodeName), ip)
 		}
 

@@ -10,7 +10,7 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // WebJWTAuthMiddleware protects the web routes by checking the 'token' (JWT) cookie
@@ -67,7 +67,7 @@ func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 				return
 			}
 			if sub, ok := claims["sub"].(string); ok {
-				if dbConn != nil && !db.IsUserActive(dbConn, sub) {
+				if dbConn != nil && !store.IsUserActive(dbConn, sub) {
 					http.Redirect(w, r, "/web/login", http.StatusFound)
 					return
 				}

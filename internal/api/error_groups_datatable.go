@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // errorGroupDTRow is the row returned to DataTable for the /web/errors page. It
@@ -125,18 +125,18 @@ func ErrorGroupsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 		// search, matching the other DataTables endpoints.
 		totalFilter := f
 		totalFilter.Search = ""
-		recordsTotal, err := db.CountErrorGroups(database, totalFilter)
+		recordsTotal, err := store.CountErrorGroups(database, totalFilter)
 		if err != nil {
 			http.Error(w, "DB count error", http.StatusInternalServerError)
 			return
 		}
-		recordsFiltered, err := db.CountErrorGroups(database, f)
+		recordsFiltered, err := store.CountErrorGroups(database, f)
 		if err != nil {
 			http.Error(w, "DB count error", http.StatusInternalServerError)
 			return
 		}
 
-		groups, err := db.ListErrorGroups(database, f)
+		groups, err := store.ListErrorGroups(database, f)
 		if err != nil {
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
@@ -144,12 +144,12 @@ func ErrorGroupsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		// Compute detection flags only for the rows on the current page (never a
 		// full-table scan on every page change).
-		detMap := map[string]*db.DetectionResult{}
+		detMap := map[string]*store.DetectionResult{}
 		fingerprints := make([]string, len(groups))
 		for i, g := range groups {
 			fingerprints[i] = g.Fingerprint
 		}
-		if detections, derr := db.ComputeGroupDetectionScoped(database, errorDetectionParams(), fingerprints); derr == nil {
+		if detections, derr := store.ComputeGroupDetectionScoped(database, errorDetectionParams(), fingerprints); derr == nil {
 			for i := range detections {
 				d := detections[i]
 				detMap[d.Fingerprint] = &d

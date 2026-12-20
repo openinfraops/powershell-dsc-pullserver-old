@@ -15,7 +15,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // parseCertTime interprets a certificate date in the format sent by the LCM.
@@ -149,7 +149,7 @@ func maybeSetCertificateRotationHeader(w http.ResponseWriter, dbConn *sql.DB, ag
 		slog.Info(msg)
 		return
 	}
-	settings, err := db.GetDscSettings(dbConn)
+	settings, err := store.GetDscSettings(dbConn)
 	if err != nil {
 		_ = logs.WriteLogFile(fmt.Sprintf("[CERTROTATION] Failed to load dsc_settings: %v", err))
 		return
@@ -209,7 +209,7 @@ func asObject(v interface{}, path ...string) map[string]interface{} {
 //
 // The store is injected at route registration (OPT6/F24): the handler holds no
 // sql.DB handle and runs no SQL of its own.
-func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
+func CertificateRotationHandler(s *store.NodeStore, w http.ResponseWriter, r *http.Request) {
 	rawId := r.PathValue("node")
 	agentId := utils.ExtractAgentId(rawId)
 	if agentId == "" {
@@ -260,7 +260,7 @@ func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.
 	if !found {
 		force = 0
 	}
-	settings, err := db.GetDscSettings(database)
+	settings, err := store.GetDscSettings(database)
 	rotationAllowed := (err == nil && settings.CertificateRotationEnabled) || force == 1
 	if !rotationAllowed {
 		// Un-solicited rotation: the server only accepts a CertificateRotation it
@@ -352,7 +352,7 @@ func CertificateRotationHandler(s *db.NodeStore, w http.ResponseWriter, r *http.
 	// failure to write the audit never breaks the already-completed rotation.
 	driver := config.Current.Database.Driver
 	ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-	_ = db.InsertAuditBeforeAfter(database, driver, api.NodeActor(agentId), "agent.certificate_rotation", "agent",
+	_ = store.InsertAuditBeforeAfter(database, driver, api.NodeActor(agentId), "agent.certificate_rotation", "agent",
 		fmt.Sprintf("Node-initiated certificate rotation for agent_id=%s: certificate thumbprint changed %s -> %s", agentId, oldThumb, thumbprint),
 		oldThumb, thumbprint, ip)
 

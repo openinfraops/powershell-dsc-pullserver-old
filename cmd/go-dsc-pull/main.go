@@ -30,7 +30,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/routes"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/web"
 )
 
@@ -130,19 +130,19 @@ func runMigrate() int {
 		}
 	}
 
-	dbConn, err := db.OpenDB(dbCfg)
+	dbConn, err := store.OpenDB(dbCfg)
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] Failed to open DB: %v", err))
 		return 1
 	}
 	defer dbConn.Close()
 
-	if err := db.Migrate(dbConn, appCfg.Database.Driver); err != nil {
+	if err := store.Migrate(dbConn, appCfg.Database.Driver); err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [MIGRATE] %v", err))
 		return 1
 	}
 
-	applied, err := db.AppliedMigrations(dbConn)
+	applied, err := store.AppliedMigrations(dbConn)
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("WARN [MIGRATE] Could not read applied migrations: %v", err))
 		applied = nil
@@ -191,7 +191,7 @@ func loadRunConfig() *config.AppConfig {
 // validateRunDriver rejects any unsupported database driver before a database is
 // opened (OPT3/F22: fail fast, not at connection time).
 func validateRunDriver() {
-	if err := db.ValidateDatabaseDriver(config.Current.Database.Driver); err != nil {
+	if err := store.ValidateDatabaseDriver(config.Current.Database.Driver); err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INIT] %v", err))
 		os.Exit(1)
 	}
@@ -204,7 +204,7 @@ func validateRunDriver() {
 func deriveRunCredKey() ([]byte, error) {
 	credKey, credKeyErr := cryptosecret.DeriveKey(config.Current.DSCPullServer.CredentialEncryptionKey)
 	if credKeyErr == nil {
-		db.SetCredentialEncryptionKey(credKey)
+		store.SetCredentialEncryptionKey(credKey)
 	}
 	return credKey, credKeyErr
 }
@@ -253,7 +253,7 @@ func initRunSaml() http.Handler {
 // process-wide (OPT6/F24) and performs the one-time schema/data normalisation,
 // the legacy repository-credential fail-closed checks and the configuration-repo
 // settings import.
-func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.ConfigurationRepoSettings) {
+func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, store.ConfigurationRepoSettings) {
 	// Automatic database initialization (CREATE IF NOT EXISTS)
 	dbCfg := &config.DBConfig{
 		Driver:                 config.Current.Database.Driver,
@@ -274,15 +274,15 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 			dbCfg.Database = filepath.Join(baseDir, dbPath)
 		}
 	}
-	db.InitDB(dbCfg)
-	dbConn, err := db.OpenDB(dbCfg)
+	store.InitDB(dbCfg)
+	dbConn, err := store.OpenDB(dbCfg)
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [INITDB] Failed to open DB: %v", err))
 		os.Exit(1)
 	}
 	// Register the process-wide pool so handlers reuse it instead of opening a
 	// new pool per request (Q2). Handlers must never Close() this handle.
-	db.SetShared(dbConn)
+	store.SetShared(dbConn)
 	// Fail-closed: a legacy repository credential from config.json requires a
 	// key to be stored encrypted. Without one we refuse to start rather than
 	// write it in plaintext into the database.
@@ -294,17 +294,17 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	// change store their certificate_thumbprint in uppercase. Lowercase them so
 	// the index-friendly, LOWER()-free lookup matches existing nodes (SQLite is
 	// case-sensitive; MSSQL is a harmless no-op given its CI collation).
-	if normalized, normErr := db.NormalizeCertificateThumbprints(dbConn, config.Current.Database.Driver); normErr != nil {
+	if normalized, normErr := store.NormalizeCertificateThumbprints(dbConn, config.Current.Database.Driver); normErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("WARN [INITDB] Failed to normalize certificate thumbprints: %v", normErr))
 	} else if normalized > 0 {
 		logs.WriteLogFile(fmt.Sprintf("INFO [INITDB] Normalized %d certificate thumbprint(s) to lowercase", normalized))
 	}
-	if cancelledRuns, cancelErr := db.CancelRunningSchedulerTasks(dbConn, config.Current.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
+	if cancelledRuns, cancelErr := store.CancelRunningSchedulerTasks(dbConn, config.Current.Database.Driver, time.Now().UTC(), "Cancelled on application startup"); cancelErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to cancel stale running tasks on startup: %v", cancelErr))
 	} else if cancelledRuns > 0 {
 		logs.WriteLogFile(fmt.Sprintf("INFO [SCHEDULER] Cancelled %d stale running task execution(s) on startup", cancelledRuns))
 	}
-	repoSettings, err := db.InitializeConfigurationRepoSettings(dbConn, config.Current.Database.Driver, db.ConfigurationRepoSettings{
+	repoSettings, err := store.InitializeConfigurationRepoSettings(dbConn, config.Current.Database.Driver, store.ConfigurationRepoSettings{
 		Enabled:              config.Current.DSCPullServer.LegacyConfigurationRepoEnabled,
 		URL:                  config.Current.DSCPullServer.LegacyConfigurationRepoURL,
 		Branch:               config.Current.DSCPullServer.LegacyConfigurationRepoBranch,
@@ -317,7 +317,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	})
 	if err != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Failed to load database settings: %v", err))
-		repoSettings = db.ConfigurationRepoSettings{Branch: "main", Directory: "data/configuration-repository", CompilerScript: "scripts/Compile-Configurations.ps1", PowerShellExecutable: "pwsh", SyncIntervalMins: 60}
+		repoSettings = store.ConfigurationRepoSettings{Branch: "main", Directory: "data/configuration-repository", CompilerScript: "scripts/Compile-Configurations.ps1", PowerShellExecutable: "pwsh", SyncIntervalMins: 60}
 	}
 	// Apply the same transport boundary to legacy-imported settings: a
 	// non-HTTPS repository URL must not be synchronized.
@@ -333,7 +333,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 	// credential that cannot be decrypted (missing or mismatched key, e.g. a
 	// rotation not yet applied) aborts startup instead of silently running
 	// with a credential we cannot manage.
-	if migErr := db.EncryptConfigurationRepoSecret(dbConn, config.Current.Database.Driver, credKey); migErr != nil {
+	if migErr := store.EncryptConfigurationRepoSecret(dbConn, config.Current.Database.Driver, credKey); migErr != nil {
 		logs.WriteLogFile(fmt.Sprintf("ERROR [SECURITY] %v", migErr))
 		os.Exit(1)
 	}
@@ -342,7 +342,7 @@ func openRunDatabase(credKey []byte, credKeyErr error) (*sql.DB, db.Configuratio
 
 // startRunScheduledTasks registers then starts the scheduled tasks via the
 // registry.
-func startRunScheduledTasks(ctx context.Context, dbConn *sql.DB, repoSettings db.ConfigurationRepoSettings) {
+func startRunScheduledTasks(ctx context.Context, dbConn *sql.DB, repoSettings store.ConfigurationRepoSettings) {
 	driver := config.Current.Database.Driver
 	service.StartScheduledTasks(ctx, dbConn, driver, app.NewSchedulerRecorder(dbConn, driver), app.BuildScheduledTasks(dbConn, repoSettings))
 }
@@ -429,7 +429,7 @@ func buildRunHandlers(dbConn *sql.DB, samlMiddleware http.Handler, webFS fs.FS) 
 				if config.Current.DSCPullServer.ClientCertValidationEnabled() && !isRegister {
 					// Checks the presence of the thumbprint in the database (thumbprints
 					// are stored in lowercase, the comparison stays index-friendly).
-					registered, err := db.IsCertificateThumbprintRegistered(dbConn, sha1sumLower)
+					registered, err := store.IsCertificateThumbprintRegistered(dbConn, sha1sumLower)
 					if err != nil {
 						logs.WriteLogFile(fmt.Sprintf("[DSC][TLS] Error verifying thumbprint: %v", err))
 						http.Error(w, "Internal error verifying certificate", http.StatusInternalServerError)

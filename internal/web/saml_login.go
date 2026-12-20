@@ -13,7 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/api"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // samlSubjectFormatClaim is the binding format recorded when the federated
@@ -154,7 +154,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 	// SEC4/F15: read the operator's escape hatch for mutable NameID formats
 	// once for this request; a mutable (email/unspecified/empty) NameID is
 	// only accepted when the operator explicitly allowed it.
-	allowMutableNameID := db.SamlAllowMutableNameID(f.dbConn)
+	allowMutableNameID := store.SamlAllowMutableNameID(f.dbConn)
 	subject, subjectFormat, subjectOK, subjectReason := resolveSamlFederatedSubject(f.appCfg, attributesIface, attrMap, allowMutableNameID)
 	if issuer == "" {
 		subjectReason = "IdP issuer is not initialized"
@@ -172,7 +172,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 	// the operator knows the IdP should be migrated to persistent.
 	if auth.IsMutableSAMLNameIDFormat(subjectFormat) {
 		slog.Warn(fmt.Sprintf("[WARN][SAML] Login accepted a mutable NameID format (%s) for subject %q; switch the IdP to persistent or configure user_mapping.subject", subjectFormat, subject))
-		_ = db.InsertAuditIfAbsent(f.dbConn, f.appCfg.Database.Driver, email, "saml.login.mutable_nameid", "user",
+		_ = store.InsertAuditIfAbsent(f.dbConn, f.appCfg.Database.Driver, email, "saml.login.mutable_nameid", "user",
 			"SAML login accepted a mutable NameID format ("+subjectFormat+")", r.RemoteAddr)
 	}
 	f.email = email
@@ -190,7 +190,7 @@ func (f *samlLoginFlow) extractIdentity() bool {
 // a response and returns false when the login must be denied.
 func (f *samlLoginFlow) bindOrProvision() bool {
 	dbConn := f.dbConn
-	userId, isActiveBool, err := db.GetSamlUserByFederation(dbConn, f.issuer, f.subject)
+	userId, isActiveBool, err := store.GetSamlUserByFederation(dbConn, f.issuer, f.subject)
 	if err == sql.ErrNoRows {
 		id, ok := f.handleNoBoundAccount()
 		if !ok {
@@ -233,15 +233,15 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 	subjectFormat := f.subjectFormat
 	legacySwitched := false
 	var userId int
-	if legacyId, lerr := db.GetLegacySamlUserByEmail(dbConn, email); lerr == nil {
+	if legacyId, lerr := store.GetLegacySamlUserByEmail(dbConn, email); lerr == nil {
 		if f.appCfg.SAML.LaxMode {
 			// LAX MODE (opt-in, saml.lax_mode=true): instead of failing
 			// closed, auto-bind this ELIGIBLE legacy account (not yet bound
 			// to a stable identity) to the current stable federated identity
 			// and let the session proceed. Every switch is audited.
-			if perr := db.PromoteSamlBinding(dbConn, int64(legacyId), issuer, subject, subjectFormat); perr != nil {
+			if perr := store.PromoteSamlBinding(dbConn, int64(legacyId), issuer, subject, subjectFormat); perr != nil {
 				slog.Error(fmt.Sprintf("[SAML][LAX] Failed to auto-bind legacy account id=%d: %v; denying", legacyId, perr))
-				_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.switch_failed", "user",
+				_ = store.InsertAudit(dbConn, driverName, email, "saml.migration.switch_failed", "user",
 					"Lax mode auto-bind failed for legacy SAML account (issuer: "+issuer+")", r.RemoteAddr)
 				http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
 				return 0, false
@@ -252,25 +252,25 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 			// account) and audit the switch plus any role change.
 			var prevRole string
 			prevRoleErr := dbConn.QueryRow(`SELECT role FROM users WHERE id = ?`, userId).Scan(&prevRole)
-			if uerr := db.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); uerr != nil {
+			if uerr := store.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); uerr != nil {
 				slog.Error(fmt.Sprintf("[SAML][LAX] Error updating profile after switch: %v", uerr))
 			} else if prevRoleErr == nil && prevRole != role {
-				_ = db.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role (lax switch): "+prevRole+" -> "+role, r.RemoteAddr)
+				_ = store.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role (lax switch): "+prevRole+" -> "+role, r.RemoteAddr)
 			}
-			if lognErr := db.UpdateLastLogon(dbConn, userId); lognErr != nil {
+			if lognErr := store.UpdateLastLogon(dbConn, userId); lognErr != nil {
 				slog.Error(fmt.Sprintf("[SAML][LAX] Error updating last_logon_date: %v", lognErr))
 			}
-			_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.switched", "user",
+			_ = store.InsertAudit(dbConn, driverName, email, "saml.migration.switched", "user",
 				"Lax mode auto-bound legacy SAML account to immutable identity (issuer: "+issuer+", subject: "+subject+")", r.RemoteAddr)
 			slog.Info(fmt.Sprintf("[SAML][LAX] Legacy SAML account id=%d (email=%s) auto-bound to subject=%q; session allowed", legacyId, email, subject))
 		} else {
 			// Fail-closed (default): never bind by e-mail. Consolidate the
 			// stable subject into the pending columns and deny; an admin
 			// promotes it once via migrate-saml-account.
-			if capErr := db.CaptureSamlPendingSubject(dbConn, legacyId, subject, subjectFormat); capErr != nil {
+			if capErr := store.CaptureSamlPendingSubject(dbConn, legacyId, subject, subjectFormat); capErr != nil {
 				slog.Error(fmt.Sprintf("[SAML][MIGRATE] Error capturing pending subject for legacy account id=%d: %v", legacyId, capErr))
 			} else {
-				_ = db.InsertAudit(dbConn, driverName, email, "saml.migration.captured", "user",
+				_ = store.InsertAudit(dbConn, driverName, email, "saml.migration.captured", "user",
 					"Captured stable SAML subject for legacy account (issuer: "+issuer+"); login denied pending admin migration", r.RemoteAddr)
 			}
 			slog.Warn(fmt.Sprintf("[SAML] Legacy SAML account id=%d owns e-mail %s and is not bound to a stable identity; denying login pending admin migration", legacyId, email))
@@ -289,7 +289,7 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 	// when lax mode already switched an eligible legacy account above.
 	if !legacySwitched {
 		slog.Info(fmt.Sprintf("[SAML] No account bound to federated identity (issuer=%q subject=%q); creating new user: %s %s <%s> (role: %s)", issuer, subject, firstName, lastName, email, role))
-		newId, cerr := db.CreateSamlUser(dbConn, issuer, subject, subjectFormat, email, firstName, lastName, role)
+		newId, cerr := store.CreateSamlUser(dbConn, issuer, subject, subjectFormat, email, firstName, lastName, role)
 		if cerr != nil {
 			slog.Warn(fmt.Sprintf("[SAML] Denied: e-mail %s already belongs to another account (or create failed): %v", email, cerr))
 			http.Redirect(w, r, "/web/login?error=deny", http.StatusFound)
@@ -299,7 +299,7 @@ func (f *samlLoginFlow) handleNoBoundAccount() (int, bool) {
 		// Audit: a SAML auto-provisioned account is a documented "create
 		// user" event. Attribute it to the federated user's own e-mail
 		// (self-service creation) and record non-secret details.
-		_ = db.InsertAudit(dbConn, driverName, email, "create", "user", "Created SAML user: "+email+" (role: "+role+", issuer: "+issuer+")", r.RemoteAddr)
+		_ = store.InsertAudit(dbConn, driverName, email, "create", "user", "Created SAML user: "+email+" (role: "+role+", issuer: "+issuer+")", r.RemoteAddr)
 	}
 	return userId, true
 }
@@ -316,12 +316,12 @@ func (f *samlLoginFlow) refreshBoundAccount(userId int) {
 	role := f.role
 	var prevRole string
 	prevRoleErr := dbConn.QueryRow(`SELECT role FROM users WHERE id = ?`, userId).Scan(&prevRole)
-	if err := db.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); err != nil {
+	if err := store.UpdateSamlUserProfile(dbConn, userId, email, firstName, lastName, role); err != nil {
 		slog.Error(fmt.Sprintf("[SAML] Error updating profile: %v", err))
 	} else if prevRoleErr == nil && prevRole != role {
-		_ = db.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role: "+prevRole+" -> "+role, f.r.RemoteAddr)
+		_ = store.InsertAudit(dbConn, driverName, email, "update", "user", "Updated SAML user role: "+prevRole+" -> "+role, f.r.RemoteAddr)
 	}
-	if err := db.UpdateLastLogon(dbConn, userId); err != nil {
+	if err := store.UpdateLastLogon(dbConn, userId); err != nil {
 		slog.Error(fmt.Sprintf("[SAML] Error updating last_logon_date: %v", err))
 	}
 }

@@ -6,7 +6,7 @@ import (
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DriftEventsListHandler handles GET /api/v1/drift_events. Filters: status
@@ -15,13 +15,13 @@ import (
 // at route registration (OPT6/F24).
 func DriftEventsListHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f := db.DriftEventFilter{
+		f := store.DriftEventFilter{
 			Status:  r.URL.Query().Get("status"),
 			AgentID: r.URL.Query().Get("agent_id"),
 			Offset:  parseIntDefault(r.URL.Query().Get("offset"), 0),
 			Limit:   parseIntDefault(r.URL.Query().Get("limit"), 100),
 		}
-		events, err := db.ListDriftEvents(dbConn, f)
+		events, err := store.ListDriftEvents(dbConn, f)
 		if err != nil {
 			logs.WriteLogFile("DriftEventsListHandler: DB query error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)

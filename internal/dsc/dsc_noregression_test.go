@@ -17,7 +17,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	_ "modernc.org/sqlite"
 )
@@ -35,7 +35,7 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 	}
 	t.Cleanup(func() {
 		database.Close()
-		db.SetShared(nil)
+		store.SetShared(nil)
 	})
 
 	for _, stmt := range []string{
@@ -103,7 +103,7 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { config.Current = old })
-	db.SetShared(database)
+	store.SetShared(database)
 	return database
 }
 
@@ -199,7 +199,7 @@ func TestGetDscAction_NeedsConfigWhenChecksumDiffers(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -239,7 +239,7 @@ func TestGetDscAction_ConfigNotFound(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

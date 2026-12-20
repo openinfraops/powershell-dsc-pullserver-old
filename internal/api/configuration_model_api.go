@@ -16,7 +16,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // POST /api/v1/configuration_models
@@ -115,7 +115,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			MofFile:      mofBytes,
 			PreviousID:   previousID,
 		}
-		err = db.CreateConfigurationModel(dbConn, cm)
+		err = store.CreateConfigurationModel(dbConn, cm)
 
 		// 3. If the creation step fails, restore the previous configuration's name (from versioned to non-versioned) and return the operation as failed (and log the reason in ERROR)
 		if err != nil {
@@ -130,7 +130,7 @@ func CreateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		// Audit creation
 		driverName := config.Current.Database.Driver
-		_ = db.InsertAudit(dbConn, driverName, uploadedBy, "create", "configuration_model", "Created configuration: "+name, "")
+		_ = store.InsertAudit(dbConn, driverName, uploadedBy, "create", "configuration_model", "Created configuration: "+name, "")
 
 		// Update the status of the agents linked to this configuration. Pre-enrolled
 		// nodes (waiting_for_registration / pending_enroll legacy) stay in
@@ -160,7 +160,7 @@ func GetConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		cm, err := db.GetConfigurationModel(dbConn, id)
+		cm, err := store.GetConfigurationModel(dbConn, id)
 		if err != nil {
 			w.WriteHeader(http.StatusNotFound)
 			return
@@ -237,7 +237,7 @@ func ListConfigurationModelsHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		// Otherwise, normal behavior (all versions)
-		list, err := db.ListConfigurationModels(dbConn)
+		list, err := store.ListConfigurationModels(dbConn)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -281,7 +281,7 @@ func UpdateConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			UploadedBy: uploadedBy,
 			MofFile:    mofBytes,
 		}
-		err = db.UpdateConfigurationModel(dbConn, cm)
+		err = store.UpdateConfigurationModel(dbConn, cm)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -333,7 +333,7 @@ func DeleteConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			w.Write([]byte("This confguration is in use and cannot be deleted."))
 			return
 		}
-		err = db.DeleteConfigurationModel(dbConn, id)
+		err = store.DeleteConfigurationModel(dbConn, id)
 		if err != nil {
 			w.WriteHeader(http.StatusInternalServerError)
 			return
@@ -342,7 +342,7 @@ func DeleteConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 		driverName := config.Current.Database.Driver
 		// Get the user
 		user := currentUserEmail(r, dbConn)
-		_ = db.InsertAudit(dbConn, driverName, user, "delete", "configuration_model", "Deleted configuration: "+configName, "")
+		_ = store.InsertAudit(dbConn, driverName, user, "delete", "configuration_model", "Deleted configuration: "+configName, "")
 		w.WriteHeader(http.StatusOK)
 	}
 }
@@ -475,7 +475,7 @@ func DownloadConfigurationModelHandler(dbConn *sql.DB) http.HandlerFunc {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		cm, err := db.GetConfigurationModel(dbConn, id)
+		cm, err := store.GetConfigurationModel(dbConn, id)
 		if err != nil || cm.MofFile == nil {
 			w.WriteHeader(http.StatusNotFound)
 			return

@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentDTRow is the row returned to DataTable for the Nodes page (without the
@@ -218,7 +218,7 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 	// is nil (the built-in "Orphaned" group). The resolution is rule-based (not
 	// expressible in SQL), so we compute the orphaned agent_ids in Go.
 	if f.r.URL.Query().Get("group") == "orphaned" {
-		orphaned, _ := db.ListOrphanedAgentIDs(f.db)
+		orphaned, _ := store.ListOrphanedAgentIDs(f.db)
 		if len(orphaned) == 0 {
 			f.where += " AND 1 = 0"
 		} else {
@@ -234,7 +234,7 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 	// R3 â€” ?group=quarantine shows only the nodes with no tag (never served a
 	// configuration). Same rule-based resolution as the orphaned filter.
 	if f.r.URL.Query().Get("group") == "quarantine" {
-		quarantined, _ := db.ListQuarantinedAgentIDs(f.db)
+		quarantined, _ := store.ListQuarantinedAgentIDs(f.db)
 		if len(quarantined) == 0 {
 			f.where += " AND 1 = 0"
 		} else {
@@ -333,12 +333,12 @@ func (f *agentsDataTableFlow) queryRows() bool {
 		// Effective group of the node: its resolved group name, "Quarantine" when
 		// the node has no tag (R3, never served), or "Orphaned" when it is tagged
 		// but matches no rule (served last).
-		if g, gErr := db.ResolveAgentGroup(f.db, row.AgentID); gErr == nil && g != nil {
+		if g, gErr := store.ResolveAgentGroup(f.db, row.AgentID); gErr == nil && g != nil {
 			row.GroupName = g.Name
-		} else if db.IsAgentQuarantined(f.db, row.AgentID) {
-			row.GroupName = db.QuarantineGroupName
+		} else if store.IsAgentQuarantined(f.db, row.AgentID) {
+			row.GroupName = store.QuarantineGroupName
 		} else {
-			row.GroupName = db.OrphanedGroupName
+			row.GroupName = store.OrphanedGroupName
 		}
 		data = append(data, row)
 	}

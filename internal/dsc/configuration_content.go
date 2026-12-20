@@ -12,14 +12,14 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ConfigurationContentHandler handles GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent
 //
 // The store is injected at route registration (OPT6/F24): the handler holds no
 // sql.DB handle and runs no SQL of its own.
-func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
+func ConfigurationContentHandler(s *store.NodeStore, w http.ResponseWriter, r *http.Request) {
 	nodeRaw := r.PathValue("node")
 	configRaw := r.PathValue("config")
 	// Extract the agentId from the DSC "Nodes(AgentId='...')" format (or
@@ -61,7 +61,7 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 	// (a gated / frozen / paused ring must not be bypassed via the content URL).
 	// Fail closed: if we cannot determine the node's quarantine or gate state
 	// because of a database error, we must not serve the MOF (F9/F20).
-	quarantined, err := db.AgentQuarantineState(dbConn, agentId)
+	quarantined, err := store.AgentQuarantineState(dbConn, agentId)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error checking quarantine for agentId=%q: %v", agentId, err))
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
@@ -72,7 +72,7 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 		http.Error(w, "Forbidden", http.StatusForbidden)
 		return
 	}
-	decision, err := db.PullGateDecision(dbConn, agentId)
+	decision, err := store.PullGateDecision(dbConn, agentId)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error evaluating gate for agentId=%q: %v", agentId, err))
 		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
@@ -111,7 +111,7 @@ func ConfigurationContentHandler(s *db.NodeStore, w http.ResponseWriter, r *http
 	checksum := hex.EncodeToString(hash[:])
 	// Audit the MOF download by the node (gap #3 of #95): record who pulled
 	// what configuration and when.
-	_ = db.InsertAudit(dbConn, config.Current.Database.Driver, api.NodeActor(agentId), "configuration.download", "configuration_model",
+	_ = store.InsertAudit(dbConn, config.Current.Database.Driver, api.NodeActor(agentId), "configuration.download", "configuration_model",
 		fmt.Sprintf("Configuration (MOF) downloaded by node: config_name=%s checksum=%s", configName, checksum),
 		auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 	// Notify the node, if applicable, that its certificate is within the renewal

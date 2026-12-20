@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupOrphanedDB builds a DB with the deployment-group tables plus the agents
@@ -39,7 +39,7 @@ func seedOrphanedGroup(t *testing.T, database *sql.DB, agentID, nodeName string)
 	// R3: a node is orphaned (served last) only when it carries a tag that matches
 	// no rule. An untagged node would be quarantined instead, so we give it a
 	// non-matching tag.
-	if err := db.SetAgentTag(database, "sqlite", agentID, "env", "staging"); err != nil {
+	if err := store.SetAgentTag(database, "sqlite", agentID, "env", "staging"); err != nil {
 		t.Fatalf("tag: %v", err)
 	}
 }
@@ -47,14 +47,14 @@ func seedOrphanedGroup(t *testing.T, database *sql.DB, agentID, nodeName string)
 func seedGroupedAgent(t *testing.T, database *sql.DB, agentID, nodeName string) {
 	t.Helper()
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name) VALUES (?, ?)`, agentID, nodeName)
-	if err := db.SetAgentTag(database, "sqlite", agentID, "env", "prod"); err != nil {
+	if err := store.SetAgentTag(database, "sqlite", agentID, "env", "prod"); err != nil {
 		t.Fatalf("tag: %v", err)
 	}
-	gid, err := db.CreateGroup(database, "canary", "", 1)
+	gid, err := store.CreateGroup(database, "canary", "", 1)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if _, err := db.CreateGroupRule(database, gid, "both", "^"+nodeName+"$", "env", "prod", 0, true); err != nil {
+	if _, err := store.CreateGroupRule(database, gid, "both", "^"+nodeName+"$", "env", "prod", 0, true); err != nil {
 		t.Fatalf("create rule: %v", err)
 	}
 }
@@ -80,11 +80,11 @@ func seedNonAdminToken(t *testing.T, database *sql.DB) string {
 	if err != nil {
 		t.Fatalf("last insert id: %v", err)
 	}
-	token, err := db.GenerateAPIToken()
+	token, err := store.GenerateAPIToken()
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
-	if err := db.StoreAPIToken(database, userId, token, "test"); err != nil {
+	if err := store.StoreAPIToken(database, userId, token, "test"); err != nil {
 		t.Fatalf("store token: %v", err)
 	}
 	return token
@@ -99,7 +99,7 @@ func TestOrphanedGroupGetHandler(t *testing.T) {
 	seedOrphanedGroup(t, database, "a3", "db-02")
 
 	w := httptest.NewRecorder()
-	OrphanedGroupGetHandler(db.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned", token))
+	OrphanedGroupGetHandler(store.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned", token))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -122,7 +122,7 @@ func TestOrphanedMembersListHandler(t *testing.T) {
 	seedOrphanedGroup(t, database, "a3", "db-02")
 
 	w := httptest.NewRecorder()
-	OrphanedMembersListHandler(db.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", token))
+	OrphanedMembersListHandler(store.NewGroupStore(database, ""))(w, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", token))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -145,7 +145,7 @@ func TestOrphanedMembersListHandler(t *testing.T) {
 	// Non-admin forbidden.
 	nonAdminToken := seedNonAdminToken(t, database)
 	w2 := httptest.NewRecorder()
-	OrphanedMembersListHandler(db.NewGroupStore(database, ""))(w2, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", nonAdminToken))
+	OrphanedMembersListHandler(store.NewGroupStore(database, ""))(w2, adminGroupReq(t, database, http.MethodGet, "/api/v1/groups/orphaned/members", nonAdminToken))
 	if w2.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for non-admin, got %d", w2.Code)
 	}

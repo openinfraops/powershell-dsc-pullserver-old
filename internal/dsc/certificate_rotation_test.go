@@ -17,7 +17,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestParseCertTime(t *testing.T) {
@@ -133,13 +133,13 @@ func setupDscSettingsDB(database *sql.DB, enabled bool) error {
 
 func injectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 	t.Helper()
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	t.Cleanup(func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	})
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{
 		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(enableCertValidation)},
 	}
@@ -168,7 +168,7 @@ func TestCertificateRotationHandler_RotatesCert(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -209,7 +209,7 @@ func TestCertificateRotationHandler_MarksNeedsRecompile(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -247,7 +247,7 @@ func TestCertificateRotationHandler_SameCertKeepsNeedsRecompile(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -294,7 +294,7 @@ func TestCertificateRotationHandler_StoresPublicKey(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -333,7 +333,7 @@ func TestCertificateRotationHandler_DisabledRejects(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when rotation disabled, got %d", rec.Code)
 	}
@@ -407,7 +407,7 @@ func TestCertificateRotationHandler_MtlsDisabledRejects(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 when client-certificate validation is disabled, got %d", rec.Code)
 	}
@@ -461,7 +461,7 @@ func TestCertificateRotationHandler_AuditsRotation(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	CertificateRotationHandler(db.NewNodeStore(database, ""), rec, req)
+	CertificateRotationHandler(store.NewNodeStore(database, ""), rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

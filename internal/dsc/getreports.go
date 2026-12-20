@@ -8,7 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // extractJobId extracts the JobId from a Reports(JobId='...') segment (or
@@ -44,7 +44,7 @@ func extractJobId(raw string) string {
 //
 // The store is injected at route registration (OPT6/F24): the handler holds no
 // sql.DB handle and runs no SQL of its own.
-func GetReportsHandler(s *db.NodeStore, w http.ResponseWriter, r *http.Request) {
+func GetReportsHandler(s *store.NodeStore, w http.ResponseWriter, r *http.Request) {
 	nodeRaw := r.PathValue("node")
 	reportsRaw := r.PathValue("reports")
 	agentId := utils.ExtractAgentId(nodeRaw)

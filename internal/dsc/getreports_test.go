@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -37,7 +37,7 @@ func TestExtractJobId(t *testing.T) {
 func TestGetReportsHandler_RawJSON(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, true)
-	nodeStore := db.NewNodeStore(database, "")
+	nodeStore := store.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE reports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		agent_id TEXT,
@@ -93,7 +93,7 @@ func TestGetReportsHandler_RawJSON(t *testing.T) {
 func TestGetReportsHandler_LogInjectionNeutralized(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
 	testutil.InjectShared(t, database, false)
-	nodeStore := db.NewNodeStore(database, "")
+	nodeStore := store.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE reports (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		agent_id TEXT,

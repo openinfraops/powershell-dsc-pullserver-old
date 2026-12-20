@@ -9,7 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // securityNotificationResponse is the JSON shape of a reviewable security
@@ -30,7 +30,7 @@ type securityNotificationResponse struct {
 	CreatedAt       string `json:"created_at"`
 }
 
-func toSecurityNotificationResponse(n db.SecurityNotification) securityNotificationResponse {
+func toSecurityNotificationResponse(n store.SecurityNotification) securityNotificationResponse {
 	return securityNotificationResponse{
 		ID:              n.ID,
 		Action:          n.Action,
@@ -60,7 +60,7 @@ type trayErrorGroup struct {
 	NodeCount     int    `json:"node_count"`
 }
 
-func toTrayErrorGroup(g db.ErrorGroup) trayErrorGroup {
+func toTrayErrorGroup(g store.ErrorGroup) trayErrorGroup {
 	last := ""
 	if !g.LastSeen.IsZero() {
 		last = g.LastSeen.UTC().Format("2006-01-02 15:04:05")
@@ -80,20 +80,20 @@ func toTrayErrorGroup(g db.ErrorGroup) trayErrorGroup {
 func SecurityNotificationListHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := dbConn
-		f := db.SecurityNotificationFilter{
+		f := store.SecurityNotificationFilter{
 			Status:   r.URL.Query().Get("status"),
 			Action:   r.URL.Query().Get("action"),
 			Severity: r.URL.Query().Get("severity"),
 			Offset:   parseIntDefault(r.URL.Query().Get("offset"), 0),
 			Limit:    parseIntDefault(r.URL.Query().Get("limit"), 50),
 		}
-		items, err := db.ListSecurityNotifications(database, f)
+		items, err := store.ListSecurityNotifications(database, f)
 		if err != nil {
 			logs.WriteLogFile("SecurityNotificationListHandler: DB query error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
 			return
 		}
-		total, err := db.CountSecurityNotifications(database, f)
+		total, err := store.CountSecurityNotifications(database, f)
 		if err != nil {
 			logs.WriteLogFile("SecurityNotificationListHandler: DB count error: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -137,13 +137,13 @@ func SecurityNotificationAcknowledgeHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		status := req.Status
 		if status == "" {
-			status = db.NotificationStatusAcknowledged
+			status = store.NotificationStatusAcknowledged
 		}
-		if status != db.NotificationStatusAcknowledged && status != db.NotificationStatusOpen {
+		if status != store.NotificationStatusAcknowledged && status != store.NotificationStatusOpen {
 			http.Error(w, "Invalid status", http.StatusBadRequest)
 			return
 		}
-		n, err := db.SetSecurityNotificationStatus(database, id, status, currentUserEmail(r, database), time.Now())
+		n, err := store.SetSecurityNotificationStatus(database, id, status, currentUserEmail(r, database), time.Now())
 		if err != nil {
 			logs.WriteLogFile("SecurityNotificationAcknowledgeHandler: DB update error: " + err.Error())
 			http.Error(w, "DB update error", http.StatusInternalServerError)
@@ -167,7 +167,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := dbConn
 
-		openErrors, err := db.CountErrorGroups(database, db.ErrorGroupFilter{Status: db.ErrorGroupStatusOpen})
+		openErrors, err := store.CountErrorGroups(database, store.ErrorGroupFilter{Status: store.ErrorGroupStatusOpen})
 		if err != nil {
 			logs.WriteLogFile("SecurityNotificationSummaryHandler: error count: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -175,7 +175,7 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		// Trimmed list of open error groups for the tray (non-sensitive, visible to
 		// every authenticated user).
-		openGroupItems, err := db.ListErrorGroups(database, db.ErrorGroupFilter{Status: db.ErrorGroupStatusOpen, Limit: 8})
+		openGroupItems, err := store.ListErrorGroups(database, store.ErrorGroupFilter{Status: store.ErrorGroupStatusOpen, Limit: 8})
 		if err != nil {
 			logs.WriteLogFile("SecurityNotificationSummaryHandler: error list: " + err.Error())
 			http.Error(w, "DB query error", http.StatusInternalServerError)
@@ -192,14 +192,14 @@ func SecurityNotificationSummaryHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		if auth.IsAdmin(r, database) {
-			openSecurity, err := db.CountOpenSecurityNotifications(database)
+			openSecurity, err := store.CountOpenSecurityNotifications(database)
 			if err != nil {
 				logs.WriteLogFile("SecurityNotificationSummaryHandler: security count: " + err.Error())
 				http.Error(w, "DB query error", http.StatusInternalServerError)
 				return
 			}
-			recent, err := db.ListSecurityNotifications(database, db.SecurityNotificationFilter{
-				Status: db.NotificationStatusOpen,
+			recent, err := store.ListSecurityNotifications(database, store.SecurityNotificationFilter{
+				Status: store.NotificationStatusOpen,
 				Limit:  8,
 			})
 			if err != nil {

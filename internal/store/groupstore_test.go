@@ -1,9 +1,9 @@
-package db_test
+package store_test
 
 import (
 	"testing"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -20,7 +20,7 @@ func TestGroupStore_CRUD(t *testing.T) {
 			t.Fatalf("create table: %v", err)
 		}
 	}
-	s := db.NewGroupStore(database, "sqlite")
+	s := store.NewGroupStore(database, "sqlite")
 
 	gid, err := s.CreateGroup("canary", "", 1)
 	if err != nil || gid == 0 {

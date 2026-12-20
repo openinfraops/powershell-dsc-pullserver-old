@@ -11,7 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -22,7 +22,7 @@ import (
 // store is injected at route registration (OPT6/F24).
 //
 //	GET /api/v1/groups (admin only)
-func GroupListHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupListHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -45,7 +45,7 @@ func GroupListHandler(s *db.GroupStore) http.HandlerFunc {
 // that releases before another ring it also matches.
 //
 //	GET /api/v1/groups/overlaps (admin only)
-func GroupOverlapsHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupOverlapsHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -64,7 +64,7 @@ func GroupOverlapsHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupGetHandler returns a single group.
 //
 //	GET /api/v1/groups/{id} (admin only)
-func GroupGetHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -99,7 +99,7 @@ func GroupGetHandler(s *db.GroupStore) http.HandlerFunc {
 // background, so the nodes pick up the group's configuration.
 //
 //	POST /api/v1/groups/{id}/sync (admin only)
-func GroupSyncHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupSyncHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -122,7 +122,7 @@ func GroupSyncHandler(s *db.GroupStore) http.HandlerFunc {
 			// the node re-pulls on its next cycle regardless).
 			TriggerNodeRecompileAsync(s.DB(), m.AgentID, m.NodeName)
 		}
-		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.sync", "group", fmt.Sprintf("Requested configuration refresh for %d member nodes of group id=%d", len(members), id),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"synced": len(members)})
@@ -132,7 +132,7 @@ func GroupSyncHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupCreateHandler creates a deployment group.
 //
 //	POST /api/v1/groups (admin only)
-func GroupCreateHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupCreateHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -158,7 +158,7 @@ func GroupCreateHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.create", "group", fmt.Sprintf("Created group %s (id=%d)", req.Name, id),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"id": id})
@@ -168,7 +168,7 @@ func GroupCreateHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupUpdateHandler updates a deployment group.
 //
 //	PUT /api/v1/groups/{id} (admin only)
-func GroupUpdateHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupUpdateHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -217,7 +217,7 @@ func GroupUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 		if !applied {
 			return
 		}
-		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.update", "group", fmt.Sprintf("Updated group %s (id=%d)", req.Name, id),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
@@ -227,7 +227,7 @@ func GroupUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupDeleteHandler deletes a group and its rules/assignments.
 //
 //	DELETE /api/v1/groups/{id} (admin only)
-func GroupDeleteHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -252,7 +252,7 @@ func GroupDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
+		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
 			"group.delete", "group", fmt.Sprintf("Deleted group %s (id=%d)", g.Name, id),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
@@ -263,7 +263,7 @@ func GroupDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 // auto, deduplicated).
 //
 //	GET /api/v1/groups/{id}/members (admin only)
-func GroupMembersListHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupMembersListHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -288,7 +288,7 @@ func GroupMembersListHandler(s *db.GroupStore) http.HandlerFunc {
 // deletable/editable.
 //
 //	GET /api/v1/groups/orphaned (admin only)
-func OrphanedGroupGetHandler(s *db.GroupStore) http.HandlerFunc {
+func OrphanedGroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -308,7 +308,7 @@ func OrphanedGroupGetHandler(s *db.GroupStore) http.HandlerFunc {
 // (members of the built-in "Orphaned" group).
 //
 //	GET /api/v1/groups/orphaned/members (admin only)
-func OrphanedMembersListHandler(s *db.GroupStore) http.HandlerFunc {
+func OrphanedMembersListHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -331,7 +331,7 @@ func OrphanedMembersListHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupRulesListHandler lists the membership rules of a group.
 //
 //	GET /api/v1/groups/{id}/rules (admin only)
-func GroupRulesListHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupRulesListHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !auth.IsAdmin(r, s.DB()) {
 			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
@@ -354,7 +354,7 @@ func GroupRulesListHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupRuleCreateHandler creates a membership rule for a group.
 //
 //	POST /api/v1/groups/{id}/rules (admin only)
-func GroupRuleCreateHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupRuleCreateHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -375,7 +375,7 @@ func GroupRuleCreateHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.create", "group", fmt.Sprintf("Created rule id=%d for group id=%d", ruleID, id),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		resp := map[string]interface{}{"id": ruleID}
@@ -389,7 +389,7 @@ func GroupRuleCreateHandler(s *db.GroupStore) http.HandlerFunc {
 // blocks every dependent ring. It logs a warning and, when the caller passes a
 // response object, adds a "warning" field so the tracking screen can surface it.
 // It never fails the request.
-func warnEmptyRule(s *db.GroupStore, r *http.Request, matchOn, namePattern, tagKey, tagValue string, enabled bool, resp map[string]interface{}) {
+func warnEmptyRule(s *store.GroupStore, r *http.Request, matchOn, namePattern, tagKey, tagValue string, enabled bool, resp map[string]interface{}) {
 	if !enabled {
 		return
 	}
@@ -410,7 +410,7 @@ func warnEmptyRule(s *db.GroupStore, r *http.Request, matchOn, namePattern, tagK
 // GroupRuleUpdateHandler updates a membership rule.
 //
 //	PUT /api/v1/groups/rules/{ruleId} (admin only)
-func GroupRuleUpdateHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupRuleUpdateHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -447,7 +447,7 @@ func GroupRuleUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 		if !applied {
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.update", "group", fmt.Sprintf("Updated rule id=%d", ruleID),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		warnEmptyRule(s, r, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Enabled, nil)
@@ -458,7 +458,7 @@ func GroupRuleUpdateHandler(s *db.GroupStore) http.HandlerFunc {
 // GroupRuleDeleteHandler deletes a membership rule.
 //
 //	DELETE /api/v1/groups/rules/{ruleId} (admin only)
-func GroupRuleDeleteHandler(s *db.GroupStore) http.HandlerFunc {
+func GroupRuleDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -474,7 +474,7 @@ func GroupRuleDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"group.rule.delete", "group", fmt.Sprintf("Deleted rule id=%d", ruleID),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)
@@ -489,7 +489,7 @@ func GroupRuleDeleteHandler(s *db.GroupStore) http.HandlerFunc {
 // its forced assignment when present.
 //
 //	GET /api/v1/agents/{id}/group (admin only)
-func AgentGroupGetHandler(s *db.GroupStore) http.HandlerFunc {
+func AgentGroupGetHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -517,7 +517,7 @@ func AgentGroupGetHandler(s *db.GroupStore) http.HandlerFunc {
 // group_id is 0/null), so it bypasses the auto-calculation.
 //
 //	PUT /api/v1/agents/{id}/group (admin only)
-func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
+func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -545,7 +545,7 @@ func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = db.InsertAudit(database, config.Current.Database.Driver, actor,
+			_ = store.InsertAudit(database, config.Current.Database.Driver, actor,
 				"group.force.clear", "agent", fmt.Sprintf("Cleared forced group on agent %s", agentID), ip)
 		} else {
 			// R3 — forcing a node into a ring (out of quarantine / out of the auto
@@ -564,7 +564,7 @@ func AgentGroupSetHandler(s *db.GroupStore) http.HandlerFunc {
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
 				return
 			}
-			_ = db.InsertAudit(database, config.Current.Database.Driver, actor,
+			_ = store.InsertAudit(database, config.Current.Database.Driver, actor,
 				"group.force.set", "agent", fmt.Sprintf("Forced agent %s into group id=%d (%s)", agentID, *req.GroupID, req.Reason), ip)
 		}
 		// Capture a group move (in/out of a group) following the force change.

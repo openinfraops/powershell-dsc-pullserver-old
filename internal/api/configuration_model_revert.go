@@ -9,7 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ConfigurationModelRevertHandler replaces the active configuration with an
@@ -42,7 +42,7 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		target, err := db.GetConfigurationModel(dbConn, id)
+		target, err := store.GetConfigurationModel(dbConn, id)
 		if err != nil || target == nil || target.OriginalName == nil {
 			http.Error(w, "Configuration not found", http.StatusNotFound)
 			return
@@ -96,7 +96,7 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 		// 4. Audit (gap #7 of #95): record the active version that was replaced
 		// (before) and the version promoted to active (after).
 		uploadedBy := currentUserEmail(r, dbConn)
-		_ = db.InsertAuditBeforeAfter(dbConn, config.Current.Database.Driver, uploadedBy, "revert", "configuration_model",
+		_ = store.InsertAuditBeforeAfter(dbConn, config.Current.Database.Driver, uploadedBy, "revert", "configuration_model",
 			"Reverted configuration to version: "+base,
 			strconv.FormatInt(activeID, 10), strconv.FormatInt(id, 10),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))

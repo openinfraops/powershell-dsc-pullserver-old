@@ -2,14 +2,14 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 )
 
 // AgentByIdAPIHandler returns the info of a given agent. The store is injected at
 // route registration (OPT6/F24): the handler holds no sql.DB handle and runs no
 // SQL of its own.
-func AgentByIdAPIHandler(s *db.NodeStore) http.HandlerFunc {
+func AgentByIdAPIHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)
@@ -28,11 +28,11 @@ func AgentByIdAPIHandler(s *db.NodeStore) http.HandlerFunc {
 		}
 
 		// Adds the associated configurations
-		configs, err := db.GetAgentConfigurations(s.DB(), agentId)
+		configs, err := store.GetAgentConfigurations(s.DB(), agentId)
 		if err == nil {
 			a.Configurations = configs
 		}
-		tags, err := db.GetAgentTags(s.DB(), agentId)
+		tags, err := store.GetAgentTags(s.DB(), agentId)
 		if err == nil && len(tags) > 0 {
 			a.Tags = tags
 		}

@@ -12,7 +12,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // sendReportFlow carries the request-derived state of a single report so the
@@ -38,7 +38,7 @@ type sendReportFlow struct {
 	now                time.Time
 	thr                int
 	win                int
-	driftCfg           db.DriftConfig
+	driftCfg           store.DriftConfig
 	tx                 *sql.Tx
 	txFailed           bool
 	reportId           int64
@@ -110,13 +110,13 @@ func (f *sendReportFlow) initRuntime() {
 		f.thr = config.Current.DSCPullServer.RebootLoopThreshold
 		f.win = config.Current.DSCPullServer.RebootLoopWindowMins
 	}
-	var driftCfg db.DriftConfig
-	if settings, err := db.GetDscSettings(f.db); err == nil {
+	var driftCfg store.DriftConfig
+	if settings, err := store.GetDscSettings(f.db); err == nil {
 		cfg := config.HTTPConfig{}
 		if config.Current != nil {
 			cfg = config.Current.DSCPullServer
 		}
-		driftCfg = db.ResolveDriftConfig(settings, cfg)
+		driftCfg = store.ResolveDriftConfig(settings, cfg)
 	}
 	f.driftCfg = driftCfg
 }
@@ -182,7 +182,7 @@ func (f *sendReportFlow) writeReportRow() {
 		if !f.txFailed {
 			// OPT3/F20: a DB error reading the report id is not ignored; it
 			// marks the tx as failed so the whole report is rolled back.
-			if _, err := db.QueryOptional(f.tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &f.reportId); err != nil {
+			if _, err := store.QueryOptional(f.tx.QueryRow(`SELECT id FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId), &f.reportId); err != nil {
 				slog.Error(fmt.Sprintf("[SENDREPORT] Error reading report id for job_id=%q agent_id=%q: %v", report.JobId, agentId, err))
 				f.txFailed = true
 			}
@@ -209,7 +209,7 @@ func (f *sendReportFlow) writeReportRow() {
 			string(f.additionalDataJson),
 			f.mofApplied,
 			string(f.reportBody),
-			db.NowValue(config.Current.Database.Driver),
+			store.NowValue(config.Current.Database.Driver),
 		)
 		if err != nil {
 			slog.Error(fmt.Sprintf("[SENDREPORT] Error inserting report in database: %v", err))
@@ -225,7 +225,7 @@ func (f *sendReportFlow) writeReportRow() {
 // bound via NowValue (driver-aware format) rather than a DB-local
 // CURRENT_TIMESTAMP.
 func (f *sendReportFlow) touchAgentHeartbeat() {
-	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", db.NowValue(config.Current.Database.Driver), f.agentId)
+	_, err := f.tx.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", store.NowValue(config.Current.Database.Driver), f.agentId)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error updating last_communication: %v", err))
 		f.txFailed = true
@@ -252,9 +252,9 @@ func (f *sendReportFlow) applyNodeState() {
 		// reports (the MOF it actually consumed). Applies regardless of the
 		// outcome; the gate separately requires Success (validated) before a
 		// downstream ring opens.
-		if !f.txFailed && db.RolloutEnabled(f.db) {
-			if checksum := db.ReportChecksum(f.report.StatusData); checksum != "" {
-				if err := db.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, db.AgentConfigName(f.db, f.agentId), checksum); err != nil {
+		if !f.txFailed && store.RolloutEnabled(f.db) {
+			if checksum := store.ReportChecksum(f.report.StatusData); checksum != "" {
+				if err := store.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, store.AgentConfigName(f.db, f.agentId), checksum); err != nil {
 					slog.Error(fmt.Sprintf("[SENDREPORT] Error recording applied config for rollout: %v", err))
 					f.txFailed = true
 				}
@@ -274,7 +274,7 @@ func (f *sendReportFlow) finalizeTx() {
 		return
 	}
 	// Update of the derived reboot state, in the same transaction.
-	if err := db.ApplyRebootReportState(f.tx, f.agentId, f.rebootRequested, f.requester, f.now, f.thr, f.win); err != nil {
+	if err := store.ApplyRebootReportState(f.tx, f.agentId, f.rebootRequested, f.requester, f.now, f.thr, f.win); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error applying reboot report state: %v", err))
 		_ = f.tx.Rollback()
 	} else if err := applyErrorGroups(f.tx, f.agentId, f.report, f.now, f.reportId, f.driftCfg); err != nil {
@@ -329,14 +329,14 @@ func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
 // applyErrorGroups groups, in the current transaction, the report errors
 // (report level + failed resources) into derived groups. The categorization
 // rules and the daily fingerprint limit come from the configuration.
-func applyErrorGroups(tx *sql.Tx, agentId string, report schema.DscReport, now time.Time, reportId int64, driftCfg db.DriftConfig) error {
+func applyErrorGroups(tx *sql.Tx, agentId string, report schema.DscReport, now time.Time, reportId int64, driftCfg store.DriftConfig) error {
 	var rules []schema.CategoryRule
 	dailyLimit := 0
 	if config.Current != nil {
 		rules = config.Current.DSCPullServer.ErrorCategories
 		dailyLimit = config.Current.DSCPullServer.ErrorFingerprintDailyLimit
 	}
-	if err := db.ApplyErrorGroupsTx(tx, db.ErrorGroupWriteInput{
+	if err := store.ApplyErrorGroupsTx(tx, store.ErrorGroupWriteInput{
 		AgentID:    agentId,
 		ReportID:   reportId,
 		Errors:     report.Errors,
@@ -352,7 +352,7 @@ func applyErrorGroups(tx *sql.Tx, agentId string, report schema.DscReport, now t
 	// the feature is enabled; it only runs when the report carries a MOF checksum
 	// (a stable configuration identity).
 	if driftCfg.Enabled {
-		return db.ApplyDriftTx(tx, db.DriftInput{
+		return store.ApplyDriftTx(tx, store.DriftInput{
 			AgentID:      agentId,
 			ReportID:     reportId,
 			StatusData:   report.StatusData,

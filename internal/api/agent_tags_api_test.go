@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	_ "modernc.org/sqlite"
@@ -89,7 +89,7 @@ func TestAgentTagsSetHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentTagsSetHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsSetHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -107,7 +107,7 @@ func TestAgentTagsDeleteHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentTagsDeleteHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsDeleteHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -121,7 +121,7 @@ func TestBulkAgentsTagsHandler_NonAdminForbidden(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPut, "/api/v1/agents/bulk/tags", body)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	BulkAgentsTagsHandler(db.NewTagStore(database, ""))(rec, req)
+	BulkAgentsTagsHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -159,7 +159,7 @@ func TestAgentTagsSetHandler_AdminAudit(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	AgentTagsSetHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsSetHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -202,7 +202,7 @@ func TestAgentTagsDeleteHandler_AdminAudit(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	AgentTagsDeleteHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsDeleteHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -240,7 +240,7 @@ func TestBulkAgentsTagsHandler_AdminAudit(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	BulkAgentsTagsHandler(db.NewTagStore(database, ""))(rec, req)
+	BulkAgentsTagsHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -287,7 +287,7 @@ func TestBulkAgentsTagsHandler_LiftsQuarantineAndMarksStale(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "test@admin.local"))
 	rec := httptest.NewRecorder()
-	BulkAgentsTagsHandler(db.NewTagStore(database, ""))(rec, req)
+	BulkAgentsTagsHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -351,7 +351,7 @@ func TestAgentAuditListHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", "agent-1")
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentAuditListHandler(db.NewAuditStore(database, ""))(rec, req)
+	AgentAuditListHandler(store.NewAuditStore(database, ""))(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -376,7 +376,7 @@ func TestAgentAuditListHandler_AdminHistory(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentAuditListHandler(db.NewAuditStore(database, ""))(rec, req)
+	AgentAuditListHandler(store.NewAuditStore(database, ""))(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -466,7 +466,7 @@ func TestTagSet_ClearsQuarantineImmediately(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentTagsSetHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsSetHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -498,7 +498,7 @@ func TestTagDelete_LastTag_ReQuarantinesImmediately(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentTagsDeleteHandler(db.NewTagStore(database, ""))(rec, req)
+	AgentTagsDeleteHandler(store.NewTagStore(database, ""))(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

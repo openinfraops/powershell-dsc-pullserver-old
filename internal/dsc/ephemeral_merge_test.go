@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupMergeDB builds a DB to test the ephemeral identity merge: the
@@ -101,10 +101,10 @@ func TestRegisterHandler_EphemeralMergeReplacesIdentity(t *testing.T) {
 	}
 
 	// Old thumbprint no longer registered => the old cert is rejected.
-	if ok, _ := db.IsCertificateThumbprintRegistered(database, "oldthumb"); ok {
+	if ok, _ := store.IsCertificateThumbprintRegistered(database, "oldthumb"); ok {
 		t.Fatalf("old certificate thumbprint must be rejected after the swap")
 	}
-	if ok, _ := db.IsCertificateThumbprintRegistered(database, "newthumb"); !ok {
+	if ok, _ := store.IsCertificateThumbprintRegistered(database, "newthumb"); !ok {
 		t.Fatalf("new certificate thumbprint must be registered")
 	}
 

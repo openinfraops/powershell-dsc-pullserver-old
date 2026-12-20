@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // collisionDetectionWindowMinutes is the window (in minutes) during which two
@@ -42,7 +42,7 @@ func auditNodeIdentityOverwrite(database *sql.DB, driver, agentId, nodeName, old
 		"Identity overwrite for node_name=%s agent_id=%s: certificate thumbprint changed %s -> %s (registration_type=%s)",
 		nodeName, agentId, oldThumb, newThumb, regType,
 	)
-	_ = db.InsertAuditBeforeAfter(database, driver, NodeActor(agentId), "agent.overwrite", "agent", details, oldThumb, newThumb, ip)
+	_ = store.InsertAuditBeforeAfter(database, driver, NodeActor(agentId), "agent.overwrite", "agent", details, oldThumb, newThumb, ip)
 	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] %s", details))
 }
 
@@ -54,7 +54,7 @@ func auditNodeNameCollision(database *sql.DB, driver, agentId, nodeName, existin
 		"Name collision on node_name=%s: live agent %s (thumbprint %s) vs incoming agent %s (thumbprint %s)",
 		nodeName, existingAgentId, existingThumb, agentId, newThumb,
 	)
-	_ = db.InsertAudit(database, driver, NodeActor(agentId), "agent.collision", "agent", details, ip)
+	_ = store.InsertAudit(database, driver, NodeActor(agentId), "agent.collision", "agent", details, ip)
 	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] ALERT %s", details))
 }
 
@@ -68,7 +68,7 @@ func AuditAgentIdentityMerge(database *sql.DB, driver, oldAgentID, newAgentID, n
 		"Ephemeral identity merge for node_name=%s: agent_id %s -> %s (certificate_thumbprint=%s)",
 		nodeName, oldAgentID, newAgentID, newThumb,
 	)
-	_ = db.InsertAudit(database, driver, NodeActor(newAgentID), "agent.identity_merge", "agent", details, ip)
+	_ = store.InsertAudit(database, driver, NodeActor(newAgentID), "agent.identity_merge", "agent", details, ip)
 	logs.WriteLogFile(fmt.Sprintf("[IDENTITY] %s", details))
 }
 

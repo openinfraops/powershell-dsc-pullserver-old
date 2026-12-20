@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -32,7 +32,7 @@ func TestGetDscAction_MaintenanceFreeze(t *testing.T) {
 	body := `{"ClientStatus":[{"ConfigurationName":"node-maint","Checksum":"WRONG","ChecksumAlgorithm":"SHA-256"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-maint/GetDscAction", strings.NewReader(body))
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-maint")
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), w, req, "agent-maint")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
@@ -67,7 +67,7 @@ func TestGetDscAction_QuarantineFreeze(t *testing.T) {
 		t.Fatalf("seed agent: %v", err)
 	}
 	// R3 — a newly-registered node has no tag, so registration quarantines it.
-	if err := db.SetAgentQuarantine(database, "agent-quar", true); err != nil {
+	if err := store.SetAgentQuarantine(database, "agent-quar", true); err != nil {
 		t.Fatalf("SetAgentQuarantine: %v", err)
 	}
 	if _, err := database.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`,
@@ -80,7 +80,7 @@ func TestGetDscAction_QuarantineFreeze(t *testing.T) {
 	body := `{"ClientStatus":[{"ConfigurationName":"node-quar","Checksum":"WRONG","ChecksumAlgorithm":"SHA-256"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-quar/GetDscAction", strings.NewReader(body))
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-quar")
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), w, req, "agent-quar")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())

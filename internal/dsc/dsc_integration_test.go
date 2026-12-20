@@ -24,7 +24,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 const (
@@ -230,7 +230,7 @@ func TestGetDscAction_Success_OK(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -298,7 +298,7 @@ func TestGetDscAction_LogInjectionNeutralized(t *testing.T) {
 	req.SetPathValue("node", "Nodes(AgentId='"+dscAgentID+"')")
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	// The injected newline must never be reproduced verbatim: SanitizeLogMessage
 	// turns it into a space, so "FAKE" stays on the same physical line.
@@ -338,7 +338,7 @@ func TestGetDscAction_PreservesReportFailure(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -383,7 +383,7 @@ func TestGetDscAction_403_CertMismatch(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -415,7 +415,7 @@ func TestConfigurationContent_Success(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
+	ConfigurationContentHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -452,7 +452,7 @@ func TestConfigurationContent_403_CertMismatch(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
+	ConfigurationContentHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -477,7 +477,7 @@ func TestConfigurationContent_403_UnknownAgent(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
+	ConfigurationContentHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -509,7 +509,7 @@ func TestConfigurationContent_404_ConfigNotBound(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	ConfigurationContentHandler(db.NewNodeStore(database, ""), rec, req)
+	ConfigurationContentHandler(store.NewNodeStore(database, ""), rec, req)
 
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("expected 404, got %d (body: %s)", rec.Code, rec.Body.String())

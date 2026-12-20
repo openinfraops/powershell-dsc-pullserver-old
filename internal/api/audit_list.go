@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func splitCSVValues(raw string) []string {
@@ -43,8 +43,8 @@ func parseDateParam(raw string) (time.Time, bool) {
 	return time.Time{}, false
 }
 
-func auditFilterFromRequest(r *http.Request) (db.AuditFilter, bool) {
-	f := db.AuditFilter{}
+func auditFilterFromRequest(r *http.Request) (store.AuditFilter, bool) {
+	f := store.AuditFilter{}
 
 	f.Limit = 20
 	f.Offset = 0
@@ -107,7 +107,7 @@ func auditFilterFromRequest(r *http.Request) (db.AuditFilter, bool) {
 
 // AuditListHandler returns paginated audit entries (GET /api/v1/audit). The store
 // is injected at route registration (OPT6/F24).
-func AuditListHandler(s *db.AuditStore) http.HandlerFunc {
+func AuditListHandler(s *store.AuditStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		draw := 0
 		if rawDraw := r.URL.Query().Get("draw"); rawDraw != "" {
@@ -184,7 +184,7 @@ func AuditListHandler(s *db.AuditStore) http.HandlerFunc {
 }
 
 // AuditFilterOptionsHandler returns distinct users/actions for audit filters.
-func AuditFilterOptionsHandler(s *db.AuditStore) http.HandlerFunc {
+func AuditFilterOptionsHandler(s *store.AuditStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		users, actions, err := s.Options()
 		if err != nil {
@@ -200,7 +200,7 @@ func AuditFilterOptionsHandler(s *db.AuditStore) http.HandlerFunc {
 }
 
 // AuditExportCSVHandler exports audit rows as CSV and applies optional search filter.
-func AuditExportCSVHandler(s *db.AuditStore) http.HandlerFunc {
+func AuditExportCSVHandler(s *store.AuditStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f, ok := auditFilterFromRequest(r)
 		if !ok {
@@ -246,7 +246,7 @@ type auditExportJSONEntry struct {
 // the same optional filters as the list endpoint and supports an `after_id`
 // parameter so a consumer can read the trail incrementally (rows with id >
 // after_id, ordered by id ascending). Admin only.
-func AuditExportJSONHandler(s *db.AuditStore) http.HandlerFunc {
+func AuditExportJSONHandler(s *store.AuditStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		f, ok := auditFilterFromRequest(r)
 		if !ok {

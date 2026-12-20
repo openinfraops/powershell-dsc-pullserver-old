@@ -10,7 +10,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DscSettingsDTO is the JSON body exchanged with the admin API /api/v1/dsc/settings.
@@ -99,7 +99,7 @@ type dscSettingsFlow struct {
 
 // handleGet writes the current DSC settings.
 func (f *dscSettingsFlow) handleGet() {
-	settings, err := db.GetDscSettings(f.db)
+	settings, err := store.GetDscSettings(f.db)
 	if err != nil {
 		http.Error(f.w, "Failed to load DSC settings", http.StatusInternalServerError)
 		return
@@ -122,8 +122,8 @@ func (f *dscSettingsFlow) handleGet() {
 		GroupDeploymentEnabled:        settings.GroupDeploymentEnabled,
 		QuarantineEnabled:             settings.QuarantineEnabled,
 		SamlAllowMutableNameID:        settings.SamlAllowMutableNameID,
-		GroupDeploymentPaused:         db.GroupDeploymentPaused(f.db),
-		RolloutMembershipRefreshBatch: db.RolloutMembershipRefreshBatch(f.db),
+		GroupDeploymentPaused:         store.GroupDeploymentPaused(f.db),
+		RolloutMembershipRefreshBatch: store.RolloutMembershipRefreshBatch(f.db),
 	})
 }
 
@@ -137,7 +137,7 @@ func (f *dscSettingsFlow) handlePut() {
 	if !ok {
 		return
 	}
-	current, err := db.GetDscSettings(f.db)
+	current, err := store.GetDscSettings(f.db)
 	if err != nil {
 		http.Error(f.w, "Failed to load current DSC settings", http.StatusInternalServerError)
 		return
@@ -228,13 +228,13 @@ func (f *dscSettingsFlow) validatePut(req *DscSettingsDTO) (regexVal, nonPersist
 // quarantine switch, SEC4/F15 mutable-NameID escape hatch). It returns whether
 // the quarantine switch was just being enabled, and false if a confirmation is
 // required.
-func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current db.DscSettings) (enabling bool, ok bool) {
+func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current store.DscSettings) (enabling bool, ok bool) {
 	// F2 â€” turning the quarantine switch on is destructive to tagless nodes:
 	// they stop being served immediately. Ask for an explicit confirmation that
 	// matches the number of nodes that would be quarantined.
 	enabling = req.QuarantineEnabled && !current.QuarantineEnabled
 	if enabling {
-		wouldQuarantine, qErr := db.CountWouldQuarantineAgents(f.db)
+		wouldQuarantine, qErr := store.CountWouldQuarantineAgents(f.db)
 		if qErr != nil {
 			http.Error(f.w, "Failed to compute quarantine impact", http.StatusInternalServerError)
 			return false, false
@@ -256,7 +256,7 @@ func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current db.Dsc
 	// currently bound with a mutable format, so the operator sees the impact.
 	disablingMutable := !req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
 	if disablingMutable {
-		affected, mErr := db.CountMutableSAMLNameIDUsers(f.db)
+		affected, mErr := store.CountMutableSAMLNameIDUsers(f.db)
 		if mErr != nil {
 			http.Error(f.w, "Failed to compute mutable NameID impact", http.StatusInternalServerError)
 			return false, false
@@ -278,10 +278,10 @@ func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current db.Dsc
 // savePut persists the settings, recomputes membership when the quarantine
 // switch was just enabled, writes the audit entries and the global rollout
 // pause/refresh-batch, then encodes the echoed request.
-func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current db.DscSettings, regexVal, nonPersistRegexVal *string, enabling bool) {
+func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current store.DscSettings, regexVal, nonPersistRegexVal *string, enabling bool) {
 	database := f.db
 	driver := config.Current.Database.Driver
-	if err := db.SaveDscSettings(database, driver, db.DscSettings{
+	if err := store.SaveDscSettings(database, driver, store.DscSettings{
 		CertificateRotationEnabled:  req.CertificateRotationEnabled,
 		CertificateRenewalDays:      req.CertificateRenewalDays,
 		ReregistrationMode:          req.ReregistrationMode,
@@ -309,34 +309,34 @@ func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current db.DscSettings, r
 	// switch is off, and refreshes a bounded batch per tick): the tagless nodes
 	// must be quarantined now, not on a later tick.
 	if enabling {
-		if err := db.RefreshMembershipCacheAll(database); err != nil {
+		if err := store.RefreshMembershipCacheAll(database); err != nil {
 			http.Error(f.w, "Failed to recompute membership", http.StatusInternalServerError)
 			return
 		}
 	}
-	_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.enable", "dsc_settings",
+	_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.enable", "dsc_settings",
 		fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
 		auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	if !req.QuarantineEnabled && current.QuarantineEnabled {
-		_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.disable", "dsc_settings",
+		_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.disable", "dsc_settings",
 			"Quarantine switch disabled", auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// SEC4/F15 â€” a change to the mutable-NameID escape hatch is audited as a
 	// settings update (admin only, enforced at the routing level). Turning it
 	// from 1 to 0 does not unbind anyone, but the audit records the change.
 	if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
-		_ = db.InsertAudit(database, driver, currentUserEmail(f.r, database), "settings.update", "dsc_settings",
+		_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "settings.update", "dsc_settings",
 			fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
 			auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// Partie B.2: persist the global pause and the membership refresh batch
 	// directly (they are NOT part of the DscSettings struct/column list, so
 	// they are updated via their own dedicated setters).
-	if err := db.SetGroupDeploymentPaused(database, driver, req.GroupDeploymentPaused); err != nil {
+	if err := store.SetGroupDeploymentPaused(database, driver, req.GroupDeploymentPaused); err != nil {
 		http.Error(f.w, "Failed to save rollout pause", http.StatusInternalServerError)
 		return
 	}
-	if err := db.SetRolloutMembershipRefreshBatch(database, driver, req.RolloutMembershipRefreshBatch); err != nil {
+	if err := store.SetRolloutMembershipRefreshBatch(database, driver, req.RolloutMembershipRefreshBatch); err != nil {
 		http.Error(f.w, "Failed to save membership refresh batch", http.StatusInternalServerError)
 		return
 	}
@@ -407,7 +407,7 @@ func PersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 			regexStr = strings.TrimSpace(*req.Regex)
 		}
 		if regexStr == "" {
-			settings, err := db.GetDscSettings(database)
+			settings, err := store.GetDscSettings(database)
 			if err != nil {
 				http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
 				return
@@ -425,7 +425,7 @@ func PersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "persistent_name_regex: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		matched, applied, err := db.ApplyPersistentNameRule(database, re, req.DryRun)
+		matched, applied, err := store.ApplyPersistentNameRule(database, re, req.DryRun)
 		if err != nil {
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -433,7 +433,7 @@ func PersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 		if !req.DryRun && applied > 0 {
 			actor := currentUserEmail(r, database)
 			ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-			_ = db.InsertAudit(database, config.Current.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
+			_ = store.InsertAudit(database, config.Current.Database.Driver, actor, "agent.persistent_rule_apply", "agent",
 				fmt.Sprintf("Applied persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -480,7 +480,7 @@ func NonPersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 			regexStr = strings.TrimSpace(*req.Regex)
 		}
 		if regexStr == "" {
-			settings, err := db.GetDscSettings(database)
+			settings, err := store.GetDscSettings(database)
 			if err != nil {
 				http.Error(w, "Failed to load DSC settings", http.StatusInternalServerError)
 				return
@@ -498,7 +498,7 @@ func NonPersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "non_persistent_name_regex: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		matched, applied, err := db.ApplyNonPersistentNameRule(database, re, req.DryRun)
+		matched, applied, err := store.ApplyNonPersistentNameRule(database, re, req.DryRun)
 		if err != nil {
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -506,7 +506,7 @@ func NonPersistentRuleApplyHandler(dbConn *sql.DB) http.HandlerFunc {
 		if !req.DryRun && applied > 0 {
 			actor := currentUserEmail(r, database)
 			ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-			_ = db.InsertAudit(database, config.Current.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
+			_ = store.InsertAudit(database, config.Current.Database.Driver, actor, "agent.non_persistent_rule_apply", "agent",
 				fmt.Sprintf("Applied non-persistent name rule %q: matched=%d applied=%d", regexStr, matched, applied), ip)
 		}
 		w.Header().Set("Content-Type", "application/json")

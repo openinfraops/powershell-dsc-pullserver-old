@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupRolloutAPIDB builds a DB with the full production schema (via the
@@ -48,12 +48,12 @@ func rolloutReq(t *testing.T, method, url, token, body string) *http.Request {
 // policy.
 func TestRolloutOverviewHandler_ReadableByUser(t *testing.T) {
 	database, _, userToken := setupRolloutAPIDB(t)
-	if _, err := db.CreateGroup(database, "ring-1", "", 1); err != nil {
+	if _, err := store.CreateGroup(database, "ring-1", "", 1); err != nil {
 		t.Fatalf("create group: %v", err)
 	}
 
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -91,12 +91,12 @@ func TestRolloutOverviewHandler_ReadableByUser(t *testing.T) {
 // must not appear among the deployment lots.
 func TestRolloutOverviewHandler_ExcludesQuarantine(t *testing.T) {
 	database, _, userToken := setupRolloutAPIDB(t)
-	if _, err := db.CreateGroup(database, "ring-1", "", 1); err != nil {
+	if _, err := store.CreateGroup(database, "ring-1", "", 1); err != nil {
 		t.Fatalf("create group: %v", err)
 	}
 
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -110,7 +110,7 @@ func TestRolloutOverviewHandler_ExcludesQuarantine(t *testing.T) {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	for _, g := range resp.Groups {
-		if g.Name == db.QuarantineGroupName || g.ID == db.QuarantineGroupID {
+		if g.Name == store.QuarantineGroupName || g.ID == store.QuarantineGroupID {
 			t.Fatalf("Quarantine must not appear in the rollout overview (it is not a deployment lot), got %+v", resp.Groups)
 		}
 	}
@@ -120,7 +120,7 @@ func TestRolloutOverviewHandler_ExcludesQuarantine(t *testing.T) {
 // empty reason rejected (400) and admin with a justification succeeds.
 func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	database, adminToken, userToken := setupRolloutAPIDB(t)
-	gid, err := db.CreateGroup(database, "ring-1", "", 1)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -131,7 +131,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, userToken, `{"reason":"go"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w, req)
+		RolloutGateForceHandler(store.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for user, got %d", w.Code)
@@ -142,7 +142,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, adminToken, `{"reason":""}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w2, req)
+		RolloutGateForceHandler(store.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for empty reason, got %d (body=%s)", w2.Code, w2.Body.String())
@@ -153,12 +153,12 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url, adminToken, `{"reason":"expedite"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateForceHandler(db.NewRolloutStore(database, ""))(w3, req)
+		RolloutGateForceHandler(store.NewRolloutStore(database, ""))(w3, req)
 	}
 	if w3.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w3.Code, w3.Body.String())
 	}
-	gate, err := db.GetGroupGate(database, gid)
+	gate, err := store.GetGroupGate(database, gid)
 	if err != nil {
 		t.Fatalf("GetGroupGate: %v", err)
 	}
@@ -171,7 +171,7 @@ func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {
 // (admin only, mandatory justification).
 func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	database, adminToken, _ := setupRolloutAPIDB(t)
-	gid, err := db.CreateGroup(database, "ring-1", "", 1)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -181,12 +181,12 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url+"/freeze", adminToken, `{"reason":"rollback"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateFreezeHandler(db.NewRolloutStore(database, ""))(w, req)
+		RolloutGateFreezeHandler(store.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 freeze, got %d (body=%s)", w.Code, w.Body.String())
 	}
-	gate, _ := db.GetGroupGate(database, gid)
+	gate, _ := store.GetGroupGate(database, gid)
 	if !gate.FrozenManually || gate.State != "frozen" {
 		t.Fatalf("expected manual freeze, got state=%s frozen=%v", gate.State, gate.FrozenManually)
 	}
@@ -195,12 +195,12 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, url+"/unfreeze", adminToken, `{"reason":"resume"}`)
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateUnfreezeHandler(db.NewRolloutStore(database, ""))(w2, req)
+		RolloutGateUnfreezeHandler(store.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 unfreeze, got %d (body=%s)", w2.Code, w2.Body.String())
 	}
-	gate, _ = db.GetGroupGate(database, gid)
+	gate, _ = store.GetGroupGate(database, gid)
 	if gate.FrozenManually {
 		t.Fatalf("expected unfreeze to clear frozen_manually")
 	}
@@ -210,15 +210,15 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 // validated (cycle + self rejected).
 func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 	database, adminToken, _ := setupRolloutAPIDB(t)
-	g1, _ := db.CreateGroup(database, "ring-1", "", 1)
-	g2, _ := db.CreateGroup(database, "ring-2", "", 2)
+	g1, _ := store.CreateGroup(database, "ring-1", "", 1)
+	g2, _ := store.CreateGroup(database, "ring-2", "", 2)
 
 	// Self-dependency rejected.
 	w := httptest.NewRecorder()
 	{
 		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/groups/"+itoa64(g1)+"/dependencies", adminToken, `{"depends_on_group_id":`+itoa64(g1)+`}`)
 		req.SetPathValue("id", itoa64(g1))
-		RolloutDependencyAddHandler(db.NewRolloutStore(database, ""))(w, req)
+		RolloutDependencyAddHandler(store.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for self-dependency, got %d (body=%s)", w.Code, w.Body.String())
@@ -229,12 +229,12 @@ func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/groups/"+itoa64(g2)+"/dependencies", adminToken, `{"depends_on_group_id":`+itoa64(g1)+`}`)
 		req.SetPathValue("id", itoa64(g2))
-		RolloutDependencyAddHandler(db.NewRolloutStore(database, ""))(w2, req)
+		RolloutDependencyAddHandler(store.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 add dependency, got %d (body=%s)", w2.Code, w2.Body.String())
 	}
-	deps, err := db.ListGroupDependencies(database, g2)
+	deps, err := store.ListGroupDependencies(database, g2)
 	if err != nil || len(deps) != 1 || deps[0] != g1 {
 		t.Fatalf("expected dependency on g1, got %v err=%v", deps, err)
 	}

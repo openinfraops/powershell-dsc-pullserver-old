@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ConfigurationModelDiffHandler returns the decoded MOF text of two versions of
@@ -43,12 +43,12 @@ func ConfigurationModelDiffHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		cm, err := db.GetConfigurationModel(dbConn, id)
+		cm, err := store.GetConfigurationModel(dbConn, id)
 		if err != nil {
 			http.Error(w, "Configuration not found", http.StatusNotFound)
 			return
 		}
-		other, err := db.GetConfigurationModel(dbConn, otherID)
+		other, err := store.GetConfigurationModel(dbConn, otherID)
 		if err != nil {
 			http.Error(w, "Other configuration not found", http.StatusNotFound)
 			return

@@ -9,7 +9,7 @@
 // It validates the R4 invariants at scale: the pull path is read-only (constant
 // cost, no progress query), and the monitor (the only recompute engine) stays
 // cheap and completes within its interval.
-package db
+package store
 
 import (
 	"database/sql"

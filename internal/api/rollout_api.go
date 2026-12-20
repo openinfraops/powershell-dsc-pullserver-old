@@ -9,7 +9,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ---------------------------------------------------------------------------
@@ -23,7 +23,7 @@ import (
 // store is injected at route registration (OPT6/F24).
 //
 //	GET /api/v1/rollout
-func RolloutOverviewHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		// R8 (SEC3/F14): the read-only rollout overview is visible to any
@@ -118,7 +118,7 @@ func RolloutOverviewHandler(s *db.RolloutStore) http.HandlerFunc {
 // without opening the gate or clearing the membership. Admin only.
 //
 //	PUT /api/v1/rollout/pause, body {"paused": true|false}
-func RolloutPauseHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutPauseHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -141,7 +141,7 @@ func RolloutPauseHandler(s *db.RolloutStore) http.HandlerFunc {
 		if !req.Paused {
 			action = "rollout.resume"
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, actor, action, "deployment",
+		_ = store.InsertAudit(database, config.Current.Database.Driver, actor, action, "deployment",
 			fmt.Sprintf("Global rollout pause set to %v", req.Paused),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"paused": req.Paused})
@@ -151,7 +151,7 @@ func RolloutPauseHandler(s *db.RolloutStore) http.HandlerFunc {
 // RolloutGateEventsHandler returns the append-only gate history for a group.
 //
 //	GET /api/v1/rollout/gates/{id}/events (read, any authenticated user)
-func RolloutGateEventsHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutGateEventsHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		// R8 (SEC3/F14): the gate history is readable by any authenticated user,
@@ -199,7 +199,7 @@ func RolloutGateEventsHandler(s *db.RolloutStore) http.HandlerFunc {
 // promotion gate for that version only.
 //
 //	POST /api/v1/rollout/gates/{id}/force (admin only)
-func RolloutGateForceHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutGateForceHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -229,7 +229,7 @@ func RolloutGateForceHandler(s *db.RolloutStore) http.HandlerFunc {
 // configurations until an admin unfreezes it. Mandatory justification.
 //
 //	POST /api/v1/rollout/gates/{id}/freeze (admin only)
-func RolloutGateFreezeHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutGateFreezeHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -259,7 +259,7 @@ func RolloutGateFreezeHandler(s *db.RolloutStore) http.HandlerFunc {
 // automatic gate evaluation.
 //
 //	POST /api/v1/rollout/gates/{id}/unfreeze (admin only)
-func RolloutGateUnfreezeHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutGateUnfreezeHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -289,7 +289,7 @@ func RolloutGateUnfreezeHandler(s *db.RolloutStore) http.HandlerFunc {
 // promotion_percent, failure tolerance, observation window, gate_enabled).
 //
 //	PUT /api/v1/rollout/groups/{id}/policy (admin only)
-func RolloutPolicyHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutPolicyHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -344,7 +344,7 @@ func RolloutPolicyHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, "Failed to save policy: "+err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.policy.update", "group", fmt.Sprintf("Updated rollout policy for ring id=%d (mode=%s, promotion=%.0f%%, empty_dependency=%s)", id, policy.PromotionMode, policy.PromotionPercent, policy.EmptyDependency),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"status": "updated"})
@@ -354,7 +354,7 @@ func RolloutPolicyHandler(s *db.RolloutStore) http.HandlerFunc {
 // RolloutDependenciesHandler lists a ring's upstream dependencies.
 //
 //	GET /api/v1/rollout/groups/{id}/dependencies (read, any authenticated user)
-func RolloutDependenciesHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutDependenciesHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		id, ok := parseID(w, r, "id")
 		if !ok {
@@ -374,7 +374,7 @@ func RolloutDependenciesHandler(s *db.RolloutStore) http.HandlerFunc {
 // rejecting cycles and self-dependencies.
 //
 //	POST /api/v1/rollout/groups/{id}/dependencies (admin only)
-func RolloutDependencyAddHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutDependencyAddHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -396,7 +396,7 @@ func RolloutDependencyAddHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.dependency.add", "group", fmt.Sprintf("Ring id=%d now depends on ring id=%d", id, req.DependsOn),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		writeJSON(w, map[string]interface{}{"status": "added"})
@@ -406,7 +406,7 @@ func RolloutDependencyAddHandler(s *db.RolloutStore) http.HandlerFunc {
 // RolloutDependencyRemoveHandler removes an upstream dependency edge.
 //
 //	DELETE /api/v1/rollout/groups/{id}/dependencies/{depId} (admin only)
-func RolloutDependencyRemoveHandler(s *db.RolloutStore) http.HandlerFunc {
+func RolloutDependencyRemoveHandler(s *store.RolloutStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		database := s.DB()
 		if !auth.IsAdmin(r, database) {
@@ -425,7 +425,7 @@ func RolloutDependencyRemoveHandler(s *db.RolloutStore) http.HandlerFunc {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		_ = db.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"rollout.dependency.remove", "group", fmt.Sprintf("Ring id=%d no longer depends on ring id=%d", id, depID),
 			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		w.WriteHeader(http.StatusNoContent)

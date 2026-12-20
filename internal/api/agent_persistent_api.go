@@ -11,7 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // SetAgentPersistentHandler marks/unmarks a node as persistent (#87).
@@ -53,7 +53,7 @@ func SetAgentPersistentHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		driver := config.Current.Database.Driver
-		if err := db.SetAgentPersistent(database, driver, agentId, req.Persistent); err != nil {
+		if err := store.SetAgentPersistent(database, driver, agentId, req.Persistent); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][PERSISTENT] Error setting persistent on %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -62,12 +62,12 @@ func SetAgentPersistentHandler(dbConn *sql.DB) http.HandlerFunc {
 		// Opening a re-registration window only makes sense for a persistent
 		// node; if we unmark the node, we disable the window.
 		if !req.Persistent {
-			_ = db.CloseAgentReregistrationWindow(database, driver, agentId)
+			_ = store.CloseAgentReregistrationWindow(database, driver, agentId)
 		}
 
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-		_ = db.InsertAudit(database, driver, actor, "agent.persistent", "agent",
+		_ = store.InsertAudit(database, driver, actor, "agent.persistent", "agent",
 			fmt.Sprintf("Set persistent=%t for agent %s", req.Persistent, agentId), ip)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -109,7 +109,7 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 		driver := config.Current.Database.Driver
 		// Switches back to the normal processing state; the configuration will be
 		// recalculated and served again.
-		if err := db.SetAgentState(database, driver, agentId, "pending_apply"); err != nil {
+		if err := store.SetAgentState(database, driver, agentId, "pending_apply"); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][APPROVE-REREG] Error clearing pending_reregistration on %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -117,7 +117,7 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 		if _, err := database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][APPROVE-REREG] Error marking needs_recompile on %s: %v", agentId, err))
 		}
-		_ = db.CloseAgentReregistrationWindow(database, driver, agentId)
+		_ = store.CloseAgentReregistrationWindow(database, driver, agentId)
 
 		var nodeName string
 		_ = database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName)
@@ -125,7 +125,7 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-		_ = db.InsertAudit(database, driver, actor, "agent.approve_reregistration", "agent",
+		_ = store.InsertAudit(database, driver, actor, "agent.approve_reregistration", "agent",
 			fmt.Sprintf("Approved re-registration of persistent agent %s (node_name=%s)", agentId, nodeName), ip)
 
 		w.Header().Set("Content-Type", "application/json")
@@ -162,7 +162,7 @@ func SetReregistrationWindowHandler(dbConn *sql.DB) http.HandlerFunc {
 		// for a persistent node is dsc_settings.reregistration_mode). Opening a window
 		// under any other mode would silently have no effect and mislead the
 		// operator, so we refuse the request.
-		settings, sErr := db.GetDscSettings(database)
+		settings, sErr := store.GetDscSettings(database)
 		if sErr == nil && !strings.EqualFold(strings.TrimSpace(settings.ReregistrationMode), "window") {
 			http.Error(w, "Opening a re-registration window requires reregistration_mode=window (see DSC settings)", http.StatusBadRequest)
 			return
@@ -199,7 +199,7 @@ func SetReregistrationWindowHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		driver := config.Current.Database.Driver
-		if err := db.OpenAgentReregistrationWindow(database, driver, agentId, until); err != nil {
+		if err := store.OpenAgentReregistrationWindow(database, driver, agentId, until); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][REREG-WINDOW] Error opening window on %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -207,7 +207,7 @@ func SetReregistrationWindowHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
-		_ = db.InsertAudit(database, driver, actor, "agent.reregistration_window", "agent",
+		_ = store.InsertAudit(database, driver, actor, "agent.reregistration_window", "agent",
 			fmt.Sprintf("Opened re-registration window for agent %s until %s", agentId, until.UTC().Format(time.RFC3339)), ip)
 
 		w.Header().Set("Content-Type", "application/json")

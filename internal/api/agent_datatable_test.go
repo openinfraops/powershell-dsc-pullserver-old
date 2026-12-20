@@ -10,7 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // TestListAgentsDataTable_CertAtRisk verifies that the server-side filter
@@ -35,13 +35,13 @@ func TestListAgentsDataTable_CertAtRisk(t *testing.T) {
 	}
 
 	// Inject the shared DB and the config (sqlite driver).
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	defer func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	}()
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{
 		Database: config.DBConfig{Driver: "sqlite"},
 	}

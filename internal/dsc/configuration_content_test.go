@@ -20,7 +20,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // testutil.GenDSCClientCert generates a self-signed certificate representing the client
@@ -58,7 +58,7 @@ func genDSCClientCert(t *testing.T) *x509.Certificate {
 // certificate whose thumbprint exactly matched the one in the DB.
 func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T) {
 	database := testutil.SetupAgentsDB(t)
-	nodeStore := db.NewNodeStore(database, "")
+	nodeStore := store.NewNodeStore(database, "")
 	if _, err := database.Exec(`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`); err != nil {
 		t.Fatalf("create agent_configurations: %v", err)
 	}
@@ -87,13 +87,13 @@ func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T)
 	}
 
 	// Inject the shared DB and the app config (client cert validation ON).
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	defer func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	}()
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{
 		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(true), BypassCAValidation: true},
 	}
@@ -145,7 +145,7 @@ func seedGatedRingForTest(t *testing.T, database *sql.DB) {
 
 func TestConfigurationContent_Quarantined_403(t *testing.T) {
 	database := setupDSCIntegrationDB(t)
-	nodeStore := db.NewNodeStore(database, "")
+	nodeStore := store.NewNodeStore(database, "")
 	// The membership tables make IsAgentQuarantined resolvable; the node carries no
 	// tag, so it is quarantined (R3).
 	testutil.SeedMembershipForTagTest(t, database)
@@ -176,7 +176,7 @@ func TestConfigurationContent_Quarantined_403(t *testing.T) {
 
 func TestConfigurationContent_Gated_403(t *testing.T) {
 	database := setupDSCIntegrationDB(t)
-	nodeStore := db.NewNodeStore(database, "")
+	nodeStore := store.NewNodeStore(database, "")
 	seedGatedRingForTest(t, database)
 	testutil.InjectShared(t, database, true)
 

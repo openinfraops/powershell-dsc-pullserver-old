@@ -1,4 +1,4 @@
-package db
+package store
 
 // MSSQL integration test.
 //

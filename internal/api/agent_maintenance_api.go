@@ -10,7 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // SetAgentMaintenanceHandler enters or exits maintenance for a node.
@@ -65,7 +65,7 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 		_ = database.QueryRow(`SELECT maintenance, maintenance_reason, maintenance_since FROM agents WHERE agent_id = ?`, agentId).Scan(&wasMaintenance, &prevReason, &prevSince)
 
 		driver := config.Current.Database.Driver
-		if err := db.SetAgentMaintenance(database, driver, agentId, req.Maintenance, req.Reason); err != nil {
+		if err := store.SetAgentMaintenance(database, driver, agentId, req.Maintenance, req.Reason); err != nil {
 			logs.WriteLogFile(fmt.Sprintf("ERROR [API][MAINTENANCE] Error setting maintenance on %s: %v", agentId, err))
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
@@ -82,7 +82,7 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 		if !wasMaintenance {
 			before = "maintenance=false"
 		}
-		_ = db.InsertAuditBeforeAfter(database, driver, actor, action, "agent",
+		_ = store.InsertAuditBeforeAfter(database, driver, actor, action, "agent",
 			fmt.Sprintf("Set maintenance=%t for agent %s (reason=%q)", req.Maintenance, agentId, req.Reason),
 			before, after, ip)
 

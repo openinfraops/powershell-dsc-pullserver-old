@@ -9,7 +9,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // Canonical keys of the scheduled tasks (identify scheduler_tasks rows).
@@ -56,22 +56,22 @@ func NewSchedulerRecorder(dbConn *sql.DB, driver string) SchedulerRecorder {
 }
 
 func (r SchedulerRecorder) UpsertTask(taskName, displayName string, nextRunAt *time.Time) error {
-	return db.UpsertSchedulerTask(r.dbConn, r.driver, taskName, displayName, nextRunAt)
+	return store.UpsertSchedulerTask(r.dbConn, r.driver, taskName, displayName, nextRunAt)
 }
 
 func (r SchedulerRecorder) BeginRun(taskName, displayName, triggerSource string, startedAt time.Time, nextRunAt *time.Time) error {
-	return db.BeginSchedulerTaskRun(r.dbConn, r.driver, taskName, displayName, triggerSource, startedAt, nextRunAt)
+	return store.BeginSchedulerTaskRun(r.dbConn, r.driver, taskName, displayName, triggerSource, startedAt, nextRunAt)
 }
 
 func (r SchedulerRecorder) CompleteRun(taskName, status, message string, finishedAt time.Time, nextRunAt *time.Time) error {
-	return db.CompleteSchedulerTaskRun(r.dbConn, r.driver, taskName, status, message, finishedAt, nextRunAt)
+	return store.CompleteSchedulerTaskRun(r.dbConn, r.driver, taskName, status, message, finishedAt, nextRunAt)
 }
 
 // BuildScheduledTasks builds the list of scheduled tasks from the current
 // configuration. Disabled (or misconfigured) tasks are included but marked
 // disabled: they remain registered in scheduler_tasks (the Scheduler page shows
 // them as inactive) but do not run.
-func BuildScheduledTasks(dbConn *sql.DB, repoSettings db.ConfigurationRepoSettings) []service.ScheduledTask {
+func BuildScheduledTasks(dbConn *sql.DB, repoSettings store.ConfigurationRepoSettings) []service.ScheduledTask {
 	cfg := config.Current.DSCPullServer
 	return []service.ScheduledTask{
 		reportCleanupTask(cfg),
@@ -107,12 +107,12 @@ func reportCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			deleted, err := db.CleanupOldReports(dbConn, driver, retentionDays)
+			deleted, err := store.CleanupOldReports(dbConn, driver, retentionDays)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [REPORT CLEANUP] %v", err))
 				return "", err
 			}
-			occPurged, occErr := db.PurgeErrorOccurrences(dbConn, driver, retentionDays)
+			occPurged, occErr := store.PurgeErrorOccurrences(dbConn, driver, retentionDays)
 			if occErr != nil {
 				logs.WriteLogFile(fmt.Sprintf("WARN [REPORT CLEANUP] Error purging error occurrences: %v", occErr))
 			}
@@ -141,12 +141,12 @@ func agentPurgeTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			purged, err := db.PurgeDeletedAgents(dbConn, driver, retentionDays)
+			purged, err := store.PurgeDeletedAgents(dbConn, driver, retentionDays)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [AGENT PURGE] %v", err))
 				return "", err
 			}
-			occPurged, occErr := db.PurgeEphemeralErrorOccurrences(dbConn)
+			occPurged, occErr := store.PurgeEphemeralErrorOccurrences(dbConn)
 			if occErr != nil {
 				logs.WriteLogFile(fmt.Sprintf("WARN [AGENT PURGE] Error purging ephemeral error occurrences: %v", occErr))
 			}
@@ -175,7 +175,7 @@ func configurationVersionCleanupTask(cfg config.HTTPConfig) service.ScheduledTas
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			pruned, err := db.PruneOldConfigurationVersions(dbConn, maxKeep)
+			pruned, err := store.PruneOldConfigurationVersions(dbConn, maxKeep)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIG VERSION CLEANUP] %v", err))
 				return "", err
@@ -207,7 +207,7 @@ func ephemeralNodeCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			trashed, err := db.TrashInactiveEphemeralNodes(dbConn, driver, inactiveDays)
+			trashed, err := store.TrashInactiveEphemeralNodes(dbConn, driver, inactiveDays)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [EPHEMERAL NODE CLEANUP] %v", err))
 				return "", err
@@ -224,7 +224,7 @@ func ephemeralNodeCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 	enabled := cfg.EnableErrorDetection
 	interval := intervalFromMins(cfg.ErrorDetectionIntervalMins, 5)
-	detParams := db.ErrorDetectionParams{
+	detParams := store.ErrorDetectionParams{
 		Now:              time.Now().UTC(),
 		SpikeMinNodes:    5,
 		SpikePercent:     10,
@@ -259,7 +259,7 @@ func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			results, err := db.RunErrorDetection(dbConn, detParams)
+			results, err := store.RunErrorDetection(dbConn, detParams)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [ERROR DETECTION] %v", err))
 				return "", err
@@ -277,7 +277,7 @@ func errorDetectionTask(cfg config.HTTPConfig) service.ScheduledTask {
 			// reappears is unarchived and set back to "reopened".
 			archived := int64(0)
 			if archiveDays := cfg.ErrorArchiveResolvedAfterDays; archiveDays > 0 {
-				archived, err = db.ArchiveResolvedErrorGroups(dbConn, driver, archiveDays, time.Now())
+				archived, err = store.ArchiveResolvedErrorGroups(dbConn, driver, archiveDays, time.Now())
 				if err != nil {
 					logs.WriteLogFile(fmt.Sprintf("ERROR [ERROR DETECTION] auto-archive: %v", err))
 				} else if archived > 0 {
@@ -301,15 +301,15 @@ func driftDetectionTask(dbConn *sql.DB, cfg config.HTTPConfig) service.Scheduled
 	// the authoritative source, falling back to config.json then to the built-in
 	// defaults when a knob is not configured (NULL). Centralizing them makes the
 	// setting consistent across multiple application nodes.
-	var dcfg db.DriftConfig
-	if settings, err := db.GetDscSettings(dbConn); err == nil {
-		dcfg = db.ResolveDriftConfig(settings, cfg)
+	var dcfg store.DriftConfig
+	if settings, err := store.GetDscSettings(dbConn); err == nil {
+		dcfg = store.ResolveDriftConfig(settings, cfg)
 	} else {
-		dcfg = db.ResolveDriftConfig(db.DscSettings{}, cfg)
+		dcfg = store.ResolveDriftConfig(store.DscSettings{}, cfg)
 	}
 	enabled := dcfg.Enabled
 	interval := intervalFromMins(int(dcfg.Interval/time.Minute), 5)
-	detParams := db.DriftDetectionParams{
+	detParams := store.DriftDetectionParams{
 		Now:       time.Now().UTC(),
 		Repeat:    dcfg.Repeat,
 		Period:    dcfg.Period,
@@ -324,7 +324,7 @@ func driftDetectionTask(dbConn *sql.DB, cfg config.HTTPConfig) service.Scheduled
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			events, err := db.RunDriftDetection(dbConn, detParams)
+			events, err := store.RunDriftDetection(dbConn, detParams)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [DRIFT DETECTION] %v", err))
 				return "", err
@@ -358,7 +358,7 @@ func rolloutMonitorTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     true,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			msg, err := db.RunRolloutMonitor(dbConn, driver)
+			msg, err := store.RunRolloutMonitor(dbConn, driver)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [ROLLOUT MONITOR] %v", err))
 				return "", err
@@ -388,7 +388,7 @@ func driftRetentionTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			deleted, err := db.PurgeOldDriftEvents(dbConn, driver, retentionDays)
+			deleted, err := store.PurgeOldDriftEvents(dbConn, driver, retentionDays)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [DRIFT RETENTION] %v", err))
 				return "", err
@@ -416,12 +416,12 @@ func releaseCheckTask(cfg config.HTTPConfig) service.ScheduledTask {
 			result, err := service.CheckLatestRelease(buildinfo.Version)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] %v", err))
-				if persistErr := db.PersistReleaseCheckFailure(dbConn, driver); persistErr != nil {
+				if persistErr := store.PersistReleaseCheckFailure(dbConn, driver); persistErr != nil {
 					logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] Failed to persist failure: %v", persistErr))
 				}
 				return "", err
 			}
-			if persistErr := db.PersistReleaseCheckSuccess(dbConn, driver, result.LatestRelease, result.LatestReleaseURL, result.UpdateAvailable); persistErr != nil {
+			if persistErr := store.PersistReleaseCheckSuccess(dbConn, driver, result.LatestRelease, result.LatestReleaseURL, result.UpdateAvailable); persistErr != nil {
 				logs.WriteLogFile(fmt.Sprintf("WARN [RELEASE CHECK] Failed to persist result: %v", persistErr))
 			}
 			if result.UpdateAvailable {
@@ -457,7 +457,7 @@ func indexMaintenanceTask(cfg config.HTTPConfig) service.ScheduledTask {
 		Enabled:     enabled,
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
-			message, err := db.RunIndexMaintenance(dbConn, driver, vacuum)
+			message, err := store.RunIndexMaintenance(dbConn, driver, vacuum)
 			if err != nil {
 				logs.WriteLogFile(fmt.Sprintf("ERROR [INDEX MAINTENANCE] %v", err))
 				return "", err
@@ -495,7 +495,7 @@ func logCleanupTask(cfg config.HTTPConfig) service.ScheduledTask {
 // configurationRepoSyncTask synchronizes the Git repository and compiles then
 // imports the MOF, without resolving node contexts as long as the repository has
 // not changed.
-func configurationRepoSyncTask(repoSettings db.ConfigurationRepoSettings) service.ScheduledTask {
+func configurationRepoSyncTask(repoSettings store.ConfigurationRepoSettings) service.ScheduledTask {
 	interval := intervalFromMins(repoSettings.SyncIntervalMins, 60)
 	repoCfg := service.ConfigurationRepoConfig{
 		URL:                         repoSettings.URL,
@@ -524,18 +524,18 @@ func configurationRepoSyncTask(repoSettings db.ConfigurationRepoSettings) servic
 			// synchronized first, and node properties are only resolved if the
 			// repository has changed (actual compilation).
 			runConfig.ResolveNodeContexts = func() ([]service.NodeCompilationContext, error) {
-				contexts, _, contextErr := db.ListNodeCompilationContextsWithAgentIDs(dbConn)
+				contexts, _, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn)
 				return contexts, contextErr
 			}
 			process := func(compiled []service.CompiledConfiguration) (int, error) {
 				if len(compiled) == 0 {
 					return 0, nil
 				}
-				_, nodeAgentIDs, contextErr := db.ListNodeCompilationContextsWithAgentIDs(dbConn)
+				_, nodeAgentIDs, contextErr := store.ListNodeCompilationContextsWithAgentIDs(dbConn)
 				if contextErr != nil {
 					return 0, contextErr
 				}
-				return db.ImportCompiledConfigurationsAndAssign(dbConn, compiled, nodeAgentIDs)
+				return store.ImportCompiledConfigurationsAndAssign(dbConn, compiled, nodeAgentIDs)
 			}
 			changed, err := service.RunConfigurationRepoSync(runConfig, process)
 			if err != nil {

@@ -15,7 +15,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // Helper: extract module name/version from .psd1
@@ -131,7 +131,7 @@ func (f *moduleUploadFlow) handleZip() bool {
 		if driverName != "" {
 			// Insert audit log (uses the same InsertAudit path as the .nupkg case,
 			// so the entry matches the real `audit` table schema).
-			_ = internaldb.InsertAudit(f.db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (zip)", name, version), "")
+			_ = store.InsertAudit(f.db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (zip)", name, version), "")
 		}
 		f.w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		fmt.Fprintf(f.w, "Module %s v%s uploaded and processed as zip.\n", name, version)
@@ -281,7 +281,7 @@ func (f *moduleUploadFlow) processNupkg() {
 	// Try to load driver name for audit
 	driverName := config.Current.Database.Driver
 	if driverName != "" {
-		_ = internaldb.InsertAudit(f.db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (nupkg)", name, version), "")
+		_ = store.InsertAudit(f.db, driverName, user, "create", "module", fmt.Sprintf("Added module: %s v%s (nupkg)", name, version), "")
 	}
 }
 

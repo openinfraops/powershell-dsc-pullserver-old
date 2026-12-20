@@ -7,7 +7,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // healthResponse is the JSON payload of GET /health. It is intentionally
@@ -36,7 +36,7 @@ func HealthHandler(dbConn *sql.DB) http.HandlerFunc {
 		resp := healthResponse{Status: "ok", Version: buildinfo.Version}
 		resp.DB.Reachable = true
 
-		running, err := internaldb.CountRunningSchedulerTasks(dbConn)
+		running, err := store.CountRunningSchedulerTasks(dbConn)
 		if err != nil {
 			resp.DB.Reachable = false
 			resp.DB.Error = err.Error()

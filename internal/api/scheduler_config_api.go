@@ -13,7 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 const (
@@ -109,7 +109,7 @@ func schedulerNextRunFromConfig(dbConn *sql.DB, taskName string) *time.Time {
 		n := now.Add(time.Hour)
 		return &n
 	case schedulerTaskConfigurationRepoSync:
-		settings, err := db.GetConfigurationRepoSettings(dbConn)
+		settings, err := store.GetConfigurationRepoSettings(dbConn)
 		if err != nil || !settings.Enabled {
 			return nil
 		}
@@ -163,17 +163,17 @@ func schedulerNextRunFromConfig(dbConn *sql.DB, taskName string) *time.Time {
 		// Drift detection is configured in the database (dsc_settings, shared
 		// across nodes) with config.json as fallback, so resolve the effective
 		// config the same way the drift task does.
-		settings, err := db.GetDscSettings(dbConn)
+		settings, err := store.GetDscSettings(dbConn)
 		if err != nil {
 			return nil
 		}
-		driftCfg := db.ResolveDriftConfig(settings, config.Current.DSCPullServer)
+		driftCfg := store.ResolveDriftConfig(settings, config.Current.DSCPullServer)
 		if !driftCfg.Enabled {
 			return nil
 		}
 		interval := driftCfg.Interval
 		if interval <= 0 {
-			interval = db.DefaultDriftDetectionInterval
+			interval = store.DefaultDriftDetectionInterval
 		}
 		n := now.Add(interval)
 		return &n
@@ -233,7 +233,7 @@ func schedulerEnabledFromConfig(dbConn *sql.DB, taskName string) bool {
 	case schedulerTaskLogCleanup:
 		return config.Current.DSCPullServer.EnableLogRotation
 	case schedulerTaskConfigurationRepoSync:
-		settings, err := db.GetConfigurationRepoSettings(dbConn)
+		settings, err := store.GetConfigurationRepoSettings(dbConn)
 		return err == nil && settings.Enabled
 	case schedulerTaskAgentPurge:
 		return config.Current.DSCPullServer.EnableAgentPurge
@@ -244,11 +244,11 @@ func schedulerEnabledFromConfig(dbConn *sql.DB, taskName string) bool {
 	case schedulerTaskIndexMaintenance:
 		return config.Current.DSCPullServer.EnableIndexMaintenance
 	case schedulerTaskDriftDetection:
-		settings, err := db.GetDscSettings(dbConn)
+		settings, err := store.GetDscSettings(dbConn)
 		if err != nil {
 			return false
 		}
-		return db.ResolveDriftConfig(settings, config.Current.DSCPullServer).Enabled
+		return store.ResolveDriftConfig(settings, config.Current.DSCPullServer).Enabled
 	default:
 		return true
 	}
@@ -288,7 +288,7 @@ func (f *schedulerConfigFlow) handleGet() {
 		logRotateMaxBackups = 5
 		logRotateMaxAgeDays = 30
 	}
-	repoSettings, err := db.GetConfigurationRepoSettings(f.db)
+	repoSettings, err := store.GetConfigurationRepoSettings(f.db)
 	if err != nil {
 		http.Error(f.w, "Failed to load configuration repository settings", http.StatusInternalServerError)
 		return
@@ -527,11 +527,11 @@ func (f *schedulerConfigFlow) saveRepoSettings(req *SchedulerConfigDTO) bool {
 	database := f.db
 	saveRepoPassword := req.ConfigurationRepoPassword
 	if passwordPreservesExisting(saveRepoPassword) {
-		if existing, gerr := db.GetConfigurationRepoSettings(database); gerr == nil {
+		if existing, gerr := store.GetConfigurationRepoSettings(database); gerr == nil {
 			saveRepoPassword = existing.RepositoryPassword
 		}
 	}
-	if err := db.SaveConfigurationRepoSettings(database, config.Current.Database.Driver, db.ConfigurationRepoSettings{
+	if err := store.SaveConfigurationRepoSettings(database, config.Current.Database.Driver, store.ConfigurationRepoSettings{
 		Enabled:                   req.EnableConfigurationRepoSync,
 		URL:                       req.ConfigurationRepoURL,
 		Branch:                    req.ConfigurationRepoBranch,
@@ -606,7 +606,7 @@ func (f *schedulerConfigFlow) auditUpdate(req *SchedulerConfigDTO) {
 		req.IndexMaintenanceIntervalMins,
 		req.IndexMaintenanceVacuum,
 	)
-	_ = db.InsertAudit(auditDB, driverName, schedulerActorEmail(f.r, f.db), "update", "scheduler_config", details, f.r.RemoteAddr)
+	_ = store.InsertAudit(auditDB, driverName, schedulerActorEmail(f.r, f.db), "update", "scheduler_config", details, f.r.RemoteAddr)
 }
 
 // SchedulerConfigAPIHandler exposes the scheduler configuration (config.json's
@@ -645,19 +645,19 @@ func SchedulerRunCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskReportCleanup)
-		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, schedulerDisplayName(schedulerTaskReportCleanup), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, schedulerDisplayName(schedulerTaskReportCleanup), "manual", startedAt, nextRun)
 
-		deleted, err := db.CleanupOldReports(database, config.Current.Database.Driver, retentionDays)
+		deleted, err := store.CleanupOldReports(database, config.Current.Database.Driver, retentionDays)
 		if err != nil {
-			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReportCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReportCleanup, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile("INFO [REPORT CLEANUP] Manual cleanup triggered from admin")
-		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskReportCleanup, deleted), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "success", fmt.Sprintf("Deleted %d old report(s)", deleted), time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskReportCleanup, deleted), r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskReportCleanup, "success", fmt.Sprintf("Deleted %d old report(s)", deleted), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"deleted": deleted})
 	}
@@ -682,19 +682,19 @@ func SchedulerRunAgentPurgeAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskAgentPurge)
-		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, schedulerDisplayName(schedulerTaskAgentPurge), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, schedulerDisplayName(schedulerTaskAgentPurge), "manual", startedAt, nextRun)
 
-		purged, err := db.PurgeDeletedAgents(database, config.Current.Database.Driver, retentionDays)
+		purged, err := store.PurgeDeletedAgents(database, config.Current.Database.Driver, retentionDays)
 		if err != nil {
-			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskAgentPurge, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskAgentPurge, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Agent purge failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [AGENT PURGE] Manual purge triggered from admin, purged=%d", purged))
-		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, purged=%d", schedulerTaskAgentPurge, purged), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "success", fmt.Sprintf("Purged %d trashed agent(s)", purged), time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, purged=%d", schedulerTaskAgentPurge, purged), r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskAgentPurge, "success", fmt.Sprintf("Purged %d trashed agent(s)", purged), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"purged": purged})
 	}
@@ -719,19 +719,19 @@ func SchedulerRunEphemeralNodeCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskEphemeralNodeCleanup)
-		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, schedulerDisplayName(schedulerTaskEphemeralNodeCleanup), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, schedulerDisplayName(schedulerTaskEphemeralNodeCleanup), "manual", startedAt, nextRun)
 
-		trashed, err := db.TrashInactiveEphemeralNodes(database, config.Current.Database.Driver, inactiveDays)
+		trashed, err := store.TrashInactiveEphemeralNodes(database, config.Current.Database.Driver, inactiveDays)
 		if err != nil {
-			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskEphemeralNodeCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskEphemeralNodeCleanup, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Ephemeral node cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [EPHEMERAL NODE CLEANUP] Manual cleanup triggered from admin, trashed=%d", trashed))
-		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, trashed=%d", schedulerTaskEphemeralNodeCleanup, trashed), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "success", fmt.Sprintf("Trashed %d inactive ephemeral node(s)", trashed), time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, trashed=%d", schedulerTaskEphemeralNodeCleanup, trashed), r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskEphemeralNodeCleanup, "success", fmt.Sprintf("Trashed %d inactive ephemeral node(s)", trashed), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"trashed": trashed})
 	}
@@ -756,19 +756,19 @@ func SchedulerRunConfigurationVersionCleanupAPIHandler(dbConn *sql.DB) http.Hand
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskConfigurationVersionCleanup)
-		_ = db.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, schedulerDisplayName(schedulerTaskConfigurationVersionCleanup), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, schedulerDisplayName(schedulerTaskConfigurationVersionCleanup), "manual", startedAt, nextRun)
 
-		pruned, err := db.PruneOldConfigurationVersions(database, maxKeep)
+		pruned, err := store.PruneOldConfigurationVersions(database, maxKeep)
 		if err != nil {
-			_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationVersionCleanup, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationVersionCleanup, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Configuration version cleanup failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [CONFIG VERSION CLEANUP] Manual cleanup triggered from admin, pruned=%d", pruned))
-		_ = db.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, pruned=%d", schedulerTaskConfigurationVersionCleanup, pruned), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "success", fmt.Sprintf("Pruned %d configuration version(s)", pruned), time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, config.Current.Database.Driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, pruned=%d", schedulerTaskConfigurationVersionCleanup, pruned), r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, config.Current.Database.Driver, schedulerTaskConfigurationVersionCleanup, "success", fmt.Sprintf("Pruned %d configuration version(s)", pruned), time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int64{"pruned": pruned})
 	}
@@ -790,19 +790,19 @@ func SchedulerRunIndexMaintenanceAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskIndexMaintenance)
-		_ = db.BeginSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, schedulerDisplayName(schedulerTaskIndexMaintenance), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, schedulerDisplayName(schedulerTaskIndexMaintenance), "manual", startedAt, nextRun)
 
-		message, err := db.RunIndexMaintenance(database, driver, vacuum)
+		message, err := store.RunIndexMaintenance(database, driver, vacuum)
 		if err != nil {
-			_ = db.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskIndexMaintenance, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskIndexMaintenance, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Index maintenance failed", http.StatusInternalServerError)
 			return
 		}
 
 		logs.WriteLogFile(fmt.Sprintf("INFO [INDEX MAINTENANCE] Manual run triggered from admin: %s", message))
-		_ = db.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, %s", schedulerTaskIndexMaintenance, message), r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, "success", message, time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, %s", schedulerTaskIndexMaintenance, message), r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, driver, schedulerTaskIndexMaintenance, "success", message, time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{"message": message})
 	}
@@ -849,27 +849,27 @@ func SchedulerRunReleaseCheckAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		nextRun := schedulerNextRunFromConfig(dbConn, schedulerTaskReleaseCheck)
 		database := dbConn
 		{
-			_ = db.BeginSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, schedulerDisplayName(schedulerTaskReleaseCheck), "manual", startedAt, nextRun)
+			_ = store.BeginSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, schedulerDisplayName(schedulerTaskReleaseCheck), "manual", startedAt, nextRun)
 		}
 		if err != nil {
 			http.Error(w, "Release check failed", http.StatusInternalServerError)
 			logs.WriteLogFile("WARN [RELEASE CHECK] Manual release check failed: " + err.Error())
 			{
-				_ = db.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReleaseCheck, err.Error()), r.RemoteAddr)
-				_ = db.CompleteSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, "error", err.Error(), time.Now().UTC(), nextRun)
+				_ = store.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskReleaseCheck, err.Error()), r.RemoteAddr)
+				_ = store.CompleteSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, "error", err.Error(), time.Now().UTC(), nextRun)
 			}
 			{
-				_ = db.PersistReleaseCheckFailure(database, driverName)
+				_ = store.PersistReleaseCheckFailure(database, driverName)
 			}
 			return
 		}
 		{
-			_ = db.PersistReleaseCheckSuccess(database, driverName, result.LatestRelease, result.LatestReleaseURL, result.UpdateAvailable)
+			_ = store.PersistReleaseCheckSuccess(database, driverName, result.LatestRelease, result.LatestReleaseURL, result.UpdateAvailable)
 			msg := "Already up to date"
 			if result.UpdateAvailable {
 				msg = fmt.Sprintf("Update available: %s", result.LatestRelease)
 			}
-			_ = db.CompleteSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, "success", msg, time.Now().UTC(), nextRun)
+			_ = store.CompleteSchedulerTaskRun(database, driverName, schedulerTaskReleaseCheck, "success", msg, time.Now().UTC(), nextRun)
 		}
 
 		if result.UpdateAvailable {
@@ -878,7 +878,7 @@ func SchedulerRunReleaseCheckAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			logs.WriteLogFile("INFO [RELEASE CHECK] Manual check: already up to date current=" + result.CurrentVersion)
 		}
 		{
-			_ = db.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, update_available=%t, latest=%s", schedulerTaskReleaseCheck, result.UpdateAvailable, result.LatestRelease), r.RemoteAddr)
+			_ = store.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, update_available=%t, latest=%s", schedulerTaskReleaseCheck, result.UpdateAvailable, result.LatestRelease), r.RemoteAddr)
 		}
 
 		w.Header().Set("Content-Type", "application/json")
@@ -898,7 +898,7 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		database := dbConn
-		repoSettings, err := db.GetConfigurationRepoSettings(database)
+		repoSettings, err := store.GetConfigurationRepoSettings(database)
 		if err != nil {
 			http.Error(w, "Failed to load configuration repository settings", http.StatusInternalServerError)
 			return
@@ -910,20 +910,20 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		startedAt := time.Now().UTC()
 		nextRun := schedulerNextRunFromConfig(database, schedulerTaskConfigurationRepoSync)
 		driver := config.Current.Database.Driver
-		_ = db.BeginSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, schedulerDisplayName(schedulerTaskConfigurationRepoSync), "manual", startedAt, nextRun)
+		_ = store.BeginSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, schedulerDisplayName(schedulerTaskConfigurationRepoSync), "manual", startedAt, nextRun)
 		config := service.ConfigurationRepoConfig{URL: repoSettings.URL, Branch: repoSettings.Branch, Directory: repoSettings.Directory, CompilerScript: repoSettings.CompilerScript, PowerShellExecutable: repoSettings.PowerShellExecutable, RepositoryUsername: repoSettings.RepositoryUsername, RepositoryPassword: repoSettings.RepositoryPassword, SecretCertificateFile: config.SecretCertFile(), SecretCertificateThumbprint: config.SecretCertThumbprint()}
-		contexts, nodeAgentIDs, err := db.ListNodeCompilationContextsWithAgentIDs(database)
+		contexts, nodeAgentIDs, err := store.ListNodeCompilationContextsWithAgentIDs(database)
 		if err != nil {
 			http.Error(w, "Failed to load node compilation contexts", http.StatusInternalServerError)
 			return
 		}
 		config.NodeContexts = contexts
 		changed, err := service.RunConfigurationRepoSync(config, func(compiled []service.CompiledConfiguration) (int, error) {
-			return db.ImportCompiledConfigurationsAndAssign(database, compiled, nodeAgentIDs)
+			return store.ImportCompiledConfigurationsAndAssign(database, compiled, nodeAgentIDs)
 		})
 		if err != nil {
-			_ = db.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationRepoSync, err.Error()), r.RemoteAddr)
-			_ = db.CompleteSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, "error", err.Error(), time.Now().UTC(), nextRun)
+			_ = store.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskConfigurationRepoSync, err.Error()), r.RemoteAddr)
+			_ = store.CompleteSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, "error", err.Error(), time.Now().UTC(), nextRun)
 			http.Error(w, "Configuration repository sync failed", http.StatusInternalServerError)
 			return
 		}
@@ -933,8 +933,8 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			_, _ = database.Exec(`UPDATE agents SET needs_recompile = 0`)
 		}
 		message := fmt.Sprintf("Updated configurations: %d", changed)
-		_ = db.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", "Manual run: "+schedulerTaskConfigurationRepoSync+", "+message, r.RemoteAddr)
-		_ = db.CompleteSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, "success", message, time.Now().UTC(), nextRun)
+		_ = store.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", "Manual run: "+schedulerTaskConfigurationRepoSync+", "+message, r.RemoteAddr)
+		_ = store.CompleteSchedulerTaskRun(database, driver, schedulerTaskConfigurationRepoSync, "success", message, time.Now().UTC(), nextRun)
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"updated": changed})
 	}
@@ -952,14 +952,14 @@ func SchedulerRunLogCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		driverName := config.Current.Database.Driver
 		database := dbConn
 		{
-			_ = db.BeginSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, schedulerDisplayName(schedulerTaskLogCleanup), "manual", startedAt, nextRun)
+			_ = store.BeginSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, schedulerDisplayName(schedulerTaskLogCleanup), "manual", startedAt, nextRun)
 		}
 
 		deleted, err := logs.RunLogBackupCleanupNow()
 		if err != nil {
 			{
-				_ = db.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskLogCleanup, err.Error()), r.RemoteAddr)
-				_ = db.CompleteSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
+				_ = store.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run failed: %s, error=%s", schedulerTaskLogCleanup, err.Error()), r.RemoteAddr)
+				_ = store.CompleteSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, "error", err.Error(), time.Now().UTC(), nextRun)
 			}
 			http.Error(w, "Log cleanup failed", http.StatusInternalServerError)
 			return
@@ -967,10 +967,10 @@ func SchedulerRunLogCleanupAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		_ = logs.WriteLogFile("INFO [LOG ROTATION] Manual backup cleanup triggered from admin")
 		{
-			_ = db.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskLogCleanup, deleted), r.RemoteAddr)
+			_ = store.InsertAudit(database, driverName, schedulerActorEmail(r, database), "run", "scheduler_task", fmt.Sprintf("Manual run: %s, deleted=%d", schedulerTaskLogCleanup, deleted), r.RemoteAddr)
 		}
 		{
-			_ = db.CompleteSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, "success", fmt.Sprintf("Deleted %d backup(s)", deleted), time.Now().UTC(), nextRun)
+			_ = store.CompleteSchedulerTaskRun(database, driverName, schedulerTaskLogCleanup, "success", fmt.Sprintf("Deleted %d backup(s)", deleted), time.Now().UTC(), nextRun)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]int{"deleted": deleted})
@@ -996,12 +996,12 @@ func SchedulerTasksAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			schedulerTaskIndexMaintenance,
 			schedulerTaskDriftDetection,
 		} {
-			if err := db.UpsertSchedulerTask(database, driver, taskKey, schedulerDisplayName(taskKey), schedulerNextRunFromConfig(database, taskKey)); err != nil {
+			if err := store.UpsertSchedulerTask(database, driver, taskKey, schedulerDisplayName(taskKey), schedulerNextRunFromConfig(database, taskKey)); err != nil {
 				logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to register scheduler task %q: %v", taskKey, err))
 			}
 		}
 
-		tasks, err := db.ListSchedulerTasks(database)
+		tasks, err := store.ListSchedulerTasks(database)
 		if err != nil {
 			http.Error(w, "Failed to list tasks", http.StatusInternalServerError)
 			return
@@ -1049,7 +1049,7 @@ func SchedulerTaskHistoryAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			offset = parsed
 		}
 
-		historyWithProbe, err := db.ListSchedulerTaskRunsPage(database, config.Current.Database.Driver, taskName, offset, limit+1)
+		historyWithProbe, err := store.ListSchedulerTaskRunsPage(database, config.Current.Database.Driver, taskName, offset, limit+1)
 		if err != nil {
 			http.Error(w, "Failed to load history", http.StatusInternalServerError)
 			return

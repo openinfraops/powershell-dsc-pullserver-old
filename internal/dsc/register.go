@@ -16,7 +16,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // shouldCompileOnEnrollment reports whether a freshly-enrolled node should be
@@ -27,7 +27,7 @@ import (
 // quarantined â€” hence this is false â€” and the compile fires when the node is
 // tagged (see releaseNodeAfterTagChange in agent_tags_api.go).
 func shouldCompileOnEnrollment(database *sql.DB, agentId string) bool {
-	return !db.IsAgentQuarantined(database, agentId)
+	return !store.IsAgentQuarantined(database, agentId)
 }
 
 // registerFlow carries the request-derived state of a single registration so the
@@ -110,7 +110,7 @@ func (f *registerFlow) readRequest() bool {
 func (f *registerFlow) loadPersistencePolicy() {
 	var nameRegex, nonPersistentNameRegex *regexp.Regexp
 	defaultPersistent := false
-	if settings, sErr := db.GetDscSettings(f.database); sErr == nil {
+	if settings, sErr := store.GetDscSettings(f.database); sErr == nil {
 		defaultPersistent = settings.DefaultPersistent
 		// "Persistent" name rule (#2): a regex stored in
 		// dsc_settings.persistent_name_regex marks as persistent any node whose name
@@ -147,7 +147,7 @@ func (f *registerFlow) resolveRegistration() bool {
 	var existingAgentCount int
 	// OPT3/F20: a DB error on this registration path is fail-closed (500), not a
 	// silent "count=0" that would create a duplicate node.
-	if _, err := db.QueryOptional(f.database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, f.agentId), &existingAgentCount); err != nil {
+	if _, err := store.QueryOptional(f.database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ?`, f.agentId), &existingAgentCount); err != nil {
 		logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error checking existing agent agentId=%q: %v", f.agentId, err))
 		http.Error(f.w, "Internal server error", http.StatusInternalServerError)
 		return false
@@ -234,7 +234,7 @@ func (f *registerFlow) validateRegistration() bool {
 	//   - lax: the registration is ACCEPTED but an observational audit entry
 	//     (agent.register_validation) is written (v1.16 behavior).
 	validationMode := "strict"
-	if settings, sErr := db.GetDscSettings(f.database); sErr == nil && settings.RegistrationValidationMode != "" {
+	if settings, sErr := store.GetDscSettings(f.database); sErr == nil && settings.RegistrationValidationMode != "" {
 		validationMode = settings.RegistrationValidationMode
 	}
 	if rejected, msg := validateRegistrationFields(f.database, f.driver, f.agentId, f.nodeName, f.ip, validationMode); rejected {
@@ -242,7 +242,7 @@ func (f *registerFlow) validateRegistration() bool {
 		// SEC2/F5: a strict rejection is audited so an operator can see why a
 		// node was refused (unsafe name / malformed GUID / empty name).
 		if f.database != nil {
-			_ = db.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register_validation", "agent", msg, f.ip)
+			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register_validation", "agent", msg, f.ip)
 		}
 		http.Error(f.w, "Bad request: "+msg, http.StatusBadRequest)
 		return false
@@ -289,7 +289,7 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 	if f.isNewNode && f.tempAgentId == "" && strings.TrimSpace(f.nodeName) != "" {
 		// OPT3/F20: a DB error looking up a merge target is fail-closed (500), not
 		// a silent "no target" that could create a duplicate ephemeral row.
-		if _, qerr := db.QueryOptional(f.database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, f.nodeName, f.agentId), &mergeTargetID); qerr != nil {
+		if _, qerr := store.QueryOptional(f.database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, f.nodeName, f.agentId), &mergeTargetID); qerr != nil {
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER] Error looking up ephemeral merge target for node_name=%q: %v", f.nodeName, qerr))
 			http.Error(f.w, "Internal server error", http.StatusInternalServerError)
 			return false
@@ -344,7 +344,7 @@ func (f *registerFlow) createOrUpdateNode() {
 			api.AuditAgentIdentityMerge(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.thumbprint, f.ip)
 			if f.dec.Action == api.ReregPending {
 				// Approval mode (#87) applied to the ephemeral target.
-				if stateErr := db.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
+				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
 					logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting pending_reregistration state: %v", stateErr))
 				} else {
 					logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Ephemeral node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId))
@@ -363,7 +363,7 @@ func (f *registerFlow) createOrUpdateNode() {
 				// Approval mode (#87): the re-registered persistent node moves to
 				// awaiting approval. The configuration is no longer served until an
 				// admin validates the re-registration.
-				if stateErr := db.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
+				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
 					logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting pending_reregistration state: %v", stateErr))
 				} else {
 					logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] Persistent node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId))
@@ -384,8 +384,8 @@ func (f *registerFlow) applyPostRegistration() {
 	// switch is off the node behaves as before 2.0.0 (served as an Orphan). TEMP
 	// migrations and identity merges keep their existing tags, so they are not
 	// forced into quarantine here (the monitor recomputes membership periodically).
-	if db.QuarantineEnabled(f.database) && f.agentOK && f.isNewNode && f.tempAgentId == "" && f.mergeTargetID == "" {
-		if qErr := db.SetAgentQuarantine(f.database, f.agentId, true); qErr != nil {
+	if store.QuarantineEnabled(f.database) && f.agentOK && f.isNewNode && f.tempAgentId == "" && f.mergeTargetID == "" {
+		if qErr := store.SetAgentQuarantine(f.database, f.agentId, true); qErr != nil {
 			logs.WriteLogFile(fmt.Sprintf("[ERROR][REGISTER][DB] Error setting quarantine on new node: %v (agentId=%s)", qErr, f.agentId))
 		} else {
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER][QUARANTINE] New node agent_id=%s has no tag and is quarantined", f.agentId))
@@ -472,7 +472,7 @@ func (f *registerFlow) linkConfigurations() {
 			// change is never committed without an invalidating bump, and the bump
 			// is never applied to a link set the monitor has not yet seen (the bump
 			// runs after the writes).
-			rewriteErr := db.BumpConfigRevisionWith(f.database, changed, func(tx *sql.Tx) error {
+			rewriteErr := store.BumpConfigRevisionWith(f.database, changed, func(tx *sql.Tx) error {
 				if _, err := tx.Exec(`DELETE FROM agent_configurations WHERE agent_id = ?`, f.agentId); err != nil {
 					return err
 				}
@@ -500,7 +500,7 @@ func (f *registerFlow) linkConfigurations() {
 		// change is never committed without an invalidating bump. SEC2/F5: the
 		// node-name-derived configuration is only linked when the name is safe.
 		if f.nodeName != "" && validNodeName(f.nodeName) {
-			assignErr := db.BumpConfigRevisionWith(f.database, true, func(tx *sql.Tx) error {
+			assignErr := store.BumpConfigRevisionWith(f.database, true, func(tx *sql.Tx) error {
 				if f.driver == "sqlite" {
 					_, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, f.agentId, f.nodeName)
 					return err
@@ -532,11 +532,11 @@ func (f *registerFlow) auditAndRespond() {
 	// separately by api.DetectAndAuditIdentityChange.
 	if f.agentOK {
 		if f.isNewNode {
-			_ = db.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
+			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node enrollment: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType), f.ip)
 			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node enrolled: agent_id=%s node_name=%s registration_type=%s", f.agentId, f.nodeName, f.registrationType))
 		} else {
-			_ = db.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
+			_ = store.InsertAudit(f.database, f.driver, api.NodeActor(f.agentId), "agent.register", "agent",
 				fmt.Sprintf("Node re-registration (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint), f.ip)
 			logs.WriteLogFile(fmt.Sprintf("[INFO][REGISTER][SUCCESS] Node re-registered (certificate renewal): agent_id=%s node_name=%s registration_type=%s thumbprint=%s", f.agentId, f.nodeName, f.registrationType, f.thumbprint))
 		}
@@ -616,7 +616,7 @@ func upsertAgent(database *sql.DB, driver, agentId, nodeName, lcmVersion, regist
 	// OPT3/F20: a DB error reading the old thumbprint is fail-closed (returned),
 	// not silently read as "" which would treat every re-registration as a cert
 	// replacement.
-	if _, err := db.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb); err != nil {
+	if _, err := store.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb); err != nil {
 		return err
 	}
 	certChanged := 0
@@ -756,12 +756,12 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 		actor := api.NodeActor(agentId)
 		if agentId != "" && !isValidGUID(agentId) {
 			details := fmt.Sprintf("AgentId is not a valid GUID (accepted, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
-			_ = db.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
+			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
 		}
 		if strings.TrimSpace(nodeName) == "" {
 			details := fmt.Sprintf("NodeName is empty/whitespace (accepted, lax validation): agent_id=%s", agentId)
-			_ = db.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
+			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
 		}
 		if nodeName != "" && !validNodeName(nodeName) {
@@ -769,7 +769,7 @@ func validateRegistrationFields(database *sql.DB, driver, agentId, nodeName, ip,
 			// never passed to the compiler / used as a filesystem path. An
 			// observational audit records it.
 			details := fmt.Sprintf("NodeName is not a safe name (accepted, not compiled, lax validation): agent_id=%s node_name=%s", agentId, nodeName)
-			_ = db.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
+			_ = store.InsertAudit(database, driver, actor, "agent.register_validation", "agent", details, ip)
 			logs.WriteLogFile(fmt.Sprintf("[REGISTER][VALIDATION] WARNING %s", details))
 		}
 		return false, ""

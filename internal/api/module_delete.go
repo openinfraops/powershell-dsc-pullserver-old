@@ -8,7 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // ModuleDeleteHandler deletes a module by id (admin only)
@@ -43,7 +43,7 @@ func ModuleDeleteHandler(db *sql.DB) http.HandlerFunc {
 		driverName := config.Current.Database.Driver
 		user := currentUserEmail(r, db)
 		if r.Context().Value("userId") != nil {
-			_ = internaldb.InsertAudit(db, driverName, user, "delete", "module", fmt.Sprintf("Deleted module: %s v%s", modName, modVersion), "")
+			_ = store.InsertAudit(db, driverName, user, "delete", "module", fmt.Sprintf("Deleted module: %s v%s", modName, modVersion), "")
 		}
 		w.WriteHeader(http.StatusOK)
 		w.Write([]byte("Module deleted"))

@@ -4,7 +4,7 @@ import (
 	"database/sql"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // tagValuesForAudit returns the current values of a tag key for an agent, as a
@@ -12,7 +12,7 @@ import (
 // Useful for tracing the before/after value of a tag, especially the
 // "environment" key.
 func tagValuesForAudit(database *sql.DB, agentId, key string) string {
-	tags, err := db.GetAgentTags(database, agentId)
+	tags, err := store.GetAgentTags(database, agentId)
 	if err != nil {
 		return "unknown"
 	}
@@ -27,7 +27,7 @@ func tagValuesForAudit(database *sql.DB, agentId, key string) string {
 // ("key=value, key2=value2", "none" if none), for auditing a global tag
 // deletion.
 func allTagsForAudit(database *sql.DB, agentId string) string {
-	tags, err := db.GetAgentTags(database, agentId)
+	tags, err := store.GetAgentTags(database, agentId)
 	if err != nil {
 		return "unknown"
 	}

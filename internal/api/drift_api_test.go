@@ -8,7 +8,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupDriftHandlerDB creates a DB with the full production schema (via the
@@ -44,8 +44,8 @@ func TestDriftEventsListHandler(t *testing.T) {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
 	var out struct {
-		Events []db.DriftEvent `json:"events"`
-		Count  int             `json:"count"`
+		Events []store.DriftEvent `json:"events"`
+		Count  int                `json:"count"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)
@@ -76,8 +76,8 @@ func TestDriftEventsListHandler_FilterByAgent(t *testing.T) {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
 	var out struct {
-		Events []db.DriftEvent `json:"events"`
-		Count  int             `json:"count"`
+		Events []store.DriftEvent `json:"events"`
+		Count  int                `json:"count"`
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
 		t.Fatalf("decode: %v", err)

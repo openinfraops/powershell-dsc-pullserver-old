@@ -10,7 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // DSC Handler: serves the DSC module (zip) if name, version, checksum match
@@ -30,7 +30,7 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 		// with no resolvable node (mTLS off, bypass mode) are left unchanged. A
 		// database error on a serving path fails closed (F9/F20).
 		if agentID := agentIDForRequestCert(r, db); agentID != "" {
-			quarantined, err := internaldb.AgentQuarantineState(db, agentID)
+			quarantined, err := store.AgentQuarantineState(db, agentID)
 			if err != nil {
 				slog.Error(fmt.Sprintf("[MODULECONTENT] Error checking quarantine for agentId=%q: %v", agentID, err))
 				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
@@ -41,7 +41,7 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 				http.Error(w, "Forbidden", http.StatusForbidden)
 				return
 			}
-			decision, err := internaldb.PullGateDecision(db, agentID)
+			decision, err := store.PullGateDecision(db, agentID)
 			if err != nil {
 				slog.Error(fmt.Sprintf("[MODULECONTENT] Error evaluating gate for agentId=%q: %v", agentID, err))
 				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
@@ -90,7 +90,7 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 			actor = "node"
 		}
 		if config.Current != nil {
-			_ = internaldb.InsertAudit(db, config.Current.Database.Driver, actor, "module.download", "module",
+			_ = store.InsertAudit(db, config.Current.Database.Driver, actor, "module.download", "module",
 				fmt.Sprintf("Module downloaded: %s v%s (checksum=%s)", name, version, checksum),
 				auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
 		}

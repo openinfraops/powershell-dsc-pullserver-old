@@ -13,7 +13,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupSchedulerTasksDB creates an in-memory SQLite DB with the scheduler_tasks
@@ -47,9 +47,9 @@ func setupSchedulerTasksDB(t *testing.T) *sql.DB {
 // users.
 func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 	database := setupSchedulerTasksDB(t)
-	prevShared := db.Shared()
-	db.SetShared(database)
-	t.Cleanup(func() { db.SetShared(prevShared) })
+	prevShared := store.Shared()
+	store.SetShared(database)
+	t.Cleanup(func() { store.SetShared(prevShared) })
 
 	prevCfg := config.Current
 	config.Current = &config.AppConfig{
@@ -74,7 +74,7 @@ func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
 	}
 
-	var tasks []db.SchedulerTaskInfo
+	var tasks []store.SchedulerTaskInfo
 	if err := json.NewDecoder(strings.NewReader(rec.Body.String())).Decode(&tasks); err != nil {
 		t.Fatalf("decode response: %v", err)
 	}

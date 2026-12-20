@@ -7,7 +7,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // createAuthTables creates the users and user_api_tokens tables required by auth.IsAdmin.
@@ -52,14 +52,14 @@ func seedAPIToken(t *testing.T, dbConn *sql.DB, role string) string {
 	if err != nil {
 		t.Fatalf("last insert id: %v", err)
 	}
-	token, err := db.GenerateAPIToken()
+	token, err := store.GenerateAPIToken()
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
 	// StoreAPIToken persists the token_sha256 digest that CheckAPIToken uses for
 	// the single indexed lookup. A legacy token carrying only a bcrypt token_hash
 	// would no longer verify, since the bcrypt fallback path was retired.
-	if err := db.StoreAPIToken(dbConn, userId, token, "test"); err != nil {
+	if err := store.StoreAPIToken(dbConn, userId, token, "test"); err != nil {
 		t.Fatalf("store token: %v", err)
 	}
 	return token

@@ -8,7 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentRotateCertificateHandler forces the renewal of a node's certificate
@@ -65,7 +65,7 @@ func AgentRotateCertificateHandler(dbConn *sql.DB) http.HandlerFunc {
 		before := fmt.Sprintf("%d", current)
 		after := fmt.Sprintf("%d", value)
 		// Audit the admin-initiated forced certificate rotation (gap #4 of #95).
-		_ = db.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
+		_ = store.InsertAuditBeforeAfter(database, config.Current.Database.Driver, currentUserEmail(r, database),
 			"agent.cert_rotation", "agent",
 			fmt.Sprintf("Forced certificate rotation for agent %s: %s (force_cert_rotation %s -> %s)", agentId, status, before, after),
 			before, after, auth.ClientIP(r, config.Current.WebUI.TrustedProxies))

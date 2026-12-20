@@ -1,9 +1,9 @@
-package db_test
+package store_test
 
 import (
 	"testing"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -23,7 +23,7 @@ func TestRolloutStore_PauseAndDependencies(t *testing.T) {
 	if _, err := database.Exec(`INSERT INTO dsc_settings (id, group_deployment_paused) VALUES (1, 0)`); err != nil {
 		t.Fatalf("seed dsc_settings: %v", err)
 	}
-	s := db.NewRolloutStore(database, "sqlite")
+	s := store.NewRolloutStore(database, "sqlite")
 
 	if err := s.SetGroupDeploymentPaused(true); err != nil {
 		t.Fatalf("SetGroupDeploymentPaused: %v", err)

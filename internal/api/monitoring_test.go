@@ -12,7 +12,7 @@ import (
 
 	_ "modernc.org/sqlite"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // setupMonitoringDB creates an in-memory SQLite DB with the tables used by the
@@ -184,7 +184,7 @@ func TestMetricsHandler_UserAPIToken(t *testing.T) {
 	plain := "zabbix-api-token"
 	// AppConfig with driver "" (sqlite) so StoreAPIToken uses the sqlite branch.
 	setMetricsToken(t, "")
-	if err := db.StoreAPIToken(database, 1, plain, "zabbix"); err != nil {
+	if err := store.StoreAPIToken(database, 1, plain, "zabbix"); err != nil {
 		t.Fatalf("store api token: %v", err)
 	}
 
@@ -241,7 +241,7 @@ func TestMetricsHandler_InactiveUserAPITokenDenied(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO users (id, email, password_hash, is_active, role) VALUES (1, 'dead@user.local', 'x', 0, 'user')`)
 	setMetricsToken(t, "")
 	plain := "inactive-api-token"
-	if err := db.StoreAPIToken(database, 1, plain, "zabbix"); err != nil {
+	if err := store.StoreAPIToken(database, 1, plain, "zabbix"); err != nil {
 		t.Fatalf("store api token: %v", err)
 	}
 

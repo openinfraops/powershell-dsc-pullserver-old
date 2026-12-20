@@ -11,7 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 func TestExtractRebootRequester(t *testing.T) {
@@ -86,13 +86,13 @@ func TestGetAgents_RebootFilters(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, reboot_pending, reboot_loop) VALUES (?, ?, ?, ?)`,
 		"loop", "LN", 1, 1)
 
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	defer func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	}()
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	// ?reboot_pending=true -> pending + loop (both have reboot_pending=1).
@@ -136,13 +136,13 @@ func TestGetAgents_RebootStats(t *testing.T) {
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, reboot_pending, reboot_loop) VALUES (?, ?, ?, ?)`, "n1", "N1", 0, 0)
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, quarantined) VALUES (?, ?, ?)`, "q1", "QN", 1)
 
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	defer func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	}()
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?stats", nil)

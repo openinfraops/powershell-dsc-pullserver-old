@@ -14,7 +14,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	internaldb "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"golang.org/x/crypto/bcrypt"
 )
 
@@ -145,14 +145,14 @@ func CreateUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "Bad request", http.StatusBadRequest)
 			return
 		}
-		token, err := internaldb.GenerateAPIToken()
+		token, err := store.GenerateAPIToken()
 		if err != nil {
 			http.Error(w, "Token generation error", http.StatusInternalServerError)
 			return
 		}
 		// Store the hash
 		id64, _ := strconv.ParseInt(userId, 10, 64)
-		if err := internaldb.StoreAPIToken(db, id64, token, req.Label); err != nil {
+		if err := store.StoreAPIToken(db, id64, token, req.Label); err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -171,7 +171,7 @@ func RevokeUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 		}
 		// Bind the revocation timestamp as a parameter; NowValue keeps the
 		// driver's historical on-disk format.
-		_, err := db.Exec("UPDATE user_api_tokens SET is_active=0, revoked_at=? WHERE id=?", internaldb.NowValue(config.Current.Database.Driver), tokenId)
+		_, err := db.Exec("UPDATE user_api_tokens SET is_active=0, revoked_at=? WHERE id=?", store.NowValue(config.Current.Database.Driver), tokenId)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -231,7 +231,7 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		err := row.Scan(&id, &hash, &source, &role)
 		if err == sql.ErrNoRows {
 			limiter.LoginFailed(ip)
-			_ = internaldb.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (no such user)", ip)
+			_ = store.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (no such user)", ip)
 			http.Error(w, "Incorrect username or password", http.StatusUnauthorized)
 			return
 		} else if err != nil {
@@ -245,20 +245,20 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		// detailed reason is recorded only in the server-side audit log.
 		if strings.ToLower(source) == "saml" {
 			limiter.LoginFailed(ip)
-			_ = internaldb.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (password auth not allowed for SAML user)", ip)
+			_ = store.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (password auth not allowed for SAML user)", ip)
 			http.Error(w, "Incorrect username or password", http.StatusUnauthorized)
 			return
 		}
 		// Password verification
 		if bcrypt.CompareHashAndPassword([]byte(hash), []byte(req.Password)) != nil {
 			limiter.LoginFailed(ip)
-			_ = internaldb.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (invalid password)", ip)
+			_ = store.InsertAudit(db, driverName, req.Username, "login.failed", "users", "Failed login attempt for user: "+req.Username+" (invalid password)", ip)
 			http.Error(w, "Incorrect username or password", http.StatusUnauthorized)
 			return
 		}
 		limiter.LoginSucceeded(ip)
 		// Updates the last login date
-		if err := internaldb.UpdateLastLogon(db, id); err != nil {
+		if err := store.UpdateLastLogon(db, id); err != nil {
 			slog.Error(fmt.Sprintf("[LOGIN] Error updating last_logon_date: %v", err))
 		}
 		appCfg := config.Current
@@ -377,7 +377,7 @@ func CreateUserHandler(db *sql.DB) http.HandlerFunc {
 		// the created account and non-secret details — never the password/hash.
 		actorEmail := currentUserEmail(r, db)
 		driverName := config.Current.Database.Driver
-		_ = internaldb.InsertAudit(db, driverName, actorEmail, "create", "user", "Created user: "+req.Email+" (role: "+req.Role+")", r.RemoteAddr)
+		_ = store.InsertAudit(db, driverName, actorEmail, "create", "user", "Created user: "+req.Email+" (role: "+req.Role+")", r.RemoteAddr)
 		u := schema.User{
 			ID:        id,
 			FirstName: req.FirstName,
@@ -409,7 +409,7 @@ func UpdateUserHandler(db *sql.DB) http.HandlerFunc {
 		// the target account and non-secret details — never the password/hash.
 		actorEmail := currentUserEmail(r, db)
 		driverName := config.Current.Database.Driver
-		_ = internaldb.InsertAudit(db, driverName, actorEmail, "update", "user", "Updated user: "+id+" ("+u.Email+") (role: "+u.Role+")", r.RemoteAddr)
+		_ = store.InsertAudit(db, driverName, actorEmail, "update", "user", "Updated user: "+id+" ("+u.Email+") (role: "+u.Role+")", r.RemoteAddr)
 		json.NewEncoder(w).Encode(u)
 	}
 }
@@ -434,7 +434,7 @@ func DeleteUserHandler(db *sql.DB) http.HandlerFunc {
 		}
 		// Audit suppression
 		driverName := config.Current.Database.Driver
-		_ = internaldb.InsertAudit(db, driverName, actorEmail, "delete", "user", "Deleted user: "+id+" ("+deletedEmail+")", "")
+		_ = store.InsertAudit(db, driverName, actorEmail, "delete", "user", "Deleted user: "+id+" ("+deletedEmail+")", "")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -468,7 +468,7 @@ func SetUserActiveHandler(db *sql.DB) http.HandlerFunc {
 		if isActive == 1 {
 			action = "activate"
 		}
-		_ = internaldb.InsertAudit(db, driverName, actorEmail, action, "user", action+" user: "+id+" ("+targetEmail+")", "")
+		_ = store.InsertAudit(db, driverName, actorEmail, action, "user", action+" user: "+id+" ("+targetEmail+")", "")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }
@@ -507,7 +507,7 @@ func ChangeUserPasswordHandler(db *sql.DB) http.HandlerFunc {
 		}
 		// Audit password change
 		driverName := config.Current.Database.Driver
-		_ = internaldb.InsertAudit(db, driverName, actorEmail, "update", "user", "Changed password for user: "+targetEmail+" (id="+id+")", "")
+		_ = store.InsertAudit(db, driverName, actorEmail, "update", "user", "Changed password for user: "+targetEmail+" (id="+id+")", "")
 		w.WriteHeader(http.StatusNoContent)
 	}
 }

@@ -2,13 +2,13 @@ package api
 
 import (
 	"encoding/json"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"net/http"
 )
 
 // AgentConfigsAPIHandler returns the list of configurations for a given agent.
 // The store is injected at route registration (OPT6/F24).
-func AgentConfigsAPIHandler(s *db.NodeStore) http.HandlerFunc {
+func AgentConfigsAPIHandler(s *store.NodeStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)

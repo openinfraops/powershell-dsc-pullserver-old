@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // AgentTagsOptionsHandler returns the distinct tag keys present on the
@@ -12,7 +12,7 @@ import (
 // at route registration (OPT6/F24).
 //
 //	GET /api/v1/agents/tags/options
-func AgentTagsOptionsHandler(s *db.TagStore) http.HandlerFunc {
+func AgentTagsOptionsHandler(s *store.TagStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
 			http.Error(w, "Method Not Allowed", http.StatusMethodNotAllowed)

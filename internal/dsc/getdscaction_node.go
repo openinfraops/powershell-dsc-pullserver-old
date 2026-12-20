@@ -11,7 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // agentCompileWait bounds the wait for an in-progress compilation during a pull.
@@ -23,7 +23,7 @@ const agentCompileWait = 2 * time.Minute
 // writeFrozenOK and the ClientStatus processing in processClientStatus. The
 // behaviour is unchanged from the single large function. The store is injected at
 // route registration (OPT6/F24): the handler holds no sql.DB handle of its own.
-func GetDscActionNodeHandlerWithId(s *db.NodeStore, w http.ResponseWriter, r *http.Request, agentId string) {
+func GetDscActionNodeHandlerWithId(s *store.NodeStore, w http.ResponseWriter, r *http.Request, agentId string) {
 	database := s.DB()
 	// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
 	logs.Debugf("[GETDSCACTION-NODE] Start for agentId=%q", agentId)
@@ -52,7 +52,7 @@ func GetDscActionNodeHandlerWithId(s *db.NodeStore, w http.ResponseWriter, r *ht
 	// maintenance: it keeps its currently applied configuration but is not
 	// assigned a new/updated one. We answer OK so the LCM stops pulling. The
 	// heartbeat is still refreshed so the node does not appear stale.
-	if decision, err := db.PullGateDecision(database, agentId); err == nil && decision.Blocked {
+	if decision, err := store.PullGateDecision(database, agentId); err == nil && decision.Blocked {
 		slog.Warn(fmt.Sprintf("[GETDSCACTION-NODE] agentId=%q gated by rollout (group=%q, state=%s): %s", agentId, decision.GroupName, decision.State, decision.Reason))
 		writeFrozenOK(w, database, agentId, in.configNames, false)
 		return

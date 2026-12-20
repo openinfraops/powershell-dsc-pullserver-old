@@ -6,7 +6,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/cryptosecret"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // RunRotateCredentialKey handles the CLI subcommand "rotate-credential-key". It
@@ -65,14 +65,14 @@ func RunRotateCredentialKey() int {
 		UseEncryption:          appCfg.Database.UseEncryption,
 		TrustServerCertificate: appCfg.Database.TrustServerCertificate,
 	}
-	dbConn, err := db.OpenDB(dbCfg)
+	dbConn, err := store.OpenDB(dbCfg)
 	if err != nil {
 		fmt.Printf("Error: failed to open database: %v\n", err)
 		return 1
 	}
 	defer dbConn.Close()
 
-	raw, err := db.RawConfigurationRepoPassword(dbConn)
+	raw, err := store.RawConfigurationRepoPassword(dbConn)
 	if err != nil {
 		fmt.Println("No configuration repository credential found; nothing to rotate.")
 		return 0

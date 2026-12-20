@@ -1,10 +1,10 @@
-package db_test
+package store_test
 
 import (
 	"database/sql"
 	"testing"
 
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 )
 
@@ -43,19 +43,19 @@ func TestAuditStore_ListAndOptions(t *testing.T) {
 	seed("admin@example.com", "tag.set", "Set tag environment=prod on agent a1")
 	seed("user@example.com", "tag.delete", "Delete tag environment on agent a2")
 
-	s := db.NewAuditStore(database, "sqlite")
+	s := store.NewAuditStore(database, "sqlite")
 
-	items, total, filtered, err := s.ListAudit(db.AuditFilter{Limit: 20})
+	items, total, filtered, err := s.ListAudit(store.AuditFilter{Limit: 20})
 	if err != nil || total != 2 || filtered != 2 || len(items) != 2 {
 		t.Fatalf("ListAudit: items=%d total=%d filtered=%d err=%v", len(items), total, filtered, err)
 	}
 
-	items, _, filtered, err = s.ListAudit(db.AuditFilter{Search: "tag.set", Limit: 20})
+	items, _, filtered, err = s.ListAudit(store.AuditFilter{Search: "tag.set", Limit: 20})
 	if err != nil || filtered != 1 || len(items) != 1 || items[0].Action != "tag.set" {
 		t.Fatalf("ListAudit search: items=%d filtered=%d err=%v", len(items), filtered, err)
 	}
 
-	items, _, filtered, err = s.ListAudit(db.AuditFilter{Users: []string{"admin@example.com"}, Limit: 20})
+	items, _, filtered, err = s.ListAudit(store.AuditFilter{Users: []string{"admin@example.com"}, Limit: 20})
 	if err != nil || filtered != 1 || len(items) != 1 {
 		t.Fatalf("ListAudit users filter: items=%d filtered=%d err=%v", len(items), filtered, err)
 	}

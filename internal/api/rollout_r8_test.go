@@ -6,7 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields verifies R8 (SEC3/
@@ -15,7 +15,7 @@ import (
 // blank; an admin role sees them unchanged.
 func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 	database, adminToken, userToken := setupRolloutAPIDB(t)
-	gid, err := db.CreateGroup(database, "ring-1", "", 1)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -28,7 +28,7 @@ func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 
 	// Non-admin: counts + state present, sensitive fields blank.
 	w := httptest.NewRecorder()
-	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
 	}
@@ -72,7 +72,7 @@ func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 
 	// Admin: sensitive fields unchanged.
 	w2 := httptest.NewRecorder()
-	RolloutOverviewHandler(db.NewRolloutStore(database, ""))(w2, rolloutReq(t, http.MethodGet, "/api/v1/rollout", adminToken, ""))
+	RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w2, rolloutReq(t, http.MethodGet, "/api/v1/rollout", adminToken, ""))
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w2.Code, w2.Body.String())
 	}
@@ -110,11 +110,11 @@ func TestRolloutOverviewHandler_R8NonAdminBlanksSensitiveFields(t *testing.T) {
 // the actor and the reason are dropped; an admin role sees them.
 func TestRolloutGateEventsHandler_R8NonAdminDropsActorDetails(t *testing.T) {
 	database, adminToken, userToken := setupRolloutAPIDB(t)
-	gid, err := db.CreateGroup(database, "ring-1", "", 1)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
 	if err != nil {
 		t.Fatalf("create group: %v", err)
 	}
-	if err := db.RecordGateEvent(database, "sqlite", gid, "forced_open", "expedite", "admin@example.com", "1.0.0", 100); err != nil {
+	if err := store.RecordGateEvent(database, "sqlite", gid, "forced_open", "expedite", "admin@example.com", "1.0.0", 100); err != nil {
 		t.Fatalf("record event: %v", err)
 	}
 	url := "/api/v1/rollout/gates/" + itoa64(gid) + "/events"
@@ -124,7 +124,7 @@ func TestRolloutGateEventsHandler_R8NonAdminDropsActorDetails(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodGet, url, userToken, "")
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateEventsHandler(db.NewRolloutStore(database, ""))(w, req)
+		RolloutGateEventsHandler(store.NewRolloutStore(database, ""))(w, req)
 	}
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 for user, got %d (body=%s)", w.Code, w.Body.String())
@@ -152,7 +152,7 @@ func TestRolloutGateEventsHandler_R8NonAdminDropsActorDetails(t *testing.T) {
 	{
 		req := rolloutReq(t, http.MethodGet, url, adminToken, "")
 		req.SetPathValue("id", itoa64(gid))
-		RolloutGateEventsHandler(db.NewRolloutStore(database, ""))(w2, req)
+		RolloutGateEventsHandler(store.NewRolloutStore(database, ""))(w2, req)
 	}
 	if w2.Code != http.StatusOK {
 		t.Fatalf("expected 200 for admin, got %d (body=%s)", w2.Code, w2.Body.String())

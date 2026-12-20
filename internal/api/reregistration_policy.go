@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // reregistrationModeDefault is the mode applied to persistent nodes when
@@ -140,7 +140,7 @@ func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newT
 	if !persistent {
 		mode = ephemeralReregistrationModeDefault
 	}
-	if settings, sErr := db.GetDscSettings(database); sErr == nil {
+	if settings, sErr := store.GetDscSettings(database); sErr == nil {
 		if persistent && validReregistrationMode(settings.ReregistrationMode) {
 			mode = settings.ReregistrationMode
 		} else if !persistent && validReregistrationMode(settings.EphemeralReregistrationMode) {
@@ -242,6 +242,6 @@ func auditReregistration(database *sql.DB, driver, agentId, nodeName, oldThumb, 
 		"Reregistration policy for node_name=%s agent_id=%s: mode=%s outcome=%s certificate_thumbprint %s -> %s registration_type %s -> %s ip=%s",
 		nodeName, agentId, mode, outcome, oldThumb, newThumb, oldRegType, regType, ip,
 	)
-	_ = db.InsertAudit(database, driver, NodeActor(agentId), "agent.reregistration", "agent", details, ip)
+	_ = store.InsertAudit(database, driver, NodeActor(agentId), "agent.reregistration", "agent", details, ip)
 	logs.WriteLogFile(fmt.Sprintf("[REREGISTRATION] %s", details))
 }

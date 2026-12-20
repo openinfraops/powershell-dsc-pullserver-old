@@ -7,7 +7,7 @@ import (
 	"strings"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -22,13 +22,13 @@ func IsAdmin(r *http.Request, dbConn *sql.DB) bool {
 	// API token: resolves the user via its id, then checks the role.
 	if strings.HasPrefix(auth, "Token ") {
 		tokenStr = strings.TrimPrefix(auth, "Token ")
-		userId, err := db.CheckAPIToken(dbConn, tokenStr)
+		userId, err := store.CheckAPIToken(dbConn, tokenStr)
 		if err != nil || userId <= 0 {
 			return false
 		}
 		// A deactivated user must not retain administrator access via a still
 		// valid API token (GHSA-5x62).
-		if !db.IsUserActiveByID(dbConn, userId) {
+		if !store.IsUserActiveByID(dbConn, userId) {
 			return false
 		}
 		var role string
@@ -94,11 +94,11 @@ func IsAdmin(r *http.Request, dbConn *sql.DB) bool {
 
 	// A deactivated user must not be treated as an administrator even while
 	// holding a still-valid JWT (GHSA-5x62).
-	if !db.IsUserActive(dbConn, email) {
+	if !store.IsUserActive(dbConn, email) {
 		return false
 	}
 
-	_, role, err := db.GetUserRole(dbConn, email)
+	_, role, err := store.GetUserRole(dbConn, email)
 	if err != nil {
 		return false
 	}

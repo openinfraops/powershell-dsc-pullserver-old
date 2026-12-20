@@ -24,7 +24,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
-	db "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -98,7 +98,7 @@ func SetupMigratedDB(t *testing.T) *sql.DB {
 		t.Fatalf("open sqlite: %v", err)
 	}
 	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(database, "sqlite"); err != nil {
+	if err := store.Migrate(database, "sqlite"); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	return database
@@ -108,13 +108,13 @@ func SetupMigratedDB(t *testing.T) *sql.DB {
 // used by the production handlers, restoring both on test teardown.
 func InjectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 	t.Helper()
-	oldShared := db.Shared()
+	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	t.Cleanup(func() {
-		db.SetShared(oldShared)
+		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	})
-	db.SetShared(database)
+	store.SetShared(database)
 	config.Current = &config.AppConfig{
 		DSCPullServer: config.HTTPConfig{EnableClientCertValidation: config.Ptr(enableCertValidation)},
 	}
@@ -180,7 +180,7 @@ func SetupReregDB(t *testing.T) *sql.DB {
 	// all pool connections see the same schema and data.
 	t.Cleanup(func() {
 		database.Close()
-		db.SetShared(nil)
+		store.SetShared(nil)
 	})
 
 	for _, stmt := range []string{
@@ -269,7 +269,7 @@ func SetupReregDB(t *testing.T) *sql.DB {
 		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
 	t.Cleanup(func() { config.Current = old })
-	db.SetShared(database)
+	store.SetShared(database)
 	return database
 }
 
@@ -452,11 +452,11 @@ func SeedAPIToken(t *testing.T, dbConn *sql.DB, role string) string {
 	if err != nil {
 		t.Fatalf("last insert id: %v", err)
 	}
-	token, err := db.GenerateAPIToken()
+	token, err := store.GenerateAPIToken()
 	if err != nil {
 		t.Fatalf("generate token: %v", err)
 	}
-	if err := db.StoreAPIToken(dbConn, userId, token, "test"); err != nil {
+	if err := store.StoreAPIToken(dbConn, userId, token, "test"); err != nil {
 		t.Fatalf("store token: %v", err)
 	}
 	return token
