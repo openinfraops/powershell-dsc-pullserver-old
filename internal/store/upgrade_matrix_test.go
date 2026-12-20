@@ -119,11 +119,9 @@ func buildLegacyUpgradeDB(t *testing.T) *sql.DB {
 	// A SAML user bound with a mutable (email) NameID → must set the escape hatch.
 	mustExecUpgrade(t, conn, `INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format)
 		VALUES ('A', 'B', 'a@example.test', 'x', 'user', 'saml', 'https://idp', 'bound-1', 'urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress')`)
-	// A group and a name-only rule (pre-2.0 allowed `name`), plus a tag rule.
-	mustExecUpgrade(t, conn, `INSERT INTO deployment_groups (id, name) VALUES (1, 'prod')`)
-	mustExecUpgrade(t, conn, `INSERT INTO group_rules (id, group_id, match_on, tag_key, tag_value, priority, enabled) VALUES (1, 1, 'name', 'env', 'prod', 1, 1)`)
-	mustExecUpgrade(t, conn, `INSERT INTO group_rules (id, group_id, match_on, tag_key, tag_value, priority, enabled) VALUES (2, 1, 'tag', 'env', 'prod', 0, 1)`)
 	// A config model and a module, to prove unrelated data survives.
+	// (A real pre-2.0 / v1.16.0 database never had the progressive-rollout tables,
+	// so there is no rollout data to seed or preserve through the upgrade.)
 	mustExecUpgrade(t, conn, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('base', 'admin@example.test', x'646f63756d656e74')`)
 	mustExecUpgrade(t, conn, `INSERT INTO modules (name, version, checksum, zip_blob) VALUES ('mod', '1.0.0', 'abc123', x'00')`)
 
@@ -253,11 +251,13 @@ func TestUpgrade_PreservesDataAndDefaults(t *testing.T) {
 	if got := countTableRows(t, db, "users"); got != 1 {
 		t.Fatalf("users rows = %d, want 1", got)
 	}
-	if got := countTableRows(t, db, "deployment_groups"); got != 1 {
-		t.Fatalf("deployment_groups rows = %d, want 1", got)
+	// The progressive-rollout tables were created empty by the 0002 migration
+	// (a real v1.16.0 database never had them), so no rollout rows survive.
+	if got := countTableRows(t, db, "deployment_groups"); got != 0 {
+		t.Fatalf("deployment_groups rows = %d, want 0 (created empty on upgrade)", got)
 	}
-	if got := countTableRows(t, db, "group_rules"); got != 2 {
-		t.Fatalf("group_rules rows = %d, want 2", got)
+	if got := countTableRows(t, db, "group_rules"); got != 0 {
+		t.Fatalf("group_rules rows = %d, want 0 (created empty on upgrade)", got)
 	}
 	if got := countTableRows(t, db, "configuration_model"); got != 1 {
 		t.Fatalf("configuration_model rows = %d, want 1", got)

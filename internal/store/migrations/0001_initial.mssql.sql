@@ -24,9 +24,7 @@ CREATE TABLE users (
     source NVARCHAR(50) DEFAULT 'local',
     saml_issuer NVARCHAR(512) NULL,
     saml_subject NVARCHAR(512) NULL,
-    saml_subject_format NVARCHAR(128) NULL,
-    saml_subject_pending NVARCHAR(512) NULL,
-    saml_subject_pending_format NVARCHAR(128) NULL
+    saml_subject_format NVARCHAR(128) NULL
 );
 -- A SAML account is bound to its immutable federated identity (IdP issuer +
 -- assertion Subject/NameID), never to the mutable e-mail. The filtered unique
@@ -198,7 +196,7 @@ IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='dsc_infra_info' AND xtype='U
 CREATE TABLE dsc_infra_info (
     id INT PRIMARY KEY CHECK (id = 1),
     web_version NVARCHAR(20) DEFAULT '0.0.1',
-    db_version NVARCHAR(20) DEFAULT '1.17.0',
+    db_version NVARCHAR(20) DEFAULT '1.16.0',
     latest_release NVARCHAR(50) NULL,
     latest_release_url NVARCHAR(255) NULL,
     update_available BIT DEFAULT 0,
@@ -207,10 +205,10 @@ CREATE TABLE dsc_infra_info (
     updated_at DATETIME DEFAULT GETUTCDATE()
 );
 IF NOT EXISTS (SELECT 1 FROM dsc_infra_info WHERE id = 1)
-    INSERT INTO dsc_infra_info (id, web_version, db_version, updated_at) VALUES (1, '0.0.1', '1.17.0', GETUTCDATE());
+    INSERT INTO dsc_infra_info (id, web_version, db_version, updated_at) VALUES (1, '0.0.1', '1.16.0', GETUTCDATE());
 -- Raise db_version (read by the "About" page) even on an existing database,
 -- as schema_sqlite.sql does at startup.
-UPDATE dsc_infra_info SET db_version = '1.17.0', updated_at = GETUTCDATE() WHERE id = 1;
+UPDATE dsc_infra_info SET db_version = '1.16.0', updated_at = GETUTCDATE() WHERE id = 1;
 
 IF EXISTS (SELECT * FROM sysobjects WHERE name='dsc_infra_info' AND xtype='U')
 BEGIN
@@ -273,10 +271,6 @@ CREATE TABLE dsc_settings (
     drift_period_hours INT NULL,
     drift_alert_repeat_minutes INT NULL,
     drift_max_resources_per_report INT NULL,
-    registration_validation_mode NVARCHAR(20) NOT NULL DEFAULT 'strict',
-    group_deployment_enabled BIT NOT NULL DEFAULT 0,
-    config_revision INT NOT NULL DEFAULT 0,
-    quarantine_enabled BIT NOT NULL DEFAULT 1,
     updated_at DATETIME NOT NULL DEFAULT GETUTCDATE()
 );
 IF NOT EXISTS (SELECT 1 FROM dsc_settings WHERE id = 1)
@@ -328,15 +322,7 @@ CREATE TABLE agents (
     reboot_loop BIT NOT NULL DEFAULT 0,
     reboot_request_count INT NOT NULL DEFAULT 0,
     persistent BIT NOT NULL DEFAULT 0,
-    reregistration_window_until DATETIME NULL,
-    maintenance BIT NOT NULL DEFAULT 0,
-    maintenance_reason NVARCHAR(500) NULL,
-    maintenance_since DATETIME NULL,
-    served_config_name NVARCHAR(255) NULL,
-    served_config_checksum NVARCHAR(128) NULL,
-    applied_config_name NVARCHAR(255) NULL,
-    applied_config_checksum NVARCHAR(128) NULL,
-    applied_at DATETIME NULL
+    reregistration_window_until DATETIME NULL
 );
 
 IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='agent_configurations' AND xtype='U')
@@ -394,118 +380,6 @@ CREATE TABLE agent_tags (
     FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
 );
 
--- Deployment groups (rings). A managed node belongs to exactly one effective
--- group: a forced assignment (agent_group_assignments) if set, otherwise the
--- first matching membership rule (group_rules).
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='deployment_groups' AND xtype='U')
-CREATE TABLE deployment_groups (
-    id BIGINT IDENTITY(1,1) PRIMARY KEY,
-    name NVARCHAR(128) NOT NULL UNIQUE,
-    description NVARCHAR(MAX) NULL,
-    position INT NOT NULL DEFAULT 0,
-    gate_enabled BIT NOT NULL DEFAULT 1,
-    created_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    updated_at DATETIME2 NOT NULL DEFAULT SYSDATETIME()
-);
-
--- Progressive rollout: dependency DAG between deployment rings.
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='group_dependencies' AND xtype='U')
-CREATE TABLE group_dependencies (
-    id BIGINT IDENTITY(1,1) PRIMARY KEY,
-    group_id BIGINT NOT NULL,
-    depends_on_group_id BIGINT NOT NULL,
-    created_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    CONSTRAINT uq_group_dependencies UNIQUE (group_id, depends_on_group_id),
-    CONSTRAINT fk_group_dependencies_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id),
-    CONSTRAINT fk_group_dependencies_dep FOREIGN KEY (depends_on_group_id) REFERENCES deployment_groups(id)
-);
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_group_dependencies_group' AND object_id = OBJECT_ID('group_dependencies'))
-CREATE INDEX idx_group_dependencies_group ON group_dependencies(group_id);
-
--- Progressive rollout: per-group rollout policy (promotion mode/threshold, safety).
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='group_rollout_policy' AND xtype='U')
-CREATE TABLE group_rollout_policy (
-    group_id BIGINT PRIMARY KEY,
-    gate_enabled BIT NOT NULL DEFAULT 1,
-    promotion_mode NVARCHAR(20) NOT NULL DEFAULT 'automatic',
-    promotion_percent FLOAT NOT NULL DEFAULT 100,
-    failure_tolerance_percent FLOAT NOT NULL DEFAULT 10,
-    observation_minutes INT NOT NULL DEFAULT 0,
-    empty_dependency NVARCHAR(10) NOT NULL DEFAULT 'block',
-    updated_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    CONSTRAINT fk_group_rollout_policy_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
--- Progressive rollout: materialized gate state per group.
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='group_gate' AND xtype='U')
-CREATE TABLE group_gate (
-    group_id BIGINT PRIMARY KEY,
-    state NVARCHAR(32) NOT NULL DEFAULT 'open',
-    version NVARCHAR(128) NULL,
-    config_revision INT NOT NULL DEFAULT 0,
-    [percent] FLOAT NOT NULL DEFAULT 100,
-    applied_members INT NOT NULL DEFAULT 0,
-    validated_members INT NOT NULL DEFAULT 0,
-    total_members INT NOT NULL DEFAULT 0,
-    blocking_group_id BIGINT NULL,
-    blocking_reason NVARCHAR(MAX) NULL,
-    missing_nodes NVARCHAR(MAX) NULL,
-    forced_version NVARCHAR(128) NULL,
-    forced_by NVARCHAR(255) NULL,
-    forced_reason NVARCHAR(MAX) NULL,
-    forced_at DATETIME NULL,
-    frozen_manually BIT NOT NULL DEFAULT 0,
-    updated_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    CONSTRAINT fk_group_gate_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
--- Progressive rollout: append-only gate event history.
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='group_gate_events' AND xtype='U')
-CREATE TABLE group_gate_events (
-    id BIGINT IDENTITY(1,1) PRIMARY KEY,
-    group_id BIGINT NOT NULL,
-    action NVARCHAR(64) NOT NULL,
-    reason NVARCHAR(MAX) NULL,
-    actor NVARCHAR(255) NULL,
-    version NVARCHAR(128) NULL,
-    [percent] FLOAT NULL,
-    created_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    CONSTRAINT fk_group_gate_events_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_group_gate_events_group' AND object_id = OBJECT_ID('group_gate_events'))
-CREATE INDEX idx_group_gate_events_group ON group_gate_events(group_id, created_at);
-
--- A membership rule assigns nodes to a group based on a node-name regex, a tag
--- (key/value), or both. The first enabled matching rule (by priority) wins.
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='group_rules' AND xtype='U')
-CREATE TABLE group_rules (
-    id BIGINT IDENTITY(1,1) PRIMARY KEY,
-    group_id BIGINT NOT NULL,
-    match_on NVARCHAR(16) NOT NULL DEFAULT 'name',
-    name_pattern NVARCHAR(512) NULL,
-    tag_key NVARCHAR(128) NULL,
-    tag_value NVARCHAR(255) NULL,
-    priority INT NOT NULL DEFAULT 0,
-    enabled BIT NOT NULL DEFAULT 1,
-    created_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    updated_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_group_rules_group' AND object_id = OBJECT_ID('group_rules'))
-    CREATE INDEX idx_group_rules_group ON group_rules(group_id);
-
--- A forced assignment pins a node to a group, bypassing the auto-calculation.
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='agent_group_assignments' AND xtype='U')
-CREATE TABLE agent_group_assignments (
-    agent_id NVARCHAR(128) PRIMARY KEY,
-    group_id BIGINT NOT NULL,
-    reason NVARCHAR(512) NULL,
-    forced_by NVARCHAR(256) NULL,
-    forced_at DATETIME2 NOT NULL DEFAULT SYSDATETIME(),
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
-
 -- Recommended indexes for performance
 IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_configuration_model_name' AND object_id = OBJECT_ID('configuration_model'))
     CREATE INDEX idx_configuration_model_name ON configuration_model(name);
@@ -536,32 +410,6 @@ IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_modules_name' AND obj
 -- by the old schema+ensure code is stamped by the compatibility step instead of
 -- re-running these.
 -- ============================================================================
-
--- Progressive rollout: per-node effective group ring (NULL = orphan) and the
--- quarantine flag (an agent without a tag is not served any configuration).
-IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'agents' AND COLUMN_NAME = 'effective_group_id') ALTER TABLE agents ADD effective_group_id INT NULL;
-IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'agents' AND COLUMN_NAME = 'quarantined') ALTER TABLE agents ADD quarantined BIT NOT NULL DEFAULT 0;
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_agents_effective_group' AND object_id = OBJECT_ID('agents')) CREATE INDEX idx_agents_effective_group ON agents(effective_group_id);
-
--- Progressive rollout: group_gate carries the version of the pinned deployment
--- window (see ring_deployment_members). NULL = no open window.
-IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'deploying_version') ALTER TABLE group_gate ADD deploying_version NVARCHAR(128) NULL;
-
--- Progressive rollout: tunables stored in the database so an operator can tune
--- them live (membership refresh batch per tick, global deployment pause).
-IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'dsc_settings' AND COLUMN_NAME = 'rollout_membership_refresh_batch') ALTER TABLE dsc_settings ADD rollout_membership_refresh_batch INT NULL;
-IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'dsc_settings' AND COLUMN_NAME = 'group_deployment_paused') ALTER TABLE dsc_settings ADD group_deployment_paused BIT NOT NULL DEFAULT 0;
-
--- Partie B.1 — version-scoped deployment window (see the SQLite remark).
-IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='ring_deployment_members' AND xtype='U') CREATE TABLE ring_deployment_members (
-    group_id BIGINT NOT NULL,
-    version NVARCHAR(128) NOT NULL,
-    agent_id NVARCHAR(128) NOT NULL,
-    CONSTRAINT pk_ring_deployment_members PRIMARY KEY (group_id, version, agent_id),
-    CONSTRAINT fk_ring_deployment_members_group FOREIGN KEY (group_id) REFERENCES deployment_groups(id),
-    CONSTRAINT fk_ring_deployment_members_agent FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
-);
-IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_ring_deployment_members_group' AND object_id = OBJECT_ID('ring_deployment_members')) CREATE INDEX idx_ring_deployment_members_group ON ring_deployment_members(group_id, version);
 
 -- Fast, indexed SHA-256 token lookup (replaces the O(N) bcrypt scan). Filtered
 -- (non-NULL) so legacy rows without a digest are not constrained.

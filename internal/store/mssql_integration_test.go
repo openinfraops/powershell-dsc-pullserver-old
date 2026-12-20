@@ -33,6 +33,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"sort"
 	"strconv"
 	"strings"
 	"testing"
@@ -462,6 +463,13 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 	if err != nil {
 		t.Fatalf("mssql dump: list indexes: %v", err)
 	}
+	type idxRow struct {
+		name   string
+		tbl    string
+		unique bool
+		pk     bool
+	}
+	var rows []idxRow
 	for idxs.Next() {
 		var name, tbl string
 		var unique, pk bool
@@ -474,13 +482,28 @@ func mssqlSchemaDump(t *testing.T, db *sql.DB) string {
 		// per-database value, so it must be stripped for a stable fresh-vs-upgraded
 		// comparison. Explicitly named indexes (idx_*, uq_*, ux_*, pk_*, fk_*,
 		// plus the app's pk_ring_deployment_members) are left unchanged.
-		fmt.Fprintf(&b, "INDEX %s on %s unique=%v pk=%v\n", normalizeAutoIndexName(name), tbl, unique, pk)
+		rows = append(rows, idxRow{name: normalizeAutoIndexName(name), tbl: tbl, unique: unique, pk: pk})
 	}
 	if err := idxs.Err(); err != nil {
 		idxs.Close()
 		t.Fatalf("mssql dump: indexes iter: %v", err)
 	}
 	idxs.Close()
+
+	// Sort by (normalised name, table): the normalised form collapses the random
+	// per-database hex suffix, so two tables whose verb-prefix collides (e.g.
+	// configuration_model and configuration_repo_settings both -> PK__configur__auto)
+	// would otherwise be printed in an order that depends on the random hex. Sorting
+	// in Go by (name, table) makes the dump deterministic across databases.
+	sort.Slice(rows, func(i, j int) bool {
+		if rows[i].name != rows[j].name {
+			return rows[i].name < rows[j].name
+		}
+		return rows[i].tbl < rows[j].tbl
+	})
+	for _, r := range rows {
+		fmt.Fprintf(&b, "INDEX %s on %s unique=%v pk=%v\n", r.name, r.tbl, r.unique, r.pk)
+	}
 
 	return b.String()
 }

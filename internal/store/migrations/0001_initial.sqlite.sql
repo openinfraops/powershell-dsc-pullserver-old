@@ -7,107 +7,6 @@ CREATE TABLE IF NOT EXISTS agent_tags (
     FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
 );
 
--- Deployment groups (rings). A managed node belongs to exactly one effective
--- group: a forced assignment (agent_group_assignments) if set, otherwise the
--- first matching membership rule (group_rules).
-CREATE TABLE IF NOT EXISTS deployment_groups (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL UNIQUE,
-    description TEXT,
-    position INTEGER DEFAULT 0,
-    gate_enabled INTEGER NOT NULL DEFAULT 1,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-);
-
--- Progressive rollout: dependency DAG between deployment rings.
-CREATE TABLE IF NOT EXISTS group_dependencies (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id INTEGER NOT NULL,
-    depends_on_group_id INTEGER NOT NULL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    UNIQUE (group_id, depends_on_group_id),
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id),
-    FOREIGN KEY (depends_on_group_id) REFERENCES deployment_groups(id)
-);
-CREATE INDEX IF NOT EXISTS idx_group_dependencies_group ON group_dependencies(group_id);
-
--- Progressive rollout: per-group rollout policy (promotion mode/threshold, safety).
-CREATE TABLE IF NOT EXISTS group_rollout_policy (
-    group_id INTEGER PRIMARY KEY,
-    gate_enabled INTEGER NOT NULL DEFAULT 1,
-    promotion_mode TEXT NOT NULL DEFAULT 'automatic',
-    promotion_percent REAL NOT NULL DEFAULT 100,
-    failure_tolerance_percent REAL NOT NULL DEFAULT 10,
-    observation_minutes INTEGER NOT NULL DEFAULT 0,
-    empty_dependency TEXT NOT NULL DEFAULT 'block',
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
--- Progressive rollout: materialized gate state per group.
-CREATE TABLE IF NOT EXISTS group_gate (
-    group_id INTEGER PRIMARY KEY,
-    state TEXT NOT NULL DEFAULT 'open',
-    version TEXT,
-    config_revision INTEGER NOT NULL DEFAULT 0,
-    percent REAL NOT NULL DEFAULT 100,
-    applied_members INTEGER NOT NULL DEFAULT 0,
-    validated_members INTEGER NOT NULL DEFAULT 0,
-    total_members INTEGER NOT NULL DEFAULT 0,
-    blocking_group_id INTEGER,
-    blocking_reason TEXT,
-    missing_nodes TEXT,
-    forced_version TEXT,
-    forced_by TEXT,
-    forced_reason TEXT,
-    forced_at TIMESTAMP,
-    frozen_manually INTEGER NOT NULL DEFAULT 0,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
--- Progressive rollout: append-only gate event history (who forced/froze when and why).
-CREATE TABLE IF NOT EXISTS group_gate_events (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id INTEGER NOT NULL,
-    action TEXT NOT NULL,
-    reason TEXT,
-    actor TEXT,
-    version TEXT,
-    percent REAL,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-CREATE INDEX IF NOT EXISTS idx_group_gate_events_group ON group_gate_events(group_id, created_at);
-
--- A membership rule assigns nodes to a group based on a node-name regex, a tag
--- (key/value), or both. The first enabled matching rule (by priority) wins.
-CREATE TABLE IF NOT EXISTS group_rules (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    group_id INTEGER NOT NULL,
-    match_on TEXT NOT NULL DEFAULT 'name',
-    name_pattern TEXT,
-    tag_key TEXT,
-    tag_value TEXT,
-    priority INTEGER DEFAULT 0,
-    enabled INTEGER DEFAULT 1,
-    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-CREATE INDEX IF NOT EXISTS idx_group_rules_group ON group_rules(group_id);
-
--- A forced assignment pins a node to a group, bypassing the auto-calculation.
-CREATE TABLE IF NOT EXISTS agent_group_assignments (
-    agent_id TEXT PRIMARY KEY,
-    group_id INTEGER NOT NULL,
-    reason TEXT,
-    forced_by TEXT,
-    forced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id)
-);
-
 -- Table for user API tokens
 CREATE TABLE IF NOT EXISTS user_api_tokens (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -223,7 +122,7 @@ CREATE INDEX IF NOT EXISTS idx_drift_events_status ON drift_events(status, last_
 CREATE TABLE IF NOT EXISTS dsc_infra_info (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     web_version TEXT DEFAULT '0.0.1',
-    db_version TEXT DEFAULT '1.17.0',
+    db_version TEXT DEFAULT '1.16.0',
     latest_release TEXT,
     latest_release_url TEXT,
     update_available INTEGER DEFAULT 0,
@@ -231,8 +130,8 @@ CREATE TABLE IF NOT EXISTS dsc_infra_info (
     release_checked_at TIMESTAMP,
     updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
-INSERT OR IGNORE INTO dsc_infra_info (id, web_version, db_version, updated_at) VALUES (1, '0.0.1', '1.17.0', CURRENT_TIMESTAMP);
-UPDATE dsc_infra_info SET db_version = '1.17.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;
+INSERT OR IGNORE INTO dsc_infra_info (id, web_version, db_version, updated_at) VALUES (1, '0.0.1', '1.16.0', CURRENT_TIMESTAMP);
+UPDATE dsc_infra_info SET db_version = '1.16.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;
 
 CREATE TABLE IF NOT EXISTS scheduler_tasks (
     task_name TEXT PRIMARY KEY,
@@ -279,10 +178,6 @@ CREATE TABLE IF NOT EXISTS dsc_settings (
     drift_period_hours INTEGER NULL,
     drift_alert_repeat_minutes INTEGER NULL,
     drift_max_resources_per_report INTEGER NULL,
-    registration_validation_mode TEXT NOT NULL DEFAULT 'strict',
-    group_deployment_enabled INTEGER NOT NULL DEFAULT 0,
-    config_revision INTEGER NOT NULL DEFAULT 0,
-    quarantine_enabled INTEGER NOT NULL DEFAULT 1,
     updated_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 INSERT OR IGNORE INTO dsc_settings (id, certificate_rotation_enabled, certificate_renewal_days, legacy_imported) VALUES (1, 0, 30, 1);
@@ -328,15 +223,7 @@ CREATE TABLE IF NOT EXISTS agents (
     reboot_loop INTEGER DEFAULT 0,
     reboot_request_count INTEGER DEFAULT 0,
     persistent INTEGER DEFAULT 0,
-    reregistration_window_until TIMESTAMP NULL,
-    maintenance INTEGER DEFAULT 0,
-    maintenance_reason TEXT NULL,
-    maintenance_since TIMESTAMP NULL,
-    served_config_name TEXT NULL,
-    served_config_checksum TEXT NULL,
-    applied_config_name TEXT NULL,
-    applied_config_checksum TEXT NULL,
-    applied_at TIMESTAMP NULL
+    reregistration_window_until TIMESTAMP NULL
 );
 -- Index on the certificate thumbprint: the DSC middleware compares
 -- certificate_thumbprint = ? (thumbprint already lowercased) on each request;
@@ -408,9 +295,7 @@ CREATE TABLE IF NOT EXISTS users (
     source TEXT DEFAULT 'local',
     saml_issuer TEXT,
     saml_subject TEXT,
-    saml_subject_format TEXT,
-    saml_subject_pending TEXT,
-    saml_subject_pending_format TEXT
+    saml_subject_format TEXT
 );
 -- A SAML account is bound to its immutable federated identity (IdP issuer +
 -- assertion Subject/NameID), never to the mutable e-mail. The unique index
@@ -419,13 +304,6 @@ CREATE TABLE IF NOT EXISTS users (
 -- a no-op there, so creating the index in this file would fail on the missing
 -- columns). A plain UNIQUE index allows multiple NULLs, so local users (both
 -- columns NULL) are unaffected.
--- The saml_subject_format column records the NameID format (or the claim marker)
--- the binding was made with, so a transient/entity binding (re-issued per login)
--- can be recognized and safely re-bound to a stable identity on migration.
--- The saml_subject_pending / _format columns hold the stable subject captured
--- during a login attempt for an account that is not yet reliably bound, so an
--- administrator can promote the verified identity without looking it up. They
--- are never authoritative and never used to authorize a login.
 -- Table for the user audit trail
 CREATE TABLE IF NOT EXISTS audit (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -470,34 +348,6 @@ CREATE INDEX IF NOT EXISTS idx_security_notif_fingerprint ON security_notificati
 -- fresh install). A database created by the old schema+ensure code is stamped
 -- by the compatibility step instead of re-running these.
 -- ============================================================================
-
--- Progressive rollout: per-node effective group ring (NULL = orphan) and the
--- quarantine flag (an agent without a tag is not served any configuration).
-ALTER TABLE agents ADD COLUMN effective_group_id INTEGER NULL;
-ALTER TABLE agents ADD COLUMN quarantined INTEGER NOT NULL DEFAULT 0;
-CREATE INDEX IF NOT EXISTS idx_agents_effective_group ON agents(effective_group_id);
-
--- Progressive rollout: group_gate carries the version of the pinned deployment
--- window (see ring_deployment_members). NULL = no open window.
-ALTER TABLE group_gate ADD COLUMN deploying_version TEXT NULL;
-
--- Progressive rollout: tunables stored in the database so an operator can tune
--- them live (membership refresh batch per tick, global deployment pause).
-ALTER TABLE dsc_settings ADD COLUMN rollout_membership_refresh_batch INTEGER NULL;
-ALTER TABLE dsc_settings ADD COLUMN group_deployment_paused INTEGER NOT NULL DEFAULT 0;
-
--- Partie B.1 — version-scoped deployment window: the pinned set of ring members
--- recorded when a ring starts deploying a new version (stable denominator for
--- the promotion ratio).
-CREATE TABLE IF NOT EXISTS ring_deployment_members (
-    group_id INTEGER NOT NULL,
-    version TEXT NOT NULL,
-    agent_id TEXT NOT NULL,
-    PRIMARY KEY (group_id, version, agent_id),
-    FOREIGN KEY (group_id) REFERENCES deployment_groups(id),
-    FOREIGN KEY (agent_id) REFERENCES agents(agent_id)
-);
-CREATE INDEX IF NOT EXISTS idx_ring_deployment_members_group ON ring_deployment_members(group_id, version);
 
 -- Fast, indexed SHA-256 token lookup (replaces the O(N) bcrypt scan).
 CREATE UNIQUE INDEX IF NOT EXISTS idx_user_api_tokens_sha256 ON user_api_tokens(token_sha256);

@@ -128,8 +128,17 @@ func preflightAgentIDCanonicalisation(database *sql.DB, drv string) error {
 
 // canonicaliseAgentIDRow rewrites agent_id from orig to canon across every carrier
 // table and writes an agent.id_canonicalised audit entry for the change.
+//
+// On a pre-2.0 (v1.16.0) database the progressive-rollout table
+// agent_group_assignments does not exist until the 0002 migration creates it, and
+// the preflight runs BEFORE the migration's SQL. There is nothing to rewrite there
+// on such a database, so tables that do not exist are skipped rather than erroring
+// with an invalid-object-name.
 func canonicaliseAgentIDRow(tx *sql.Tx, drv, orig, canon, nodeName string) error {
 	for _, table := range agentIDCarrierTables {
+		if !tableExistsInTx(tx, drv, table) {
+			continue
+		}
 		if _, err := tx.Exec(`UPDATE `+table+` SET agent_id = ? WHERE agent_id = ?`, canon, orig); err != nil {
 			return fmt.Errorf("canonicalise agent_id in %s: %w", table, err)
 		}
@@ -138,4 +147,18 @@ func canonicaliseAgentIDRow(tx *sql.Tx, drv, orig, canon, nodeName string) error
 		"", "agent.id_canonicalised", "agent",
 		fmt.Sprintf("canonicalised agent_id (node_name=%s)", nodeName), orig, canon, "", NowValue(drv))
 	return err
+}
+
+// tableExistsInTx reports whether a table already exists, checking inside the
+// given transaction so a preflight can skip tables that a later migration creates.
+func tableExistsInTx(tx *sql.Tx, drv, table string) bool {
+	if drv == "mssql" || drv == "sqlserver" {
+		var n int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM sysobjects WHERE name = ? AND xtype = 'U'`, table).Scan(&n); err != nil {
+			return false
+		}
+		return n > 0
+	}
+	var name string
+	return tx.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?`, table).Scan(&name) == nil
 }
