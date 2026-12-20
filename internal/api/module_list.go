@@ -6,55 +6,54 @@ import (
 	"database/sql"
 	"encoding/json"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	"log"
 	"net/http"
 	"strings"
 )
 
-func GetModuleVersionHandler(w http.ResponseWriter, r *http.Request) {
-	dbConn := db.Shared()
+func GetModuleVersionHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		// Get the module name from the URL
+		parts := strings.Split(r.URL.Path, "/")
+		if len(parts) < 5 {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		name := parts[len(parts)-1]
+		// Clean the module name to avoid stray-character issues
+		name = strings.Trim(name, " \"'{}[];:")
+		latest := r.URL.Query().Get("latest") == "1"
 
-	// Get the module name from the URL
-	parts := strings.Split(r.URL.Path, "/")
-	if len(parts) < 5 {
-		w.WriteHeader(http.StatusBadRequest)
-		return
+		// If latest=1, return the most recent version
+		var version string
+		var found bool
+		query := ""
+		if strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "mssql") {
+			query = "SELECT TOP 1 version FROM modules WHERE name = ? ORDER BY version DESC"
+		} else {
+			query = "SELECT version FROM modules WHERE name = ? ORDER BY version DESC LIMIT 1"
+		}
+		if latest {
+			row := dbConn.QueryRow(query, name)
+			err := row.Scan(&version)
+			found = (err == nil)
+		} else if v := r.URL.Query().Get("version"); v != "" {
+			row := dbConn.QueryRow("SELECT version FROM modules WHERE name = ? AND version = ?", name, v)
+			err := row.Scan(&version)
+			found = (err == nil)
+		} else {
+			row := dbConn.QueryRow(query, name)
+			err := row.Scan(&version)
+			found = (err == nil)
+		}
+		log.Printf("[GetModuleVersionHandler] name=%s latest=%v found=%v version=%s", name, latest, found, version)
+		resp := map[string]interface{}{
+			"available": found,
+			"version":   version,
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(resp)
 	}
-	name := parts[len(parts)-1]
-	// Clean the module name to avoid stray-character issues
-	name = strings.Trim(name, " \"'{}[];:")
-	latest := r.URL.Query().Get("latest") == "1"
-
-	// If latest=1, return the most recent version
-	var version string
-	var found bool
-	query := ""
-	if strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "sqlserver") || strings.Contains(strings.ToLower(global.AppConfig.Database.Driver), "mssql") {
-		query = "SELECT TOP 1 version FROM modules WHERE name = ? ORDER BY version DESC"
-	} else {
-		query = "SELECT version FROM modules WHERE name = ? ORDER BY version DESC LIMIT 1"
-	}
-	if latest {
-		row := dbConn.QueryRow(query, name)
-		err := row.Scan(&version)
-		found = (err == nil)
-	} else if v := r.URL.Query().Get("version"); v != "" {
-		row := dbConn.QueryRow("SELECT version FROM modules WHERE name = ? AND version = ?", name, v)
-		err := row.Scan(&version)
-		found = (err == nil)
-	} else {
-		row := dbConn.QueryRow(query, name)
-		err := row.Scan(&version)
-		found = (err == nil)
-	}
-	log.Printf("[GetModuleVersionHandler] name=%s latest=%v found=%v version=%s", name, latest, found, version)
-	resp := map[string]interface{}{
-		"available": found,
-		"version":   version,
-	}
-	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(resp)
 }
 
 type ModuleInfo struct {

@@ -79,7 +79,7 @@ func TestAgentConfigsHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("POST expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -88,7 +88,7 @@ func TestAgentConfigsHandler_NonAdminForbidden(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec = httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("DELETE expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -119,7 +119,7 @@ func TestAgentConfigsHandler_AdminAssignAndAudit(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -160,7 +160,7 @@ func TestAgentConfigsHandler_AdminUnassignAndAudit(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", actorEmail))
 	rec := httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -197,7 +197,7 @@ func TestAgentConfigsHandler_MissingConfigName(t *testing.T) {
 	req.SetPathValue("id", agentID)
 	req.Header.Set("Authorization", "Token "+token)
 	rec := httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("expected 400 for blank config name, got %d", rec.Code)
 	}
@@ -253,7 +253,7 @@ func TestAgentConfigsHandler_AssignUnassignBumpConfigRevision(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "test@admin.local"))
 	rec := httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("expected 201, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -270,7 +270,7 @@ func TestAgentConfigsHandler_AssignUnassignBumpConfigRevision(t *testing.T) {
 	req.Header.Set("Authorization", "Token "+token)
 	req = req.WithContext(context.WithValue(req.Context(), "userId", "test@admin.local"))
 	rec = httptest.NewRecorder()
-	AgentConfigsAPIHandlerPostDelete(rec, req)
+	AgentConfigsAPIHandlerPostDelete(database)(rec, req)
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("expected 204, got %d (body: %s)", rec.Code, rec.Body.String())
 	}

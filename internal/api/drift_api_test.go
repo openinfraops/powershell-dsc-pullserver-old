@@ -43,7 +43,7 @@ func TestDriftEventsListHandler(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/drift_events?status=open", nil)
 	rec := httptest.NewRecorder()
-	DriftEventsListHandler(rec, req)
+	DriftEventsListHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -75,7 +75,7 @@ func TestDriftEventsListHandler_FilterByAgent(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/drift_events?agent_id=a2", nil)
 	rec := httptest.NewRecorder()
-	DriftEventsListHandler(rec, req)
+	DriftEventsListHandler(database)(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
