@@ -1,12 +1,12 @@
 package routes
 
 import (
-	"net/http"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"database/sql"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"net/http"
 	"strings"
-	"log"
 )
 
 // RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux
@@ -20,7 +20,8 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{id}/GetDscAction", func(w http.ResponseWriter, r *http.Request) {
 		raw := r.PathValue("id")
 		agentId := utils.ExtractAgentId(raw)
-		log.Printf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
+		// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
+		logs.Debugf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
 		dsc.GetDscActionNodeHandlerWithId(w, r, agentId)
 	})
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{module}/ModuleContent", func(w http.ResponseWriter, r *http.Request) {
@@ -42,12 +43,15 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 				}
 			}
 		}
-		log.Printf("[MODULECONTENT] Agent request ModuleName=%s, ModuleVersion=%s", name, version)
+		// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
+		logs.Debugf("[MODULECONTENT] Agent request ModuleName=%s, ModuleVersion=%s", name, version)
 		checksum := r.URL.Query().Get("Checksum")
 		q := r.URL.Query()
 		q.Set("ModuleName", name)
 		q.Set("ModuleVersion", version)
-		if checksum != "" { q.Set("Checksum", checksum) }
+		if checksum != "" {
+			q.Set("Checksum", checksum)
+		}
 		r.URL.RawQuery = q.Encode()
 		dsc.ModuleDownloadHandler(dbConn)(w, r)
 	})

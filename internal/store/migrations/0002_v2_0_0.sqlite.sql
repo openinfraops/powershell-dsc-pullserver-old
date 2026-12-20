@@ -65,3 +65,10 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agents_agent_id_nocase ON agents(agent_id 
 -- not name them in its ON CONFLICT list, so they survive a gate refresh.
 ALTER TABLE group_gate ADD COLUMN satisfied_since TIMESTAMP NULL;
 ALTER TABLE group_gate ADD COLUMN satisfied_version TEXT NULL;
+
+-- OPT2/F18 — index for the lookups that matter. agents(node_name) is used by
+-- registration and by name-based rules; configuration_model(name) serves the
+-- LOWER(name) = LOWER(?) lookups. The expression index on LOWER(name) is used
+-- when the query keeps the same expression (SQLite); the 5 config lookups do.
+CREATE INDEX IF NOT EXISTS idx_agents_node_name ON agents(node_name);
+CREATE INDEX IF NOT EXISTS idx_cfgmodel_name_lc ON configuration_model(LOWER(name));

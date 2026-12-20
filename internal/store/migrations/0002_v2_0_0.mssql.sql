@@ -55,3 +55,15 @@ IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'grou
     ALTER TABLE group_gate ADD satisfied_since DATETIME2 NULL;
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'satisfied_version')
     ALTER TABLE group_gate ADD satisfied_version NVARCHAR(64) NULL;
+
+-- OPT2/F18 — index for the lookups that matter. agents(node_name) is used by
+-- registration and name rules. configuration_model gains a persisted computed
+-- column name_lc = LOWER(name) with an index on it, so the LOWER(name) =
+-- LOWER(?) lookups become index searches (the query references name_lc). Guarded
+-- so each is idempotent.
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_agents_node_name' AND object_id = OBJECT_ID('agents'))
+    CREATE INDEX idx_agents_node_name ON agents(node_name);
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'configuration_model' AND COLUMN_NAME = 'name_lc')
+    ALTER TABLE configuration_model ADD name_lc AS LOWER(name) PERSISTED;
+IF NOT EXISTS (SELECT * FROM sys.indexes WHERE name = 'idx_cfgmodel_name_lc' AND object_id = OBJECT_ID('configuration_model'))
+    CREATE INDEX idx_cfgmodel_name_lc ON configuration_model(name_lc);

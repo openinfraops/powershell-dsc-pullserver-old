@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"path/filepath"
 	"strconv"
+	"strings"
 )
 
 // InsertAudit inserts an audit entry (generic, without structured before/after
@@ -108,21 +109,50 @@ func UpdateRole(db *sql.DB, userId interface{}, role string) error {
 
 func OpenDB(cfg *schema.DBConfig) (*sql.DB, error) {
 	dsn := cfg.Database
-	if cfg.Driver == "sqlite" && !filepath.IsAbs(dsn) {
+	driver := strings.ToLower(cfg.Driver)
+	if driver == "sqlite" && !filepath.IsAbs(dsn) {
 		exePath, err := utils.ExePath()
 		if err == nil {
 			baseDir := filepath.Dir(exePath)
 			dsn = filepath.Join(baseDir, dsn)
 		}
 	}
-	if cfg.Driver == "mysql" {
+	if driver == "mysql" {
 		dsn = fmt.Sprintf("%s:%s@tcp(%s:%d)/%s", cfg.User, cfg.Password, cfg.Server, cfg.Port, cfg.Database)
-	} else if cfg.Driver == "postgres" {
+		return sql.Open(driver, dsn)
+	} else if driver == "postgres" {
 		dsn = fmt.Sprintf("postgres://%s:%s@%s:%d/%s?sslmode=disable", cfg.User, cfg.Password, cfg.Server, cfg.Port, cfg.Database)
-	} else if cfg.Driver == "mssql" || cfg.Driver == "sqlserver" {
+		return sql.Open(driver, dsn)
+	} else if driver == "mssql" || driver == "sqlserver" {
 		dsn = buildMSDSN(cfg)
+		return sql.Open(driver, dsn)
+	} else if driver == "sqlite" {
+		// OPT1/F16 — open SQLite with sane settings, matching what the modernc
+		// driver needs for many concurrent writers (every polling node updates
+		// last_communication) without "database is locked":
+		//   - busy_timeout: serialize writers instead of failing immediately,
+		//   - journal_mode(WAL): many readers, one writer,
+		//   - synchronous(NORMAL): fast commits that are still consistent on app
+		//     crash (WAL), and
+		//   - foreign_keys(1): enforce the schema's referential integrity.
+		// WAL creates -wal/-shm files next to the database (see doc/dscpull/storage.md);
+		// the database must not live on a network share.
+		dsn = "file:" + filepath.ToSlash(dsn) +
+			"?_pragma=busy_timeout(5000)" +
+			"&_pragma=journal_mode(WAL)" +
+			"&_pragma=synchronous(NORMAL)" +
+			"&_pragma=foreign_keys(1)"
+		conn, err := sql.Open(driver, dsn)
+		if err != nil {
+			return nil, err
+		}
+		// WAL: many readers, one writer; the busy timeout serializes writers.
+		conn.SetMaxOpenConns(8)
+		conn.SetMaxIdleConns(8)
+		conn.SetConnMaxLifetime(0)
+		return conn, nil
 	}
-	return sql.Open(cfg.Driver, dsn)
+	return nil, fmt.Errorf("database: unsupported driver %q (must be sqlite or mssql)", cfg.Driver)
 }
 
 // buildMSDSN builds the SQL Server (go-mssqldb) connection string.

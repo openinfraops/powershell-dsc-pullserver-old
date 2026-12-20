@@ -16,6 +16,8 @@ Because everything lives in the database, backups are one operation and there is
 The engine is chosen in `config.json` → `database.driver`:
 
 - **`sqlite`** (embedded). The DB file (`database.name`, e.g. `dsc.db`) is created **next to the executable** (a relative path is resolved against the executable directory, `db.go` / `main.go`). The `db/` install directory contains **only the read-only SQL schema files** (`schema_sqlite.sql`), not the data file.
+
+> **SQLite WAL (2.0.0).** SQLite is opened in **WAL** mode (`journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=1`). WAL creates two extra files next to the database: `dsc.db-wal` and `dsc.db-shm`. Backups must copy **all three** (or use `VACUUM INTO` / the SQLite backup API, which produce a single consistent file). The database must **not** sit on a network share (WAL needs local filesystem semantics).
 - **`mssql`** (or `sqlserver`). Connection via `server` / `port` / `user` / `password` / `name`. **Timestamps are stored in UTC** (`GETUTCDATE()`).
 
 The schema is applied automatically at startup (`InitDB` reads `db/schema_sqlite.sql` or `db/schema_mssql.sql`, which are idempotent — `CREATE TABLE IF NOT EXISTS` on SQLite, `IF NOT EXISTS`/`ALTER TABLE` guards on MSSQL).

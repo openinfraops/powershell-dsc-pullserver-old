@@ -239,6 +239,10 @@ func main() {
 			os.Exit(1)
 		}
 		global.AppConfig = appCfg
+		// OPT4/F25 — honor the configured log level (debug/info/warn/error). The
+		// default is info, so the hot per-poll debug lines stay quiet unless an
+		// operator opts in via log_level=debug.
+		logs.SetLevelFromConfig(appCfg.DSCPullServer.LogLevel)
 
 		// Credential-at-rest encryption: derive the key from config.json and hand
 		// it to the db layer so repository credentials are stored encrypted. The

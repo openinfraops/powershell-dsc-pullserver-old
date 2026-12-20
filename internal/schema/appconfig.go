@@ -54,7 +54,12 @@ type HTTPConfig struct {
 	// DisableCategoryLogs disables writing the per-category log files
 	// (dsc-pull-server-{ui,dsc,scheduler,core}.log) in addition to the combined
 	// dsc-pull-server.log. Absent/false (default) => per-category files active.
-	DisableCategoryLogs                     bool   `json:"disable_category_logs"`
+	DisableCategoryLogs bool `json:"disable_category_logs"`
+	// LogLevel is the minimum severity written to the log files (OPT4/F25):
+	// "debug", "info" (default), "warn" or "error". Debug is the hot per-poll path
+	// that the pre-2.0.0 code always wrote; operators raising to debug get those
+	// verbose lines back without the default log noise.
+	LogLevel                                string `json:"log_level"`
 	LegacyConfigurationRepoEnabled          bool   `json:"enable_configuration_repo_sync"`
 	LegacyConfigurationRepoURL              string `json:"configuration_repo_url"`
 	LegacyConfigurationRepoBranch           string `json:"configuration_repo_branch"`
@@ -76,18 +81,18 @@ type HTTPConfig struct {
 	// X-Forwarded-For / X-Real-IP headers are honored to deduce a client's real
 	// IP; otherwise these headers are ignored (anti-bypass of the rate limit via
 	// spoofing).
-	TrustedProxies                          []string `json:"trusted_proxies"`
+	TrustedProxies []string `json:"trusted_proxies"`
 	// UIPath optionally points to a directory that overrides the embedded web UI
 	// assets (templates/ and web/). Files found there take precedence over the
 	// compiled-in assets, for customization. Empty/absent => the embedded assets
 	// are used.
-	UIPath string `json:"ui_dir"`
-	EnableAgentPurge                        bool     `json:"enable_agent_purge"`
-	AgentPurgeRetentionDays                 int      `json:"agent_purge_retention_days"`
-	AgentPurgeIntervalMins                  int      `json:"agent_purge_interval_mins"`
-	EnableConfigurationVersionCleanup       bool     `json:"enable_configuration_version_cleanup"`
-	ConfigurationVersionMaxKeep             int      `json:"configuration_version_max_keep"`
-	ConfigurationVersionCleanupIntervalMins int      `json:"configuration_version_cleanup_interval_mins"`
+	UIPath                                  string `json:"ui_dir"`
+	EnableAgentPurge                        bool   `json:"enable_agent_purge"`
+	AgentPurgeRetentionDays                 int    `json:"agent_purge_retention_days"`
+	AgentPurgeIntervalMins                  int    `json:"agent_purge_interval_mins"`
+	EnableConfigurationVersionCleanup       bool   `json:"enable_configuration_version_cleanup"`
+	ConfigurationVersionMaxKeep             int    `json:"configuration_version_max_keep"`
+	ConfigurationVersionCleanupIntervalMins int    `json:"configuration_version_cleanup_interval_mins"`
 	// EnableEphemeralNodeCleanup enables the scheduled task that soft-deletes
 	// inactive ephemeral nodes (agents.persistent=0). Disabled by default: the
 	// ephemeral nodes are left in place until the definitive purge of the

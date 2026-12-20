@@ -21,7 +21,8 @@ const agentCompileWait = 2 * time.Minute
 // GetDscActionNodeHandlerWithId handles POST /PSDSCPullServer.svc/{id}/GetDscAction with agentId already extracted
 func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agentId string) {
 	database := db.Shared()
-	log.Printf("[GETDSCACTION-NODE] Start for agentId=%q", agentId)
+	// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
+	logs.Debugf("[GETDSCACTION-NODE] Start for agentId=%q", agentId)
 
 	// Identity binding: the presented client certificate must match the node
 	// requesting its DSC action. No effect if client certificate validation is
@@ -32,36 +33,36 @@ func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agent
 		return
 	}
 
+	// Load the node once (OPT2/F17): the previous code read the same agents row up
+	// to six times (deleted flag, state, node name, maintenance) and counted the
+	// configurations twice. The database error is returned (not swallowed), so a
+	// broken database never serves a configuration for a node it cannot read.
+	node, err := loadNodeRow(database, agentId)
+	if err != nil {
+		log.Printf("[GETDSCACTION-NODE] agentId=%q is trashed or does not exist, configuration not served", agentId)
+		http.Error(w, "Configuration not found", http.StatusNotFound)
+		return
+	}
 	// A node in the trash must no longer receive its configuration: we return an
 	// error so the LCM stops pulling the config.
-	var notDeleted int
-	if database != nil {
-		_ = database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ? AND deleted_at IS NULL`, agentId).Scan(&notDeleted)
-		if notDeleted == 0 {
-			log.Printf("[GETDSCACTION-NODE] agentId=%q is trashed or does not exist, configuration not served", agentId)
-			http.Error(w, "Configuration not found", http.StatusNotFound)
-			return
-		}
+	if node.Deleted {
+		log.Printf("[GETDSCACTION-NODE] agentId=%q is trashed, configuration not served", agentId)
+		http.Error(w, "Configuration not found", http.StatusNotFound)
+		return
 	}
 
 	// A persistent node re-registered in approval mode (#87) awaits admin
 	// approval: we do not serve its configuration (and thus no per-node secret)
 	// while the state is 'pending_reregistration'.
-	var pendingRereg int
-	if database != nil {
-		_ = database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ? AND deleted_at IS NULL AND LOWER(COALESCE(state, '')) = 'pending_reregistration'`, agentId).Scan(&pendingRereg)
-		if pendingRereg > 0 {
-			log.Printf("[GETDSCACTION-NODE] agentId=%q is pending re-registration approval, configuration not served", agentId)
-			http.Error(w, "Configuration pending approval", http.StatusNotFound)
-			return
-		}
+	if strings.EqualFold(node.State, "pending_reregistration") {
+		log.Printf("[GETDSCACTION-NODE] agentId=%q is pending re-registration approval, configuration not served", agentId)
+		http.Error(w, "Configuration pending approval", http.StatusNotFound)
+		return
 	}
 
 	// If a compilation is in progress for this node (registration or recompile),
 	// wait for it to finish: the configuration must be ready before the pull.
-	var waitingNode string
-	_ = database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&waitingNode)
-	service.WaitForNodeCompile(waitingNode, agentCompileWait)
+	service.WaitForNodeCompile(node.NodeName, agentCompileWait)
 	// Log the received body and headers for debugging
 	body, err := readBodyLimited(w, r, maxDSCRequestBody)
 	if err != nil {
@@ -69,42 +70,17 @@ func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agent
 	}
 	r.Body = io.NopCloser(strings.NewReader(string(body)))
 
-	// Load configuration names from the database
-	var configNames []string
-	rows, err := database.Query(`SELECT configuration_name FROM agent_configurations WHERE agent_id = ?`, agentId)
-	if err == nil {
-		defer rows.Close()
-		for rows.Next() {
-			var name string
-			if err := rows.Scan(&name); err == nil {
-				log.Printf("[GETDSCACTION-NODE] Configuration name found for agent %s: %s", agentId, name)
-				configNames = append(configNames, name)
-			}
-		}
-	} else {
-		log.Printf("[GETDSCACTION-NODE] Error opening database: %v", err)
-	}
-
-	// Check that there is at least one configuration in the database for this agent
-
-	row := database.QueryRow("SELECT COUNT(*) FROM agent_configurations WHERE agent_id = ?", agentId)
-	var count int
-	if err := row.Scan(&count); err != nil {
-		log.Printf("[GETDSCACTION-NODE] COUNT query failed for agentId=%q err=%v", agentId, err)
-		http.Error(w, "Configuration not found", http.StatusNotFound)
-		return
-	}
-	log.Printf("[GETDSCACTION-NODE] agentId=%q has %d linked configuration(s)", agentId, count)
+	configNames := node.ConfigNames
+	logs.Debugf("[GETDSCACTION-NODE] agentId=%q has %d linked configuration(s)", agentId, len(configNames))
 	// If there is no config, add the agent's ID as the default config name
-	if count == 0 {
-		var nodeName string
-		if err := database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName); err != nil || strings.TrimSpace(nodeName) == "" {
+	if len(configNames) == 0 {
+		if strings.TrimSpace(node.NodeName) == "" {
 			log.Printf("[GETDSCACTION-NODE] No linked configuration or node name for agentId=%q", agentId)
 			http.Error(w, "Configuration not found", http.StatusNotFound)
 			return
 		}
-		log.Printf("[GETDSCACTION-NODE] No linked configuration found for agentId=%q, using fallback configName=node_name:%s", agentId, nodeName)
-		configNames = append(configNames, nodeName)
+		log.Printf("[GETDSCACTION-NODE] No linked configuration found for agentId=%q, using fallback configName=node_name:%s", agentId, node.NodeName)
+		configNames = append(configNames, node.NodeName)
 	}
 
 	// Use the imported schemas
@@ -116,9 +92,7 @@ func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agent
 	// configuration but is never assigned a new/updated one. We answer OK for
 	// each of its configurations so the LCM stops pulling (gel strict). The
 	// heartbeat is still refreshed so the node does not appear stale.
-	var maintenance bool
-	_ = database.QueryRow(`SELECT COALESCE(maintenance, 0) FROM agents WHERE agent_id = ?`, agentId).Scan(&maintenance)
-	if maintenance {
+	if node.Maintenance {
 		log.Printf("[GETDSCACTION-NODE] agentId=%q is in maintenance, configuration frozen (no new assignment)", agentId)
 		_, _ = database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", db.NowValue(global.AppConfig.Database.Driver), agentId)
 		for _, name := range configNames {
@@ -172,7 +146,7 @@ func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agent
 			// Compute the hash on the correct file (linked to configName)
 			if cs.ChecksumAlgorithm == "SHA-256" && cs.Checksum != "" {
 				// Fetch the MOF from the database
-				log.Printf("[GETDSCACTION-NODE] Looking up MOF in database for configName='%s'", logs.SanitizeLogMessage(configName))
+				logs.Debugf("[GETDSCACTION-NODE] Looking up MOF in database for configName='%s'", logs.SanitizeLogMessage(configName))
 				row := database.QueryRow("SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)", configName)
 				var mofBytes []byte
 				err := row.Scan(&mofBytes)
@@ -181,9 +155,9 @@ func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agent
 					allOk = false
 				} else {
 					hash := sha256SumHex(mofBytes)
-					log.Printf("[GETDSCACTION-NODE] Config=%s, Hash sent=%s, Hash computed=%s", logs.SanitizeLogMessage(configName), logs.SanitizeLogMessage(cs.Checksum), hash)
+					logs.Debugf("[GETDSCACTION-NODE] Config=%s, Hash sent=%s, Hash computed=%s", logs.SanitizeLogMessage(configName), logs.SanitizeLogMessage(cs.Checksum), hash)
 					_, err := database.Exec("UPDATE configuration_model SET last_usage = ? WHERE LOWER(name) = LOWER(?)", db.NowValue(global.AppConfig.Database.Driver), configName)
-					log.Printf("[GETDSCACTION-NODE] Updating last_usage for configName='%s', err=%v", logs.SanitizeLogMessage(configName), err)
+					logs.Debugf("[GETDSCACTION-NODE] Updating last_usage for configName='%s', err=%v", logs.SanitizeLogMessage(configName), err)
 					// Progressive rollout: record the configuration version we
 					// served to this node (the optimistic "in flight" value); the
 					// gate's validated computation is driven by the report-derived
