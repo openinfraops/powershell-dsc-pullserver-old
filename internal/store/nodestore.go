@@ -4,6 +4,7 @@ import (
 	"database/sql"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/global"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // NodeStore is the injected data-access handle for node-scoped operations
@@ -112,6 +113,60 @@ func (s *NodeStore) NodeName(agentID string) (string, bool, error) {
 	var name string
 	found, err := QueryOptional(s.db.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentID), &name)
 	return name, found, err
+}
+
+// AgentConfigNames returns the configuration names linked to a node.
+func (s *NodeStore) AgentConfigNames(agentID string) ([]string, error) {
+	rows, err := s.db.Query(`SELECT configuration_name FROM agent_configurations WHERE agent_id = ?`, agentID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	names := []string{}
+	for rows.Next() {
+		var name string
+		if err := rows.Scan(&name); err != nil {
+			return nil, err
+		}
+		names = append(names, name)
+	}
+	return names, rows.Err()
+}
+
+// GetAgentByID loads a node's row into a schema.Agent. Returns sql.ErrNoRows when
+// the node does not exist.
+func (s *NodeStore) GetAgentByID(agentID string) (*schema.Agent, error) {
+	row := s.db.QueryRow(`SELECT agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, registered_at, last_communication, has_error_last_report, needs_recompile, force_cert_rotation, state, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, deleted_at, deleted_by, persistent, reregistration_window_until, maintenance, maintenance_reason, maintenance_since FROM agents WHERE agent_id = ?`, agentID)
+	a := &schema.Agent{}
+	var hasErrorBool bool
+	var needsRecompileBool bool
+	var forceCertRotation bool
+	var state, deletedAt, deletedBy *string
+	var rebootPending bool
+	var rebootPendingSince, rebootRequestedBy *string
+	var rebootLoop bool
+	var rebootRequestCount int
+	var reregWindowUntil *string
+	var maintenanceReason, maintenanceSince *string
+	err := row.Scan(&a.AgentId, &a.NodeName, &a.LCMVersion, &a.RegistrationType, &a.CertificateThumbprint, &a.CertificateSubject, &a.CertificateIssuer, &a.CertificateNotBefore, &a.CertificateNotAfter, &a.CertificatePublicKey, &a.CertificateKeyAlg, &a.RegisteredAt, &a.LastCommunication, &hasErrorBool, &needsRecompileBool, &forceCertRotation, &state, &rebootPending, &rebootPendingSince, &rebootRequestedBy, &rebootLoop, &rebootRequestCount, &deletedAt, &deletedBy, &a.Persistent, &reregWindowUntil, &a.Maintenance, &maintenanceReason, &maintenanceSince)
+	if err != nil {
+		return nil, err
+	}
+	a.HasErrorLastReport = hasErrorBool
+	a.NeedsRecompile = needsRecompileBool
+	a.ForceCertRotation = forceCertRotation
+	a.State = state
+	a.RebootPending = rebootPending
+	a.RebootPendingSince = rebootPendingSince
+	a.RebootRequestedBy = rebootRequestedBy
+	a.RebootLoop = rebootLoop
+	a.RebootRequestCount = rebootRequestCount
+	a.DeletedAt = deletedAt
+	a.DeletedBy = deletedBy
+	a.ReregistrationWindowUntil = reregWindowUntil
+	a.MaintenanceReason = maintenanceReason
+	a.MaintenanceSince = maintenanceSince
+	return a, nil
 }
 
 // NodeThumbprint returns the current certificate thumbprint of a node, reporting

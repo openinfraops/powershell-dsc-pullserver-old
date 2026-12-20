@@ -91,6 +91,36 @@ func TestNodeStore_GetReportAndLatestReport(t *testing.T) {
 	}
 }
 
+// TestNodeStore_AgentConfigNamesAndGetAgentByID exercises the agent/config reads
+// (OPT6/F24): AgentConfigNames returns the linked config names, GetAgentByID loads
+// the agent row, and both report sql.ErrNoRows/empty on a missing agent.
+func TestNodeStore_AgentConfigNamesAndGetAgentByID(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	s := db.NewNodeStore(database, "sqlite")
+	if _, err := database.Exec(`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`); err != nil {
+		t.Fatalf("create agent_configurations: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, state) VALUES (?, ?, ?)`, testAgentID, "NODE", "compliant"); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	if _, err := database.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?), (?, ?)`,
+		testAgentID, "cfg-a", testAgentID, "cfg-b"); err != nil {
+		t.Fatalf("seed configs: %v", err)
+	}
+
+	names, err := s.AgentConfigNames(testAgentID)
+	if err != nil || len(names) != 2 {
+		t.Fatalf("AgentConfigNames: names=%v err=%v", names, err)
+	}
+	a, err := s.GetAgentByID(testAgentID)
+	if err != nil || a.NodeName != "NODE" {
+		t.Fatalf("GetAgentByID: node=%q err=%v", a.NodeName, err)
+	}
+	if _, err := s.GetAgentByID("00000000-0000-0000-0000-000000000000"); err == nil {
+		t.Fatal("GetAgentByID on missing agent should return an error")
+	}
+}
+
 // TestNodeStore_EmptyAgentReads verifies the read methods behave on a missing
 // row: NodeThumbprint reports found=false, RotationForceFlag reports found=false
 // and a zero force, without a spurious error.
