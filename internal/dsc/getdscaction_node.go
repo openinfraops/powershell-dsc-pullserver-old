@@ -21,9 +21,10 @@ const agentCompileWait = 2 * time.Minute
 // with agentId already extracted. It is a thin driver (OPT6/F23): the per-poll
 // pre-checks and the node read live in resolvePullInputs, the frozen responses in
 // writeFrozenOK and the ClientStatus processing in processClientStatus. The
-// behaviour is unchanged from the single large function.
-func GetDscActionNodeHandlerWithId(w http.ResponseWriter, r *http.Request, agentId string) {
-	database := db.Shared()
+// behaviour is unchanged from the single large function. The store is injected at
+// route registration (OPT6/F24): the handler holds no sql.DB handle of its own.
+func GetDscActionNodeHandlerWithId(s *db.NodeStore, w http.ResponseWriter, r *http.Request, agentId string) {
+	database := s.DB()
 	// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
 	logs.Debugf("[GETDSCACTION-NODE] Start for agentId=%q", agentId)
 

@@ -748,7 +748,7 @@ func TestGetDscAction_PendingReregBlocksConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-1/GetDscAction", strings.NewReader(`{}`))
 	req.SetPathValue("node", "agent-1")
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(w, req, "agent-1")
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-1")
 
 	if w.Code != http.StatusNotFound {
 		t.Fatalf("expected 404 (configuration not served) for pending re-registration, got %d (body=%s)", w.Code, w.Body.String())

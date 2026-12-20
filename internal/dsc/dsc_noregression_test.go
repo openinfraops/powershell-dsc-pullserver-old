@@ -198,7 +198,7 @@ func TestGetDscAction_NeedsConfigWhenChecksumDiffers(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -238,7 +238,7 @@ func TestGetDscAction_ConfigNotFound(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())

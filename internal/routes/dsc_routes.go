@@ -38,7 +38,7 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 		agentId := utils.ExtractAgentId(raw)
 		// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
 		logs.Debugf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
-		dsc.GetDscActionNodeHandlerWithId(w, r, agentId)
+		dsc.GetDscActionNodeHandlerWithId(nodeStore, w, r, agentId)
 	})
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{module}/ModuleContent", func(w http.ResponseWriter, r *http.Request) {
 		moduleSeg := r.PathValue("module")

@@ -32,7 +32,7 @@ func TestGetDscAction_MaintenanceFreeze(t *testing.T) {
 	body := `{"ClientStatus":[{"ConfigurationName":"node-maint","Checksum":"WRONG","ChecksumAlgorithm":"SHA-256"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-maint/GetDscAction", strings.NewReader(body))
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(w, req, "agent-maint")
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-maint")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
@@ -80,7 +80,7 @@ func TestGetDscAction_QuarantineFreeze(t *testing.T) {
 	body := `{"ClientStatus":[{"ConfigurationName":"node-quar","Checksum":"WRONG","ChecksumAlgorithm":"SHA-256"}]}`
 	req := httptest.NewRequest(http.MethodPost, "/PSDSCPullServer.svc/agent-quar/GetDscAction", strings.NewReader(body))
 	w := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(w, req, "agent-quar")
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), w, req, "agent-quar")
 
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())

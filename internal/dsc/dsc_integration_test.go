@@ -229,7 +229,7 @@ func TestGetDscAction_Success_OK(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -289,7 +289,7 @@ func TestGetDscAction_LogInjectionNeutralized(t *testing.T) {
 	req.SetPathValue("node", "Nodes(AgentId='"+dscAgentID+"')")
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	// The injected newline must never be reproduced verbatim: SanitizeLogMessage
 	// turns it into a space, so "FAKE" stays on the same physical line.
@@ -329,7 +329,7 @@ func TestGetDscAction_PreservesReportFailure(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -374,7 +374,7 @@ func TestGetDscAction_403_CertMismatch(t *testing.T) {
 	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
 
 	rec := httptest.NewRecorder()
-	GetDscActionNodeHandlerWithId(rec, req, dscAgentID)
+	GetDscActionNodeHandlerWithId(db.NewNodeStore(database, ""), rec, req, dscAgentID)
 
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("expected 403, got %d (body: %s)", rec.Code, rec.Body.String())
