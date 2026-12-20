@@ -69,7 +69,12 @@ func AgentTagsSetHandler(s *store.TagStore) http.HandlerFunc {
 		// Resolve the node's current group before the change, so a group move
 		// triggered by the tag change can be detected afterwards.
 		before, _ := s.ResolveAgentGroup(agentId)
-		beforeQuarantined := s.IsAgentQuarantined(agentId)
+		beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
+		if qErr != nil {
+			logs.Errorf("AgentTagsSetHandler: DB error resolving quarantine state: %s", qErr.Error())
+			http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+			return
+		}
 		if err := s.SetAgentTag(agentId, req.Key, req.Value); err != nil {
 			logs.Errorf("AgentTagsSetHandler: DB update error: %s", err.Error())
 			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
@@ -128,7 +133,12 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 			}
 			prev := tagValuesForAudit(database, agentId, key)
 			before, _ := s.ResolveAgentGroup(agentId)
-			beforeQuarantined := s.IsAgentQuarantined(agentId)
+			beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
+			if qErr != nil {
+				logs.Errorf("AgentTagsDeleteHandler: DB error resolving quarantine state: %s", qErr.Error())
+				http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+				return
+			}
 			if err := s.DeleteAgentTag(agentId, key, value); err != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB delete error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
@@ -144,7 +154,12 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 		} else {
 			prev := allTagsForAudit(database, agentId)
 			before, _ := s.ResolveAgentGroup(agentId)
-			beforeQuarantined := s.IsAgentQuarantined(agentId)
+			beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
+			if qErr != nil {
+				logs.Errorf("AgentTagsDeleteHandler: DB error resolving quarantine state: %s", qErr.Error())
+				http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+				return
+			}
 			if err := s.DeleteAllAgentTags(agentId); err != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB delete-all error: %s", err.Error())
 				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
@@ -193,7 +208,17 @@ func releaseNodeAfterTagChange(s *store.TagStore, agentId string, wasQuarantined
 	if !wasQuarantined {
 		return
 	}
-	if s.IsAgentQuarantined(agentId) {
+	// Fail closed (F9): if we cannot resolve the node's quarantine state after the
+	// write, we cannot prove it left quarantine, so we do not release/recompile it.
+	// A quarantined node is never served, so keeping it quarantined is the safe
+	// outcome; the stale-flag set by refreshAgentAfterTagWrite still lands in a
+	// later membership reconcile.
+	nowQuarantined, err := s.AgentQuarantineState(agentId)
+	if err != nil {
+		logs.Errorf("AgentTagsHandler: DB error re-checking quarantine for %s: %s", agentId, err.Error())
+		return
+	}
+	if nowQuarantined {
 		return
 	}
 	nodeName, _, _ := s.NodeName(agentId)

@@ -335,10 +335,17 @@ func (f *agentsDataTableFlow) queryRows() bool {
 		// but matches no rule (served last).
 		if g, gErr := store.ResolveAgentGroup(f.db, row.AgentID); gErr == nil && g != nil {
 			row.GroupName = g.Name
-		} else if store.IsAgentQuarantined(f.db, row.AgentID) {
-			row.GroupName = store.QuarantineGroupName
 		} else {
-			row.GroupName = store.OrphanedGroupName
+			// No resolved group: the node is either quarantined (no tag, never
+			// served) or orphaned (tagged but no rule matches, served last). Fail
+			// closed (F9): if we cannot resolve the quarantine state, present the
+			// node as quarantined (never served) rather than served-last orphaned.
+			q, qErr := store.AgentQuarantineState(f.db, row.AgentID)
+			if qErr != nil || q {
+				row.GroupName = store.QuarantineGroupName
+			} else {
+				row.GroupName = store.OrphanedGroupName
+			}
 		}
 		data = append(data, row)
 	}

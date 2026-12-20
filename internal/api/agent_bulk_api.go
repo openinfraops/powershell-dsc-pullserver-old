@@ -10,6 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -214,13 +215,29 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 			tagOverlapResponseBulk(w, overlapping, req.Key, req.Value)
 			return
 		}
+		// F1/F9 — Resolve every node's quarantine state BEFORE writing any tag, so a
+		// database error aborts the whole bulk operation with no partial state: no
+		// tag written and no audit emitted. The pre-computed "wasQuarantined" is the
+		// state before this batch's write, which is independent of the other nodes
+		// in the batch. (The older IsAgentQuarantined helper failed open on a DB
+		// error, silently treating an unresolved node as "not quarantined".)
+		wasQuarantined := make([]bool, len(req.AgentIDs))
+		for i, id := range req.AgentIDs {
+			q, err := s.AgentQuarantineState(id)
+			if err != nil {
+				logs.Errorf("BulkAgentsTagsHandler: DB error resolving quarantine state for %s: %s", id, err.Error())
+				http.Error(w, "DB error: "+err.Error(), http.StatusInternalServerError)
+				return
+			}
+			wasQuarantined[i] = q
+		}
+
 		processed, failed := 0, 0
 		errs := []string{}
 		changes := []string{}
 		released := []dsc.RecompileTarget{}
-		for _, id := range req.AgentIDs {
+		for i, id := range req.AgentIDs {
 			prev := tagValuesForAudit(s.DB(), id, req.Key)
-			wasQuarantined := s.IsAgentQuarantined(id)
 			if err := s.SetAgentTag(id, req.Key, req.Value); err != nil {
 				failed++
 				errs = append(errs, id+": "+err.Error())
@@ -231,9 +248,17 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 			// needs_recompile, so a node tagged in bulk stayed stuck (quarantined, or
 			// never compiled). Refresh here; the recompiles are batched below.
 			refreshAgentAfterTagWrite(s, id)
-			if wasQuarantined && !s.IsAgentQuarantined(id) {
-				nodeName, _, _ := s.NodeName(id)
-				released = append(released, dsc.RecompileTarget{AgentID: id, NodeName: nodeName})
+			// A node that was quarantined before the write is released (and
+			// recompiled) only if it is now classifiable. Fail closed on a DB error:
+			// we cannot prove it left quarantine, so we do not release/recompile it.
+			if wasQuarantined[i] {
+				nowQuarantined, err := s.AgentQuarantineState(id)
+				if err != nil {
+					logs.Errorf("BulkAgentsTagsHandler: DB error re-checking quarantine for %s: %s", id, err.Error())
+				} else if !nowQuarantined {
+					nodeName, _, _ := s.NodeName(id)
+					released = append(released, dsc.RecompileTarget{AgentID: id, NodeName: nodeName})
+				}
 			}
 			changes = append(changes, id+"{"+prev+"->"+req.Value+"}")
 			processed++

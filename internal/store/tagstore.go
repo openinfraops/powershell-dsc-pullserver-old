@@ -74,10 +74,13 @@ func (s *TagStore) DistinctTagKeys() ([]string, error) {
 	return keys, rows.Err()
 }
 
-// IsAgentQuarantined reports whether a node is currently quarantined (no tag and
-// the quarantine switch is on).
-func (s *TagStore) IsAgentQuarantined(agentID string) bool {
-	return IsAgentQuarantined(s.db, agentID)
+// AgentQuarantineState reports whether a node is currently quarantined (no tag
+// and the quarantine switch is on). Unlike the older IsAgentQuarantined helper,
+// it returns a real database error so a caller on a tag-write / serving path can
+// fail closed instead of silently treating an unresolved node as "not
+// quarantined" (F9).
+func (s *TagStore) AgentQuarantineState(agentID string) (bool, error) {
+	return AgentQuarantineState(s.db, agentID)
 }
 
 // ResolveAgentGroup resolves the effective group (ring) of a node.

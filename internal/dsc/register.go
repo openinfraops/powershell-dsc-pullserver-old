@@ -26,7 +26,15 @@ import (
 // quarantined â€” hence this is false â€” and the compile fires when the node is
 // tagged (see releaseNodeAfterTagChange in agent_tags_api.go).
 func shouldCompileOnEnrollment(database *sql.DB, agentId string) bool {
-	return !store.IsAgentQuarantined(database, agentId)
+	// Fail closed (F9): if the node's quarantine state cannot be resolved, we do
+	// not compile it on enrollment. A quarantined node is never served a config,
+	// and an unknown state must not be treated as "served".
+	q, err := store.AgentQuarantineState(database, agentId)
+	if err != nil {
+		logs.Errorf("[REGISTER] Failed to resolve quarantine state for agentId=%q: %v", agentId, err)
+		return false
+	}
+	return !q
 }
 
 // registerFlow carries the request-derived state of a single registration so the
