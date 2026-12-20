@@ -79,11 +79,11 @@ func schedulerConfigDB(t *testing.T) *sql.DB {
 // the real Git repository password: it only returns a masked placeholder, so the
 // secret cannot leak via API responses, browser history, proxy logs or XSS.
 func TestSchedulerConfigAPI_GETDoesNotLeakRepoPassword(t *testing.T) {
-	schedulerConfigDB(t)
+	database := schedulerConfigDB(t)
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/scheduler/config", nil)
 	rec := httptest.NewRecorder()
-	SchedulerConfigAPIHandler(rec, req)
+	SchedulerConfigAPIHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
@@ -110,7 +110,7 @@ func TestSchedulerConfigAPI_GETNoPasswordSet(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/scheduler/config", nil)
 	rec := httptest.NewRecorder()
-	SchedulerConfigAPIHandler(rec, req)
+	SchedulerConfigAPIHandler(database)(rec, req)
 
 	var body map[string]interface{}
 	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
@@ -168,7 +168,7 @@ func TestSchedulerConfigAPI_PUTPreservesExistingPassword(t *testing.T) {
 		t.Helper()
 		req := httptest.NewRequest(http.MethodPut, "/api/v1/scheduler/config", strings.NewReader(schedulerConfigPUTPayload(password)))
 		rec := httptest.NewRecorder()
-		SchedulerConfigAPIHandler(rec, req)
+		SchedulerConfigAPIHandler(database)(rec, req)
 		if rec.Code != http.StatusNoContent {
 			t.Fatalf("PUT with password %q: expected 204, got %d (body: %s)", password, rec.Code, rec.Body.String())
 		}

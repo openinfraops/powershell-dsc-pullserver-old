@@ -68,7 +68,7 @@ func TestSchedulerTasksAPIHandler_EnabledMirrorsConfig(t *testing.T) {
 
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/scheduler/tasks", nil)
 	rec := httptest.NewRecorder()
-	SchedulerTasksAPIHandler(rec, req)
+	SchedulerTasksAPIHandler(database)(rec, req)
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200; body=%s", rec.Code, rec.Body.String())
