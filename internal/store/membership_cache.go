@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"sync"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
@@ -140,8 +141,14 @@ func membershipCacheState(database *sql.DB, agentID string) (*int64, bool, bool,
 func resolvedGroupFromID(database *sql.DB, groupID int64) *schema.ResolvedGroup {
 	var r schema.ResolvedGroup
 	r.ID = groupID
-	_ = database.QueryRow(`SELECT COALESCE(name, ''), COALESCE(position, 0) FROM deployment_groups WHERE id = ?`, groupID).
-		Scan(&r.Name, &r.Position)
+	found, err := QueryOptional(database.QueryRow(`SELECT COALESCE(name, ''), COALESCE(position, 0) FROM deployment_groups WHERE id = ?`, groupID), &r.Name, &r.Position)
+	if err != nil {
+		logs.Errorf("[MEMBERSHIP CACHE] resolve group %d name/position: %v", groupID, err)
+		return &r // degraded: keep id, empty name/0 position
+	}
+	if !found {
+		return &r // group no longer exists; absence is normal
+	}
 	return &r
 }
 

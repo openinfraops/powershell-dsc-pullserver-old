@@ -26,7 +26,14 @@ func callerUserID(db *sql.DB, r *http.Request) int64 {
 	switch id := v.(type) {
 	case string:
 		var uid int64
-		_ = db.QueryRow("SELECT id FROM users WHERE email = ?", id).Scan(&uid)
+		found, err := store.QueryOptional(db.QueryRow("SELECT id FROM users WHERE email = ?", id), &uid)
+		if err != nil {
+			slog.Error("callerUserID: resolve user id by email", "error", err, "email", id)
+			return 0
+		}
+		if !found {
+			return 0 // email not found; absence is normal
+		}
 		return uid
 	case int:
 		return int64(id)

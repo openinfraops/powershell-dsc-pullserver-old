@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
@@ -363,7 +364,13 @@ func ListAutoGroupMembers(database *sql.DB, groupID int64) ([]schema.GroupAssign
 		}
 		var nodeName, state string
 		var needsRecompile int
-		_ = database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id).Scan(&nodeName, &state, &needsRecompile)
+		found, qerr := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id), &nodeName, &state, &needsRecompile)
+		if qerr != nil {
+			return nil, fmt.Errorf("read agent %s for auto group membership: %w", id, qerr)
+		}
+		if !found {
+			continue // agent vanished between listing and this read; not a member
+		}
 		out = append(out, schema.GroupAssignment{AgentID: id, NodeName: nodeName, GroupID: groupID, GroupName: groupNameFor(database, groupID), Status: agentConfigStatus(needsRecompile, state)})
 	}
 	return out, nil
@@ -388,7 +395,14 @@ func agentConfigStatus(needsRecompile int, state string) string {
 
 func groupNameFor(database *sql.DB, groupID int64) string {
 	var name string
-	_ = database.QueryRow(`SELECT COALESCE(name, '') FROM deployment_groups WHERE id = ?`, groupID).Scan(&name)
+	found, err := QueryOptional(database.QueryRow(`SELECT COALESCE(name, '') FROM deployment_groups WHERE id = ?`, groupID), &name)
+	if err != nil {
+		logs.Errorf("[GROUPS] read group name %d: %v", groupID, err)
+		return ""
+	}
+	if !found {
+		return "" // group no longer exists; absence is normal
+	}
 	return name
 }
 
@@ -488,7 +502,13 @@ func ListOrphanedAgents(database *sql.DB) ([]schema.GroupAssignment, error) {
 		}
 		var nodeName, state string
 		var needsRecompile int
-		_ = database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id).Scan(&nodeName, &state, &needsRecompile)
+		found, qerr := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id), &nodeName, &state, &needsRecompile)
+		if qerr != nil {
+			return nil, fmt.Errorf("read orphaned agent %s: %w", id, qerr)
+		}
+		if !found {
+			continue // agent vanished between listing and this read
+		}
 		out = append(out, schema.GroupAssignment{AgentID: id, NodeName: nodeName, GroupName: OrphanedGroupName, Status: agentConfigStatus(needsRecompile, state)})
 	}
 	return out, nil
@@ -549,7 +569,13 @@ func ListQuarantinedAgents(database *sql.DB) ([]schema.GroupAssignment, error) {
 		}
 		var nodeName, state string
 		var needsRecompile int
-		_ = database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id).Scan(&nodeName, &state, &needsRecompile)
+		found, qerr := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, ''), COALESCE(state, ''), COALESCE(needs_recompile, 0) FROM agents WHERE agent_id = ?`, id), &nodeName, &state, &needsRecompile)
+		if qerr != nil {
+			return nil, fmt.Errorf("read quarantined agent %s: %w", id, qerr)
+		}
+		if !found {
+			continue // agent vanished between listing and this read
+		}
 		out = append(out, schema.GroupAssignment{AgentID: id, NodeName: nodeName, GroupName: QuarantineGroupName, Status: agentConfigStatus(needsRecompile, state)})
 	}
 	return out, nil
@@ -650,7 +676,14 @@ func resolveAgentMembershipMode(database *sql.DB, agentID string, quarantineOn b
 	}
 
 	var nodeName string
-	_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+	found, err := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID), &nodeName)
+	if err != nil {
+		return nil, false, fmt.Errorf("read agent %s node name: %w", agentID, err)
+	}
+	if !found {
+		// Agent deleted between listing and this read; treat as unresolvable.
+		return nil, false, nil
+	}
 	tags, _ := GetAgentTags(database, agentID)
 
 	group, err := ruleMatchingGroup(database, nodeName, tags)
@@ -709,8 +742,19 @@ func ResolveAgentGroup(database *sql.DB, agentID string) (*schema.ResolvedGroup,
 // count/catalog real-ring members only; orphan and quarantined nodes return 0.
 func resolveAutoGroupID(database *sql.DB, agentID string) int64 {
 	var nodeName string
-	_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
-	tags, _ := GetAgentTags(database, agentID)
+	found, err := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID), &nodeName)
+	if err != nil {
+		logs.Errorf("[GROUPS] resolveAutoGroupID: read agent %s: %v", agentID, err)
+		return 0
+	}
+	if !found {
+		return 0 // agent no longer exists
+	}
+	tags, err := GetAgentTags(database, agentID)
+	if err != nil {
+		logs.Errorf("[GROUPS] resolveAutoGroupID: read tags for %s: %v", agentID, err)
+		return 0
+	}
 	g, err := ruleMatchingGroup(database, nodeName, tags)
 	if err != nil || g == nil {
 		return 0
@@ -724,7 +768,13 @@ func resolveAutoGroupID(database *sql.DB, agentID string) int64 {
 // the node match rules of two rings.
 func MatchingGroupsAfterTagAdd(database *sql.DB, agentID, key, value string) ([]schema.ResolvedGroup, error) {
 	var nodeName string
-	_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+	found, err := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID), &nodeName)
+	if err != nil {
+		return nil, fmt.Errorf("read agent %s node name: %w", agentID, err)
+	}
+	if !found {
+		return nil, nil // agent no longer exists; no groups change
+	}
 	tags, err := GetAgentTags(database, agentID)
 	if err != nil {
 		return nil, err
@@ -778,7 +828,13 @@ func ListOverlapNodes(database *sql.DB) ([]schema.GroupOverlap, error) {
 	var out []schema.GroupOverlap
 	for _, agentID := range ids {
 		var nodeName string
-		_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+		found, qerr := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID), &nodeName)
+		if qerr != nil {
+			return nil, fmt.Errorf("read overlapping agent %s: %w", agentID, qerr)
+		}
+		if !found {
+			continue // agent vanished between listing and this read
+		}
 		tags, _ := GetAgentTags(database, agentID)
 		all, err := MatchingGroups(database, nodeName, tags)
 		if err != nil {
@@ -859,7 +915,13 @@ func CountAgentsMatchingGroupRule(database *sql.DB, matchOn, namePattern, tagKey
 	count := 0
 	for _, agentID := range ids {
 		var nodeName string
-		_ = database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID).Scan(&nodeName)
+		found, qerr := QueryOptional(database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, agentID), &nodeName)
+		if qerr != nil {
+			return 0, fmt.Errorf("read agent %s for rule match: %w", agentID, qerr)
+		}
+		if !found {
+			continue // agent vanished between listing and this read
+		}
 		tags, _ := GetAgentTags(database, agentID)
 		if ruleMatchesNode(matchOn, namePattern, tagKey, tagValue, nodeName, tags) {
 			count++

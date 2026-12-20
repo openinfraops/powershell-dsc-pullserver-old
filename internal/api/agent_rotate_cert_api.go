@@ -8,6 +8,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -40,9 +41,18 @@ func AgentRotateCertificateHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 
 		// Read the current state so the audit records the before/after value
-		// (gap #4 of #95).
+		// (gap #4 of #95). A read failure must not silently record 0 as the
+		// "before" value, so fail closed.
 		var current int
-		_ = database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId).Scan(&current)
+		found, err := store.QueryOptional(database.QueryRow(`SELECT CAST(force_cert_rotation AS INT) FROM agents WHERE agent_id = ?`, agentId), &current)
+		if err != nil {
+			logs.Errorf("[API][ROTATE-CERT] Error reading rotation flag for %s: %v", agentId, err)
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			current = 0 // agent absent; the UPDATE below reports 404
+		}
 
 		value := 0
 		if r.Method == http.MethodPost {

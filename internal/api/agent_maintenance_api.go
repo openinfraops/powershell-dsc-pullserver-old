@@ -59,10 +59,20 @@ func SetAgentMaintenanceHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		// Capture the current state for the audit before/after.
+		// Capture the current state for the audit before/after. A read failure
+		// must not silently record a wrong "before" value, so fail closed.
 		var wasMaintenance bool
 		var prevReason, prevSince *string
-		_ = database.QueryRow(`SELECT maintenance, maintenance_reason, maintenance_since FROM agents WHERE agent_id = ?`, agentId).Scan(&wasMaintenance, &prevReason, &prevSince)
+		found, err := store.QueryOptional(database.QueryRow(`SELECT maintenance, maintenance_reason, maintenance_since FROM agents WHERE agent_id = ?`, agentId), &wasMaintenance, &prevReason, &prevSince)
+		if err != nil {
+			logs.Errorf("[API][MAINTENANCE] Error reading maintenance state for %s: %v", agentId, err)
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if !found {
+			http.Error(w, "Agent not found", http.StatusNotFound)
+			return
+		}
 
 		driver := config.Current.Database.Driver
 		if err := store.SetAgentMaintenance(database, driver, agentId, req.Maintenance, req.Reason); err != nil {

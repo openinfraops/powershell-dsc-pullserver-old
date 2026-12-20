@@ -646,3 +646,60 @@ func TestSetAgentServedApplied(t *testing.T) {
 		t.Fatalf("expected served=SERVER-CK applied=APPLIED-CK, got %q/%q", served, applied)
 	}
 }
+
+// TestActiveGroupMembersExcludesDeletedAndMaintenance verifies the gate-progress
+// member read (rollout.go) excludes deleted and in-maintenance nodes from the
+// active member set, so they are not counted as healthy in the ring progress.
+func TestActiveGroupMembersExcludesDeletedAndMaintenance(t *testing.T) {
+	database := setupRolloutDB(t)
+	seedGroup(t, database, 1, "RingA")
+	rolloutSeedAgent(t, database, "a1", "node-1", "cfg", "", "success")
+	assignAgent(t, database, "a1", 1)
+
+	members, err := activeGroupMembers(database, 1)
+	if err != nil {
+		t.Fatalf("activeGroupMembers: %v", err)
+	}
+	if len(members) != 1 {
+		t.Fatalf("expected 1 active member, got %d", len(members))
+	}
+
+	// Deleted -> excluded.
+	if _, err := database.Exec(`UPDATE agents SET deleted_at = CURRENT_TIMESTAMP WHERE agent_id = 'a1'`); err != nil {
+		t.Fatal(err)
+	}
+	members, err = activeGroupMembers(database, 1)
+	if err != nil {
+		t.Fatalf("activeGroupMembers (deleted): %v", err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("expected deleted member to be excluded, got %d", len(members))
+	}
+
+	// Restored but in maintenance -> excluded.
+	if _, err := database.Exec(`UPDATE agents SET deleted_at = NULL, maintenance = 1 WHERE agent_id = 'a1'`); err != nil {
+		t.Fatal(err)
+	}
+	members, err = activeGroupMembers(database, 1)
+	if err != nil {
+		t.Fatalf("activeGroupMembers (maintenance): %v", err)
+	}
+	if len(members) != 0 {
+		t.Fatalf("expected in-maintenance member to be excluded, got %d", len(members))
+	}
+}
+
+// TestActiveGroupMembersFailsClosedOnReadError verifies that a read failure on the
+// per-member gate-progress query is returned (fail closed) rather than silently
+// treating the node as healthy, which could open a gate too early.
+func TestActiveGroupMembersFailsClosedOnReadError(t *testing.T) {
+	database := setupRolloutDB(t)
+	seedGroup(t, database, 1, "RingA")
+	rolloutSeedAgent(t, database, "a1", "node-1", "cfg", "", "success")
+	assignAgent(t, database, "a1", 1)
+
+	database.Close()
+	if _, err := activeGroupMembers(database, 1); err == nil {
+		t.Fatalf("expected activeGroupMembers to return an error on a read failure (fail closed)")
+	}
+}

@@ -173,7 +173,16 @@ func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) 
 	var out []groupMember
 	for _, a := range assigns {
 		var deletedAt, maintenance interface{}
-		_ = database.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, a.AgentID).Scan(&deletedAt, &maintenance)
+		found, err := QueryOptional(database.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, a.AgentID), &deletedAt, &maintenance)
+		if err != nil {
+			// Fail closed: a member we cannot read must not be counted as healthy
+			// (that would let a gate open too early on a deleted/in-maintenance
+			// node whose read failed).
+			return nil, fmt.Errorf("gate progress: read agent %s: %w", a.AgentID, err)
+		}
+		if !found {
+			continue
+		}
 		if deletedAt != nil {
 			continue
 		}

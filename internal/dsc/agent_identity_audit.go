@@ -88,7 +88,15 @@ func DetectAndAuditIdentityChange(database *sql.DB, driver, agentId, nodeName, n
 	// --- Case A: overwrite of the thumbprint of an already registered agent ---
 	if !isNewNode {
 		var oldThumb string
-		_ = database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId).Scan(&oldThumb)
+		found, err := store.QueryOptional(database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, agentId), &oldThumb)
+		if err != nil {
+			// Do not silently drop a real read error: log it so the overwrite
+			// audit cannot be mistaken for "no previous certificate".
+			logs.Errorf("[REGISTER][IDENTITY] read previous thumbprint for agent %s: %v", agentId, err)
+		}
+		if !found {
+			oldThumb = "" // agent row absent; nothing to compare
+		}
 		auditNodeIdentityOverwrite(database, driver, agentId, nodeName, oldThumb, newThumb, regType, ip)
 	}
 

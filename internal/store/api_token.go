@@ -31,9 +31,13 @@ func GenerateAPIToken() (string, error) {
 
 // Stores the hash of the API token for a user.
 func StoreAPIToken(db *sql.DB, userId int64, plainToken, label string) error {
-	// Active-token cap per user (see maxActiveAPITokensPerUser).
+	// Active-token cap per user (see maxActiveAPITokensPerUser). COUNT(*) always
+	// returns a row, so a scan error is a real failure: returning it keeps the cap
+	// enforced (a failed read must not silently fall back to 0 active tokens).
 	var activeCount int
-	_ = db.QueryRow(`SELECT COUNT(*) FROM user_api_tokens WHERE user_id = ? AND revoked_at IS NULL AND is_active = 1`, userId).Scan(&activeCount)
+	if err := db.QueryRow(`SELECT COUNT(*) FROM user_api_tokens WHERE user_id = ? AND revoked_at IS NULL AND is_active = 1`, userId).Scan(&activeCount); err != nil {
+		return fmt.Errorf("count active API tokens for user %d: %w", userId, err)
+	}
 	if activeCount >= maxActiveAPITokensPerUser {
 		return fmt.Errorf("too many active API tokens for this user (max %d)", maxActiveAPITokensPerUser)
 	}

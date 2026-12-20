@@ -121,8 +121,17 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 		_ = store.CloseAgentReregistrationWindow(database, driver, agentId)
 
 		var nodeName string
-		_ = database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName)
-		dsc.TriggerNodeRecompileAsync(database, agentId, nodeName)
+		found, err := store.QueryOptional(database.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId), &nodeName)
+		if err != nil {
+			logs.Errorf("[API][APPROVE-REREG] Error reading node_name for %s: %v", agentId, err)
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if found {
+			dsc.TriggerNodeRecompileAsync(database, agentId, nodeName)
+		} else {
+			logs.Warnf("[API][APPROVE-REREG] agent %s no longer present; skipping recompile", agentId)
+		}
 
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)

@@ -348,8 +348,17 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 		// On return from trash, the node's configuration must be recalculated.
 		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId)
 		var nodeName string
-		_ = dbConn.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId).Scan(&nodeName)
-		dsc.TriggerNodeRecompileAsync(dbConn, agentId, nodeName)
+		found, err := store.QueryOptional(dbConn.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId), &nodeName)
+		if err != nil {
+			slog.Error(fmt.Sprintf("[API][RESTORE] Error reading node_name for %s: %v", agentId, err))
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if found {
+			dsc.TriggerNodeRecompileAsync(dbConn, agentId, nodeName)
+		} else {
+			slog.Warn(fmt.Sprintf("[API][RESTORE] agent %s no longer present after restore; skipping recompile", agentId))
+		}
 
 		deletedBy := currentUserEmail(r, dbConn)
 		_ = store.InsertAudit(dbConn, config.Current.Database.Driver, deletedBy, "restore", "agent", "Restored agent from trash: "+agentId, "")
