@@ -216,7 +216,18 @@ func applyDriftResource(tx *sql.Tx, in DriftInput, checksum string, r driftResou
 	case err == sql.ErrNoRows:
 		_, err = tx.Exec(`INSERT INTO drift_state (agent_id, config_checksum, resource_id, resource_name, instance_name, module_name, config_version, last_state, transition_count, first_seen, last_seen, last_flip) VALUES (?,?,?,?,?,?,?,?,0,?,?,NULL)`,
 			in.AgentID, checksum, key, r.ResourceName, r.InstanceName, r.ModuleName, r.ConfigName, curState, now, now)
-		return err
+		if err != nil {
+			return err
+		}
+		// First sight of this resource under this config checksum. When it is now
+		// compliant, any stray open drift event recorded under a superseded
+		// checksum (the node applied a new configuration) is stale and must be
+		// resolved: otherwise the alert would stay open and keep re-firing, and
+		// the retention task only purges already-resolved rows.
+		if !deviated {
+			return resolveDriftEvent(tx, in.AgentID, key, now)
+		}
+		return nil
 	case err != nil:
 		return err
 	}
@@ -269,8 +280,8 @@ func applyDriftResource(tx *sql.Tx, in DriftInput, checksum string, r driftResou
 		return nil
 	}
 	// The resource is back in the desired state without any change: resolve any
-	// open drift.
-	return resolveDriftEvent(tx, in.AgentID, checksum, key, now)
+	// open drift (whatever config checksum it was recorded under).
+	return resolveDriftEvent(tx, in.AgentID, key, now)
 }
 
 func upsertDriftEvent(tx *sql.Tx, in DriftInput, checksum string, r driftResource, key, driftType string, trans int, now interface{}) error {
@@ -291,9 +302,16 @@ func upsertDriftEvent(tx *sql.Tx, in DriftInput, checksum string, r driftResourc
 	return err
 }
 
-func resolveDriftEvent(tx *sql.Tx, agentID, checksum, key string, now interface{}) error {
-	_, err := tx.Exec(`UPDATE drift_events SET status='resolved', last_seen=? WHERE agent_id=? AND config_checksum=? AND resource_id=? AND status='open'`,
-		now, agentID, checksum, key)
+func resolveDriftEvent(tx *sql.Tx, agentID, key string, now interface{}) error {
+	// Resolve every open drift event for an (agent, resource), regardless of the
+	// configuration checksum under which it was recorded. Called when a resource
+	// is observed compliant with no change: the resource is not drifting, so any
+	// earlier open alert — including one keyed by a previous config checksum (a
+	// superseded configuration) — is stale. Resolving by checksum alone left
+	// those events open forever, because the match used the current checksum and
+	// the retention task only deletes already-resolved rows.
+	_, err := tx.Exec(`UPDATE drift_events SET status='resolved', last_seen=? WHERE agent_id=? AND resource_id=? AND status='open'`,
+		now, agentID, key)
 	return err
 }
 

@@ -268,6 +268,57 @@ func TestApplyDriftTx_StateChangedResolves(t *testing.T) {
 	}
 }
 
+// TestApplyDriftTx_ConfigChecksumChangeResolvesStaleEvent reproduces the case
+// where a node applies a new configuration (new MOF checksum) while a resource is
+// still drifting under the previous checksum. The open drift event is keyed by
+// the old checksum, so the compliant report under the new checksum must resolve
+// it; otherwise the alert stays "open" forever and keeps re-firing on the repeat
+// window (the retention task only purges already-resolved rows).
+func TestApplyDriftTx_ConfigChecksumChangeResolvesStaleEvent(t *testing.T) {
+	database := setupDriftDB(t)
+	seedDriftAgent(t, database, "a9", "NODE-I")
+	base := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+
+	// Old config (cksum-old): compliant, then the resource drifts -> open event.
+	applyDrift(t, database, DriftInput{AgentID: "a9", ReportID: 1, StatusData: []string{driftSD("cksum-old", "R9", "Resource Nine", true)}, Now: base, Threshold: 2, Period: 24 * time.Hour})
+	applyDrift(t, database, DriftInput{AgentID: "a9", ReportID: 2, StatusData: []string{driftSD("cksum-old", "R9", "Resource Nine", false)}, Now: base.Add(1 * time.Minute), Threshold: 2, Period: 24 * time.Hour})
+
+	openBefore, err := ListDriftEvents(database, DriftEventFilter{Status: "open"})
+	if err != nil {
+		t.Fatalf("ListDriftEvents(open) before: %v", err)
+	}
+	if len(openBefore) != 1 {
+		t.Fatalf("expected 1 open drift event before the config change, got %d", len(openBefore))
+	}
+	if openBefore[0].ConfigChecksum != "cksum-old" {
+		t.Fatalf("expected the open event under cksum-old, got %q", openBefore[0].ConfigChecksum)
+	}
+
+	// New config (cksum-new): the same resource is now compliant with no change.
+	// This is a fresh checksum, so the drift_state row for cksum-new is created on
+	// first sight; the stale open event under cksum-old must still be resolved.
+	applyDrift(t, database, DriftInput{AgentID: "a9", ReportID: 3, StatusData: []string{driftSD("cksum-new", "R9", "Resource Nine", true)}, Now: base.Add(2 * time.Minute), Threshold: 2, Period: 24 * time.Hour})
+
+	openAfter, err := ListDriftEvents(database, DriftEventFilter{Status: "open"})
+	if err != nil {
+		t.Fatalf("ListDriftEvents(open) after: %v", err)
+	}
+	if len(openAfter) != 0 {
+		t.Fatalf("expected the stale open event to be resolved after the config change, got %d open events", len(openAfter))
+	}
+
+	resolved, err := ListDriftEvents(database, DriftEventFilter{Status: "resolved"})
+	if err != nil {
+		t.Fatalf("ListDriftEvents(resolved): %v", err)
+	}
+	if len(resolved) != 1 {
+		t.Fatalf("expected 1 resolved event after the config change, got %d", len(resolved))
+	}
+	if resolved[0].ConfigChecksum != "cksum-old" {
+		t.Fatalf("expected the resolved event to be the cksum-old one, got %q", resolved[0].ConfigChecksum)
+	}
+}
+
 // TestApplyDriftTx_StateChangedOscillationFlip verifies that a resource
 // oscillating between StateChanged=true and StateChanged=false (being
 // auto-corrected then drifting again) is flagged as a flip beyond the threshold.
