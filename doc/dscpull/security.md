@@ -190,7 +190,7 @@ The server **never creates a default admin account** (the old `admin@localhost /
 DSC-Admin-Console.exe init-bootstrap-admin
 ```
 
-- Reads `config.json`, initializes the DB schema if needed (requires the `db/` directory next to the executable).
+- Reads `config.json` and initializes or migrates the database schema if needed. The schema is embedded in the executable; no `db/` directory is required.
 - Creates `admin@localhost` (role `admin`, source `local`) **only if no user exists**.
 - Generates a **cryptographically secure 30-character password** and prints it **once**.
 - **Refuses** to run if any user already exists (no account overwrite).

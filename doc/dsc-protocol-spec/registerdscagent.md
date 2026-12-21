@@ -142,12 +142,12 @@ Actual structure (from [json-schema.md](json-schema.md)):
 
 > **Item-1 attention point.** `AgentInformation.NodeName` is declared
 > `["string","null"]`: the schema does **not** require a node name. In addition, the
-> `AgentId` in the URI must be a **UUID** (§3.9, `AgentID = UUID`). The server's
-> validation of a malformed `AgentId` or an empty/unsafe `NodeName` depends on
-> `registration_validation_mode` (**strict** — reject `400`, audited — on a fresh
-> 2.0.0 install; **lax** — accept and log `agent.register_validation`, mark the
-> name unsafe and never compile it — on an upgrade) rather than always being
-> log-only. See
+> `AgentId` in the URI must be a **UUID** (§3.9, `AgentID = UUID`). Validation of
+> `AgentId` / `NodeName` is controlled by `registration_validation_mode`. A
+> **fresh 2.0.0 installation uses `strict`**: an invalid value is rejected with
+> HTTP 400. An **upgraded installation keeps `lax`**: the registration is
+> accepted, but the node is marked unsafe and is never compiled until corrected.
+> Switch to `strict` once the fleet is clean. See
 > [`../dscpull/protocol-implementation.md`](../dscpull/protocol-implementation.md#message-headers).
 
 ## 6. Response body — `RegisterDscAgentContent`
