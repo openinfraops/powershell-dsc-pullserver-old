@@ -18,8 +18,9 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 )
@@ -27,37 +28,50 @@ import (
 const maxLines = 120
 
 func main() {
-	root := "."
+	rootPath := "."
 	if len(os.Args) > 1 {
-		root = os.Args[1]
+		rootPath = os.Args[1]
 	}
 	allow := readAllowlist("funlen.allowlist")
 	fset := token.NewFileSet()
 	var violations []string
-	err := filepath.WalkDir(root, func(path string, d os.DirEntry, walkErr error) error {
+
+	// gosec G703/G122: the repo path comes from a single trusted CLI argument,
+	// but hand it to os.Root anyway so every filesystem operation below is
+	// confined to that directory. The root-scoped handle prevents a symlink
+	// inside the tree from escaping the scan (TOCTOU traversal) and means we
+	// never walk or read an attacker-controlled path directly.
+	root, err := os.OpenRoot(rootPath)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "funlencheck: open root %s: %v\n", rootPath, err)
+		os.Exit(1)
+	}
+	defer root.Close()
+
+	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
 		if d.IsDir() {
 			switch d.Name() {
 			case ".gotmp", ".gopath", "vendor", "node_modules", ".git":
-				return filepath.SkipDir
+				return fs.SkipDir
 			}
 			return nil
 		}
-		if filepath.Ext(path) != ".go" || strings.HasSuffix(path, "_test.go") {
+		if path.Ext(p) != ".go" || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, path)
-		rel = filepath.ToSlash(rel)
-		dir := filepath.ToSlash(filepath.Dir(rel))
-		src, err := os.ReadFile(path)
+		// fs.WalkDir reports root-relative, slash-separated paths already.
+		rel := strings.TrimPrefix(p, "./")
+		dir := path.Dir(rel)
+		src, err := root.ReadFile(p)
 		if err != nil {
 			return err
 		}
-		f, err := parser.ParseFile(fset, path, src, 0)
+		f, err := parser.ParseFile(fset, p, src, 0)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "funlencheck: parse %s: %v\n", path, err)
+			fmt.Fprintf(os.Stderr, "funlencheck: parse %s: %v\n", p, err)
 			os.Exit(1)
 		}
 		for _, decl := range f.Decls {
@@ -114,9 +128,9 @@ func recvTypeName(expr ast.Expr) string {
 
 // readAllowlist loads the "key: reason" entries from the allow-list file. Lines
 // starting with # and blank lines are ignored.
-func readAllowlist(path string) map[string]bool {
+func readAllowlist(allowedPath string) map[string]bool {
 	m := map[string]bool{}
-	f, err := os.Open(path)
+	f, err := os.Open(allowedPath)
 	if err != nil {
 		return m
 	}
