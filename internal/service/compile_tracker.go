@@ -49,3 +49,31 @@ func WaitForNodeCompile(nodeName string, timeout time.Duration) {
 	case <-time.After(timeout):
 	}
 }
+
+// WaitForCompiles blocks until every in-progress node compilation finishes (or
+// until timeout). It is used by tests: a recompile is spawned asynchronously by
+// a handler (TriggerNodeRecompileAsync) and may still be running when the test
+// tears down the shared config / database. Awaiting it here makes the teardown
+// deterministic instead of racing a background goroutine that reads config.
+// It returns as soon as there is nothing in flight.
+func WaitForCompiles(timeout time.Duration) {
+	deadline := time.Now().Add(timeout)
+	for {
+		compileMu.Lock()
+		chans := make([]chan struct{}, 0, len(activeCompiles))
+		for _, ch := range activeCompiles {
+			chans = append(chans, ch)
+		}
+		compileMu.Unlock()
+		if len(chans) == 0 {
+			return
+		}
+		for _, ch := range chans {
+			select {
+			case <-ch:
+			case <-time.After(time.Until(deadline)):
+				return
+			}
+		}
+	}
+}

@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/service"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 	_ "modernc.org/sqlite"
 )
@@ -111,6 +112,10 @@ func InjectShared(t *testing.T, database *sql.DB, enableCertValidation bool) {
 	oldShared := store.Shared()
 	oldAppConfig := config.Current
 	t.Cleanup(func() {
+		// A recompile may still be running on a background goroutine (spawned by a
+		// register / tag handler); await it before restoring the shared config so
+		// the teardown does not race that goroutine's config read.
+		service.WaitForCompiles(10 * time.Second)
 		store.SetShared(oldShared)
 		config.Current = oldAppConfig
 	})
@@ -268,7 +273,12 @@ func SetupReregDB(t *testing.T) *sql.DB {
 		DSCPullServer: config.HTTPConfig{RegistrationKey: "test-registration-key", EnableClientCertValidation: config.Ptr(false)},
 		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
 	}
-	t.Cleanup(func() { config.Current = old })
+	t.Cleanup(func() {
+		// The register handler may leave an async recompile goroutine reading the
+		// shared config; await it before restoring so teardown is deterministic.
+		service.WaitForCompiles(10 * time.Second)
+		config.Current = old
+	})
 	store.SetShared(database)
 	return database
 }
