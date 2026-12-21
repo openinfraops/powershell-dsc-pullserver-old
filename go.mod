@@ -4,7 +4,7 @@ go 1.26.12
 
 require (
 	github.com/crewjam/saml v0.6.3
-	github.com/go-git/go-git/v5 v5.19.4
+	github.com/go-git/go-git/v5 v5.19.5
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/josephspurrier/goversioninfo v1.7.0
 	github.com/mattn/go-isatty v0.0.24
