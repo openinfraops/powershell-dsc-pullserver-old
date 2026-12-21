@@ -95,6 +95,18 @@
                     <label for="preenroll-node-name">Name</label>
                     <input type="text" class="form-control" id="preenroll-node-name" placeholder="Enter node name">
                 </div>
+                <div class="form-group">
+                    <label for="preenroll-tag-key">Tags</label>
+                    <div class="input-group mb-1">
+                        <input type="text" class="form-control" id="preenroll-tag-key" placeholder="Key (e.g. environment)" style="max-width:180px;">
+                        <input type="text" class="form-control" id="preenroll-tag-value" placeholder="Value (e.g. production)" style="max-width:180px;">
+                        <span class="input-group-append">
+                            <button type="button" class="btn btn-outline-secondary" id="preenroll-tag-add"><i class="fas fa-plus"></i></button>
+                        </span>
+                    </div>
+                    <div id="preenroll-tags-selected" class="mb-1"></div>
+                    <div class="form-text text-muted small">Optional tags applied at enrollment (the initial config compile needs them).</div>
+                </div>
                 <div id="preenroll-error" class="text-danger"></div>
             </div>
             <div class="modal-footer">

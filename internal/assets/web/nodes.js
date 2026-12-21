@@ -419,8 +419,56 @@ $(document).ready(function() {
         }
     });
 
+    // The pre-enroll modal collects an optional set of tags (key/value pairs)
+    // that are applied at enrollment. The backend accepts `tags` and also
+    // enforces the SEC2/F31 overlap rule: if the tags would make the node match
+    // more than one ring, it answers 409 with `confirm_overlap: true` and the
+    // operator must confirm before the enrollment is persisted.
+    var preenrollConfirmOverlap = false;
+    var preenrollTags = []; // [{key, value}]
+
+    function renderPreenrollTags() {
+        var container = $('#preenroll-tags-selected');
+        if (!container.length) return;
+        container.html('');
+        preenrollTags.forEach(function(tag, i) {
+            container.append(
+                '<span class="badge badge-secondary mr-1 mb-1">' +
+                esc(tag.key) + '=' + esc(tag.value) +
+                ' <a href="#" class="text-white ml-1 preenroll-tag-remove" data-index="' + i + '">&times;</a>' +
+                '</span>'
+            );
+        });
+    }
+
+    $('#preenroll-tag-add').click(function() {
+        var key = $('#preenroll-tag-key').val().trim();
+        var value = $('#preenroll-tag-value').val().trim();
+        if (!key || !value) return;
+        preenrollTags.push({ key: key, value: value });
+        $('#preenroll-tag-key').val('');
+        $('#preenroll-tag-value').val('');
+        renderPreenrollTags();
+    });
+
+    $(document).on('click', '.preenroll-tag-remove', function(e) {
+        e.preventDefault();
+        var i = parseInt($(this).data('index'), 10);
+        if (!isNaN(i) && i >= 0 && i < preenrollTags.length) {
+            preenrollTags.splice(i, 1);
+            renderPreenrollTags();
+        }
+    });
+
     $('#preenroll-btn').click(function() {
         $('#preenrollModal').modal('show');
+    });
+    // Reset the collected tags whenever the modal is dismissed (Cancel, close,
+    // or a successful submit) so a later re-open starts from a clean state.
+    $('#preenrollModal').on('hidden.bs.modal', function() {
+        preenrollTags = [];
+        preenrollConfirmOverlap = false;
+        renderPreenrollTags();
     });
     $('#preenroll-submit').click(function() {
         var nodeName = $('#preenroll-node-name').val();
@@ -433,14 +481,29 @@ $(document).ready(function() {
             url: '/api/v1/agents/preenroll',
             method: 'POST',
             contentType: 'application/json',
-            data: JSON.stringify({ node_name: nodeName }),
+            data: JSON.stringify({
+                node_name: nodeName,
+                tags: preenrollTags,
+                confirm_overlap: preenrollConfirmOverlap
+            }),
             success: function(data) {
                 $('#preenrollModal').modal('hide');
                 $('#preenroll-node-name').val('');
+                preenrollTags = [];
+                preenrollConfirmOverlap = false;
+                renderPreenrollTags();
                 dataTable.ajax.reload(null, false);
             },
             error: function(xhr) {
-                $('#preenroll-error').text(xhr.responseText || 'Error');
+                var msg = xhr.responseText || 'Error';
+                var orig = xhr.responseJSON;
+                if (orig && orig.confirm_overlap && !preenrollConfirmOverlap) {
+                    preenrollConfirmOverlap = true;
+                    msg = 'These tags would match more than one ring (' +
+                        (orig.matched_rings || []).join(', ') +
+                        '). Submit again to confirm the overlap.';
+                }
+                $('#preenroll-error').text(msg);
             }
         });
     });
