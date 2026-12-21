@@ -190,6 +190,14 @@ jobs:
           fi
           echo "All version markers consistent: ${VERSION}"
 
+      # The release guard (release.yml) is the only place that validates a release
+      # tag, so this step re-runs its strict regex and base-version computation on
+      # the accepted/rejected tag shapes to ensure they cannot drift (T7).
+      - name: Check release-tag shape and base version
+        shell: bash
+        run: |
+          bash contrib/check-release-tag.sh
+
       # Tests must fail the job on any failing integration test, the coverage
       # profile is printed below so the total coverage is visible in CI output,
       # and the whole tree runs under the race detector (CGO/cgo is enabled on

@@ -10,6 +10,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/version"
 )
 
 // readDBVersion returns the stored database version (dsc_infra_info.db_version),
@@ -25,42 +26,17 @@ func readDBVersion(database *sql.DB) string {
 	return v
 }
 
-// versionIsOlder reports whether a dotted numeric version (e.g. "1.15.1") is
-// strictly older than another. Non-numeric components (prerelease suffixes,
-// "dev", "none") sort older than any numeric version; a malformed string is
-// treated as not older. It is used to detect a database upgrade so the
-// config.json -> database drift-settings migration runs once.
+// versionIsOlder reports whether a version (e.g. "1.15.1") is strictly older
+// than another (e.g. "2.0.0-rc1"). It uses the same ordering as the in-app
+// release check (internal/platform/version): dotted numeric segments first (not
+// lexicographically), then a version without a "-rcN" suffix (the final release)
+// is newer than a candidate, and two "-rcN" suffixes compare by N. A malformed
+// or non-numeric string ("dev", "none") is treated as not older. It is used to
+// detect a database upgrade so the config.json -> database drift-settings
+// migration runs once.
 func versionIsOlder(dbVersion, appVersion string) bool {
-	parse := func(s string) []int {
-		parts := strings.SplitN(strings.TrimPrefix(s, "v"), "-", 2)
-		nums := strings.Split(parts[0], ".")
-		out := make([]int, len(nums))
-		for i, n := range nums {
-			v, err := strconv.Atoi(n)
-			if err != nil {
-				return nil
-			}
-			out[i] = v
-		}
-		return out
-	}
-	a, b := parse(dbVersion), parse(appVersion)
-	if a == nil || b == nil {
-		return false
-	}
-	for i := 0; i < len(a) || i < len(b); i++ {
-		x, y := 0, 0
-		if i < len(a) {
-			x = a[i]
-		}
-		if i < len(b) {
-			y = b[i]
-		}
-		if x != y {
-			return x < y
-		}
-	}
-	return false
+	cmp, ok := version.Compare(dbVersion, appVersion)
+	return ok && cmp < 0
 }
 
 // InitDB initializes the database from the SQL schema (CREATE IF NOT EXISTS).

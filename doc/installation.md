@@ -24,6 +24,7 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 
 1. **Download the latest release:**
    - Go to the [GitHub Releases page](https://github.com/openinfraops/powershell-dsc-pullserver/releases) and download the pre-built executable for your platform.
+   - **Release candidates** (`v2.0.0-rc1`, `v2.0.0-rc2`, …) are published as GitHub **pre-releases** (never the "latest" release) and are **not for production**. They carry the candidate version in the About page and metrics, and are intended for validation on a copy of a production database. Download the newest **stable** release for production.
    - Extract the archive. The executable is **self-contained**: the web interface, HTML templates and SQL schema are embedded in the binary, so no extra folders are required. Only the executable and `config.json` are needed at run time.
    - Place the executable and `config.json` in your desired location.
 

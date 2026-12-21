@@ -5,9 +5,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"strconv"
 	"strings"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/version"
 )
 
 type githubLatestRelease struct {
@@ -22,68 +23,18 @@ type ReleaseCheckResult struct {
 	UpdateAvailable  bool
 }
 
-func normalizeVersionTag(version string) string {
-	version = strings.TrimSpace(version)
-	if version == "" {
-		return ""
-	}
-	if version[0] == 'v' || version[0] == 'V' {
-		return version[1:]
-	}
-	return version
-}
-
-// isNewerVersion reports whether tag is a strictly newer numeric version than
-// current. It compares dotted numeric segments in order (not lexicographically),
-// ignoring a leading 'v'/'V' and any prerelease ('-') or build ('+') metadata,
-// so "v1.16.0-rc.1" compares equal to "1.16.0". A value that cannot be parsed as
-// a numeric version (e.g. "dev", or a malformed upstream tag) is never treated
-// as newer, so an unparseable tag never reports an update.
+// isNewerVersion reports whether tag is a strictly newer version than current.
+// It compares dotted numeric segments in order (not lexicographically), and on
+// equal segments a version without a "-rcN" suffix (the final release) is newer
+// than one with a suffix, with two "-rcN" suffixes comparing by N. This means a
+// server running a release candidate is told the final release exists, while a
+// server on the final release is never offered a candidate (or an older one). A
+// value that cannot be parsed as a numeric version (e.g. "dev", or a malformed
+// upstream tag) is never treated as newer, so an unparseable tag never reports an
+// update.
 func isNewerVersion(tag, current string) bool {
-	target, ok := parseNumericVersion(normalizeVersionTag(tag))
-	if !ok {
-		return false
-	}
-	base, ok := parseNumericVersion(normalizeVersionTag(current))
-	if !ok {
-		return false
-	}
-	for i := 0; i < len(target) || i < len(base); i++ {
-		x, y := 0, 0
-		if i < len(target) {
-			x = target[i]
-		}
-		if i < len(base) {
-			y = base[i]
-		}
-		if x != y {
-			return x > y
-		}
-	}
-	return false
-}
-
-// parseNumericVersion splits a dotted numeric version into its integer segments,
-// after dropping any prerelease or build metadata (everything from the first '-'
-// or '+'). It returns ok=false for an empty string or any segment that is not a
-// plain integer, so "dev" and malformed upstream tags are not comparable.
-func parseNumericVersion(version string) ([]int, bool) {
-	if i := strings.IndexAny(version, "-+"); i >= 0 {
-		version = version[:i]
-	}
-	if version == "" {
-		return nil, false
-	}
-	parts := strings.Split(version, ".")
-	out := make([]int, len(parts))
-	for i, p := range parts {
-		n, err := strconv.Atoi(p)
-		if err != nil {
-			return nil, false
-		}
-		out[i] = n
-	}
-	return out, true
+	cmp, ok := version.Compare(tag, current)
+	return ok && cmp > 0
 }
 
 // safeReleaseTag reports whether a release tag can be rendered as plain text.
@@ -121,6 +72,11 @@ func safeReleaseURL(u string) bool {
 
 func CheckLatestRelease(currentVersion string) (ReleaseCheckResult, error) {
 	client := &http.Client{Timeout: 5 * time.Second}
+	// The GitHub "latest" endpoint already returns only the most recent STABLE
+	// (non-prerelease) release, never a release candidate. Keeping it means a
+	// production server is never offered a candidate — and the comparison below
+	// then correctly tells a server that is itself running a candidate that the
+	// final release now exists.
 	req, err := http.NewRequest(http.MethodGet, "https://api.github.com/repos/openinfraops/powershell-dsc-pullserver/releases/latest", nil)
 	if err != nil {
 		return ReleaseCheckResult{}, err

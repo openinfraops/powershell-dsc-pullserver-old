@@ -577,26 +577,59 @@ func TestImportDriftSettingsFromConfig_Idempotent(t *testing.T) {
 }
 
 // TestVersionIsOlder covers the version comparison used to detect an upgrade.
+// It shares the ordering with the in-app release check: a release candidate is
+// older than the final release, and a later candidate is newer than an earlier
+// one (rc1 < rc2 < final).
 func TestVersionIsOlder(t *testing.T) {
 	cases := []struct {
 		db, app string
 		want    bool
 	}{
-		{"1.17.0", "2.0.0", true},      // upgrade (major bump)
-		{"2.0.0", "2.0.0", false},      // same version
-		{"2.0.1", "2.0.0", false},      // DB newer than app (downgrade)
-		{"1.9.0", "2.0.0", true},       // numeric ordering, not lexicographic
-		{"2.0.0", "2.0.1", true},       // patch bump
-		{"2.0.0", "1.17.0", false},     // DB newer
-		{"dev", "2.0.0", false},        // non-numeric DB -> not older
-		{"2.0.0", "dev", false},        // non-numeric app -> not older
-		{"", "2.0.0", false},           // empty -> not older
-		{"2.0.0-beta", "2.0.0", false}, // prerelease suffix stripped, equal
+		{"1.17.0", "2.0.0", true},  // upgrade (major bump)
+		{"2.0.0", "2.0.0", false},  // same version
+		{"2.0.1", "2.0.0", false},  // DB newer than app (downgrade)
+		{"1.9.0", "2.0.0", true},   // numeric ordering, not lexicographic
+		{"2.0.0", "2.0.1", true},   // patch bump
+		{"2.0.0", "1.17.0", false}, // DB newer
+		{"dev", "2.0.0", false},    // non-numeric DB -> not older
+		{"2.0.0", "dev", false},    // non-numeric app -> not older
+		{"", "2.0.0", false},       // empty -> not older
+
+		// Release candidate ordering (rc1 < rc2 < final).
+		{"2.0.0-rc1", "2.0.0-rc2", true}, // rc1 older than rc2
+		{"2.0.0-rc2", "2.0.0", true},     // rc2 older than final
+		{"2.0.0", "2.0.0-rc2", false},    // final not older than rc2
+		{"2.0.0-rc1", "2.0.0-rc1", false},
+		{"1.16.0", "2.0.0-rc1", true}, // upgrade to a candidate
+		{"2.0.0-beta", "2.0.0", true}, // any prerelease is older than the final
 	}
 	for _, c := range cases {
 		if got := versionIsOlder(c.db, c.app); got != c.want {
 			t.Errorf("versionIsOlder(%q, %q) = %v, want %v", c.db, c.app, got, c.want)
 		}
+	}
+}
+
+// TestDriftImportRunsOnceAcrossReleaseCandidates verifies the exact-once
+// guarantee of the config.json -> database drift-settings import across the
+// release progression 1.16.0 -> 2.0.0-rc1 -> 2.0.0-rc2 -> 2.0.0. The highest
+// migration stamps db_version to the BASE release version (2.0.0), so after the
+// first candidate runs the stored version is 2.0.0 and a later candidate (or the
+// final release) never triggers the import again.
+func TestDriftImportRunsOnceAcrossReleaseCandidates(t *testing.T) {
+	steps := []struct{ stored, app string }{
+		{"1.16.0", "2.0.0-rc1"}, // upgrade -> import runs
+		{"2.0.0", "2.0.0-rc2"},  // already migrated -> no import
+		{"2.0.0", "2.0.0"},      // final release -> no import
+	}
+	imports := 0
+	for _, s := range steps {
+		if s.stored != "" && versionIsOlder(s.stored, s.app) {
+			imports++
+		}
+	}
+	if imports != 1 {
+		t.Fatalf("drift-settings import must run exactly once across the release sequence, ran %d time(s)", imports)
 	}
 }
 

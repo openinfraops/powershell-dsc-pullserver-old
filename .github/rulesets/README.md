@@ -16,6 +16,21 @@ Appliqué :
 - Empêche qu'un tag de release existant soit supprimé ou réécrit (force push).
 - La création reste permise au propriétaire (seul à avoir accès en écriture).
 
+## `release_branches.json` — branches de release `v*`
+
+- `target: branch`, `conditions.ref_name.include: ["v*"]`.
+- Règles : **`deletion`** + **`non_fast_forward`** (pas de suppression ni force
+  push sur une branche `vX.Y.Z`).
+- `enforcement: active`.
+
+Ce ruleset est requis par le workflow `release.yml` : pour un tag `-rcN`, le job
+`guard` accepte un commit atteignable depuis `main` **ou** depuis une branche de
+release `v*`. La protection `non_fast_forward` / `deletion` garantit qu'une
+branche de release ne peut pas être réécrite après coup, ce qui invaliderait un
+tag candidat pointant dessus. Contrairement à `main_branch.json`, il n'impose pas
+`pull_request` : une branche de release est alimentée par pushes directs (le
+versioning est géré sur la branche elle-même).
+
 ## `main_branch.json` — branche `main` (référence)
 
 Règles :

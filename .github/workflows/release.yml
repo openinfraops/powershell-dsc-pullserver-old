@@ -10,8 +10,17 @@ jobs:
     # A git tag is not bound to a branch: it can point at a commit that never
     # reached the default branch. Building a release from such a tag would ship
     # a binary that was never merged into main, so refuse to proceed unless the
-    # tagged commit is an ancestor of origin/main.
+    # tagged commit is an ancestor of origin/main. A release candidate is the one
+    # exception: it is cut on a release branch that is not yet merged, so an
+    # -rcN tag is also accepted when its commit is reachable from a release
+    # branch (origin/v*). The release-branch ruleset (see .github/rulesets/)
+    # protects those branches, so the relaxed guard relies on it.
     runs-on: ubuntu-latest
+    outputs:
+      # The base version is the tag without the leading v and without the -rcN
+      # suffix (v2.0.0-rc1 -> 2.0.0), used by the release job to pick the release
+      # note of the final release and to decide the pre-release flag.
+      base_version: ${{ steps.basever.outputs.base }}
     steps:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -20,41 +29,74 @@ jobs:
           # The guard only inspects commits; it never needs the workflow token.
           # Avoid persisting credentials on this checkout.
           persist-credentials: false
-      - name: Guard - tag must be reachable from main
+      - name: Guard - tag commit must be reachable from a release source
         shell: bash
         run: |
           git fetch --prune origin main
           if git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/main"; then
             echo "Tag commit ${GITHUB_SHA} is reachable from main - proceeding."
-          else
-            echo "::error::Tag ${GITHUB_REF_NAME} is not reachable from main. Refusing to build a release from an unmerged branch. Create this tag on a commit that is on main (e.g. after merging the release branch)."
-            exit 1
+            exit 0
           fi
+          # A release candidate is normally cut on a release branch (e.g. v1.17.0)
+          # that is not yet merged into main. Allow an -rcN tag from any remote
+          # release branch (v*) so the candidate can be validated before the
+          # merge; a stable tag must still be on main.
+          if [[ "$GITHUB_REF_NAME" =~ -rc[0-9]+$ ]]; then
+            for ref in $(git for-each-ref --format='%(refname)' refs/remotes/origin/); do
+              if [[ "$ref" == "refs/remotes/origin/v"* ]] && git merge-base --is-ancestor "$GITHUB_SHA" "$ref"; then
+                echo "Tag commit ${GITHUB_SHA} is reachable from release branch ${ref} - proceeding with release candidate."
+                exit 0
+              fi
+            done
+          fi
+          echo "::error::Tag ${GITHUB_REF_NAME} is not reachable from main (or, for a -rcN candidate, from a release branch v*). Refusing to build a release from an unmerged branch. Create this tag on a commit that is on main (e.g. after merging the release branch)."
+          exit 1
       - name: Guard - tag version format
         # The tag name is used as the shipped version and is later consumed by the
-        # Windows build step. Restrict it to the strict version shape so a tag
-        # carrying shell metacharacters (", ;, #) can never reach a script. The
-        # tag is read from the GITHUB_REF_NAME environment variable (never
-        # interpolated into this script), so it is not itself a parser sink.
+        # Windows build step. Restrict it to the strict version shape (with an
+        # optional -rcN release-candidate suffix) so a tag carrying shell
+        # metacharacters (", ;, #) can never reach a script. The tag is read from
+        # the GITHUB_REF_NAME environment variable (never interpolated into this
+        # script), so it is not itself a parser sink.
         shell: bash
         run: |
-          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Tag name '${GITHUB_REF_NAME}' does not match the required version format v<major>.<minor>.<patch> (e.g. v1.13.0)."
+          if ! [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$ ]]; then
+            echo "::error::Tag name '${GITHUB_REF_NAME}' does not match the required version format v<major>.<minor>.<patch> with an optional -rcN candidate suffix (e.g. v1.13.0 or v1.13.0-rc1)."
             exit 1
           fi
-      - name: Guard - version markers match the tag
+          echo "Tag name '${GITHUB_REF_NAME}' is a valid version (stable or release candidate)."
+      - name: Guard - compute base version
+        id: basever
+        # BASE_VERSION is the tag without the leading v and without the -rcN
+        # suffix (v2.0.0-rc1 -> 2.0.0). A release candidate shares the schema,
+        # version markers and release note of the final release, so all of those
+        # are validated against the base version; only the shipped binary carries
+        # the full candidate tag.
+        shell: bash
+        run: |
+          base="$(echo "$GITHUB_REF_NAME" | sed -E 's/^v([0-9]+\.[0-9]+\.[0-9]+)(-rc[0-9]+)?$/\1/')"
+          if [ -z "$base" ]; then
+            echo "::error::Could not derive a base version from tag '${GITHUB_REF_NAME}'."
+            exit 1
+          fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "BASE_VERSION=$base"
+      - name: Guard - version markers match the base version
         # The release tag, the app version and the stored database version must all
         # agree. build/version.json is the single source of truth; the tagged
         # release must not ship a binary whose version or schema stamp differs
         # from the tag. This rejects, at release time, a drift that would let an
         # operator deploy a binary whose db_version is not the release version.
+        # A release candidate shares the schema and markers of the final release,
+        # so all of these are compared against BASE_VERSION (the tag without the
+        # -rcN suffix), while the binary itself carries the full candidate tag.
         shell: bash
         run: |
           set -euo pipefail
+          BASE_VERSION="${{ steps.basever.outputs.base }}"
           VERSION=$(grep -oP '"version"\s*:\s*"\K[^"]+' build/version.json)
-          EXPECTED="${GITHUB_REF_NAME#v}"
-          if [ "$VERSION" != "$EXPECTED" ]; then
-            echo "::error::build/version.json (${VERSION}) does not match the release tag (${GITHUB_REF_NAME}). Bump the version before tagging."
+          if [ "$VERSION" != "$BASE_VERSION" ]; then
+            echo "::error::build/version.json (${VERSION}) does not match the release base version (${BASE_VERSION}). Bump the version before tagging."
             exit 1
           fi
           # The migration runner is the single source of truth for the schema
@@ -62,21 +104,21 @@ jobs:
           # scripts and the start-up *_schema_ensure.go functions are folded into
           # the embedded migrations, and the highest-numbered migration owns the
           # db_version bump the About page reports. Verify that the current
-          # (highest) migration stamps db_version to the release version, else the
-          # binary would report a schema version that does not match the tag.
+          # (highest) migration stamps db_version to the release base version, else
+          # the binary would report a schema version that does not match the tag.
           CUR_MIGRATION=$(ls internal/store/migrations/ | grep -E '^[0-9]+_[^.]+\.(sqlite|mssql)\.sql$' | sed -E 's/^([0-9]+_[^.]+)\.(sqlite|mssql)\.sql$/\1/' | sort -V | tail -1)
           for variant in sqlite mssql; do
             f="internal/store/migrations/${CUR_MIGRATION}.${variant}.sql"
-            if [ ! -f "$f" ] || ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
-              echo "::error::$f does not stamp db_version to ${VERSION}"
+            if [ ! -f "$f" ] || ! grep -qE "db_version[^']*'${BASE_VERSION}'" "$f"; then
+              echo "::error::$f does not stamp db_version to ${BASE_VERSION}"
               exit 1
             fi
           done
-          if [ ! -f "doc/releases/release_v${VERSION}.md" ]; then
-            echo "::error::doc/releases/release_v${VERSION}.md not found"
+          if [ ! -f "doc/releases/release_v${BASE_VERSION}.md" ]; then
+            echo "::error::doc/releases/release_v${BASE_VERSION}.md not found"
             exit 1
           fi
-          echo "Release tag ${GITHUB_REF_NAME} matches version markers: ${VERSION}"
+          echo "Release tag ${GITHUB_REF_NAME} matches version markers for base version ${BASE_VERSION}"
 
   build-windows:
     needs: guard
@@ -98,16 +140,20 @@ jobs:
       - name: Sync version.json from tag
         # The tag name is untrusted input (any actor who can push a v* tag). It is
         # passed via an environment variable and validated against the strict
-        # version shape; interpolating it directly into PowerShell source would
-        # let a tag such as v";Set-Content injected.txt x;# execute arbitrary
-        # PowerShell in this job.
+        # version shape (with an optional -rcN candidate suffix); interpolating it
+        # directly into PowerShell source would let a tag such as v";Set-Content
+        # injected.txt x;# execute arbitrary PowerShell in this job.
         shell: pwsh
         env:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') {
-            throw "Invalid release tag '$env:RELEASE_TAG' (expected v<major>.<minor>.<patch>, e.g. v1.13.0)"
+          if ($env:RELEASE_TAG -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-rc[0-9]+)?$') {
+            throw "Invalid release tag '$env:RELEASE_TAG' (expected v<major>.<minor>.<patch> with an optional -rcN candidate suffix, e.g. v1.13.0 or v1.13.0-rc1)"
           }
+          # The built binary carries the FULL tag version (e.g. 2.0.0-rc1) so the
+          # About page and metrics show the candidate; build/version.json in the
+          # repository keeps the base version (2.0.0), which is what the guard
+          # validates against.
           $tagVersion = $env:RELEASE_TAG.TrimStart('v', 'V')
           $jsonPath = "build/version.json"
           $cfg = Get-Content -Raw -Path $jsonPath | ConvertFrom-Json
@@ -236,7 +282,9 @@ jobs:
         run: go test -v -timeout 300s -run 'TestMSSQL_' ./internal/store/
 
   release:
-    needs: [build-windows, zip-powershell, mssql-test]
+    # guard is listed explicitly so its base_version output is available here
+    # (transitive dependencies are not exposed via the needs context).
+    needs: [guard, build-windows, zip-powershell, mssql-test]
     runs-on: windows-latest
     # Only this job needs to create the GitHub release and upload assets; the
     # build/test jobs only produce artifacts. Grant contents: write here instead
@@ -263,6 +311,30 @@ jobs:
         shell: pwsh
         run: |
           Get-ChildItem -Path ${{ github.workspace }} -Recurse -File | Select-Object FullName, Length
+      - name: Prepare release body
+        # A release candidate reuses the release note of the final release
+        # (release_v<base>.md) and prepends a line flagging that it is not for
+        # production. The base version comes from the guard job, which validated
+        # that the tag and all version markers agree on it.
+        id: releasebody
+        shell: pwsh
+        env:
+          BASE_VERSION: ${{ needs.guard.outputs.base_version }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          $base = $env:BASE_VERSION
+          if (-not $base) { throw "guard did not expose a base_version output" }
+          $src = "doc/releases/release_v$($base).md"
+          if (-not (Test-Path $src)) { throw "release note '$src' not found" }
+          $body = Get-Content -Raw -Path $src
+          $isRc = $env:RELEASE_TAG -match '-rc[0-9]+$'
+          if ($isRc) {
+            $body = "Release candidate - not for production.`r`n`r`n" + $body
+          }
+          $out = "release_body.md"
+          [System.IO.File]::WriteAllText($out, $body, (New-Object System.Text.UTF8Encoding($false)))
+          Write-Host "release body prepared from $src (release candidate: $isRc)"
+          "bodyPath=release_body.md" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8
       - name: Create GitHub Release and upload assets
         # Pinned to the commit of the v3 tag to prevent a supply-chain attack if
         # the action's floating major tag were ever repointed at a compromised
@@ -271,9 +343,11 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: Release ${{ github.ref_name }}
-          body_path: doc/releases/release_${{ github.ref_name }}.md
+          # A release candidate is published as a GitHub pre-release (never
+          # "latest") using the final release's note plus the flag line above.
+          body_path: ${{ steps.releasebody.outputs.bodyPath }}
           draft: false
-          prerelease: false
+          prerelease: ${{ contains(github.ref_name, '-') }}
           fail_on_unmatched_files: true
           files: |
             DSC-Admin-Console.zip

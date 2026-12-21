@@ -16,26 +16,34 @@ migration test, and publishes a GitHub release with both artifacts.
 
 Before anything is built, the `guard` job refuses a tag that is not safe to ship:
 
-- **The tag commit must be reachable from `main`.** A tag can point at any commit;
-  this refuses a tag on a branch that was never merged, so a release can never
-  ship unmerged code.
-- **The tag must be a strict stable version** `v<major>.<minor>.<patch>` (for
-  example `v2.0.0`). Shell meta-characters are rejected so an untrusted tag name
-  can never reach a build script.
-- **The version markers must agree.** `build/version.json` (the app version), the
+- **The tag commit must be reachable from `main`, or from a release branch
+  (`vX.Y.Z`).** A tag can point at any commit; this refuses a tag on a branch
+  that was never merged, so a release can never ship unmerged code. A **stable**
+  tag (`v2.0.0`) must still be on `main`; a release **candidate** (`v2.0.0-rc1`)
+  may instead be on a release branch (`v1.17.0`), because it is cut before the
+  merge. The release-branch ruleset (`.github/rulesets/release_branches.json`)
+  protects those branches so a candidate tag cannot be invalidated by a rewrite.
+- **The tag must be a version** `v<major>.<minor>.<patch>` with an optional
+  `-rc<N>` candidate suffix (for example `v2.0.0` or `v2.0.0-rc1`). Shell
+  meta-characters are rejected so an untrusted tag name can never reach a build
+  script.
+- **The version markers must agree with the base version.** The base version is
+  the tag without the leading `v` and without the `-rcN` suffix (`v2.0.0-rc1` →
+  `2.0.0`). `build/version.json` (the app version in the repository), the
   highest-numbered schema migration's `db_version` stamp and
-  `doc/releases/release_v<version>.md` must all carry the tagged version. This
+  `doc/releases/release_v<base>.md` must all carry the base version. This
   prevents shipping a binary whose reported version or schema stamp does not
-  match the tag.
+  match the tag, and lets a candidate share the schema, markers and release note
+  of the final release. Only the **built binary** carries the full candidate
+  tag (`2.0.0-rc1`), so the About page and metrics show the candidate.
 
-> **RC tags.** `release.yml` currently ships **stable** tags only (`prerelease:
-> false` and the strict `vX.Y.Z` guard). A release candidate is therefore
-> validated through CI and the recipe below, and only the final stable tag (for
-> example `v2.0.0`) creates the public GitHub release. If you want RC tags
-> (`v2.0.0-rc1`) to also produce a GitHub *pre-release*, extend the tag-format
-> guard to accept a `-<prerelease>` suffix and set `prerelease: true` on the
-> release job — this is a deliberate workflow change, not something to do on a
-> release day.
+> **Release candidates.** `release.yml` ships **both** stable tags and release
+> candidates. A stable tag publishes a GitHub **release** (not a pre-release); an
+> `-rcN` tag publishes a GitHub **pre-release**, which never becomes "latest"
+> (`prerelease: ${{ contains(github.ref_name, '-') }}`). A candidate reuses the
+> release note of the final release and prepends a line flagging that it is not
+> for production. The ordering is strict: `v2.0.0-rc1` < `v2.0.0-rc2` <
+> `v2.0.0`.
 
 ---
 
@@ -65,10 +73,20 @@ production-like database, then promote it.
 1. **Freeze the branch** (for example `v1.17.0` for 2.0.0). Ensure items 1–17 of
    the release checklist are merged and CI is green.
 2. **Cut a candidate** by tagging the merge commit with the candidate tag (for
-   example `v2.0.0-rc1`) and pushing it. Because `release.yml` only ships stable
-   tags, a candidate is the *same commit* that will later be tagged `v2.0.0`; the
-   candidate tag is a marker you validate against (or you extend the workflow as
-   noted in §1). Run CI on the branch.
+   example `v2.0.0-rc1`) and pushing it. Because `release.yml` ships both stable
+   and candidate tags, the candidate tag builds the artifacts, runs the SQL
+   Server migration test and **publishes a GitHub pre-release** (never "latest")
+   with the final release's note plus a "not for production" line. Run CI on the
+   branch and validate the candidate against a production-like database (steps
+   3–4 below).
+
+   > **Migrations are frozen after `rc1`.** Once you publish a candidate, the
+   > schema migrations (`0001`, `0002`, …) must not change: their checksum would
+   > make the runner refuse the database of every tester. A schema change between
+   > `rc1` and `rc2` goes into a **new** migration (`0003`), which must also stamp
+   > `db_version` to the release version (the workflow guard requires the highest
+   > migration to do so). Without a schema change, `rc1` → `rc2` → `2.0.0` does
+   > nothing on the database.
 3. **Recipe on a copy of a production-like database.** On a scratch machine/VM,
    copy a production-shaped database and upgrade it with the candidate binary,
    then check:
