@@ -190,12 +190,33 @@ jobs:
           fi
           echo "All version markers consistent: ${VERSION}"
 
-      # Tests must fail the job on any failing integration test, and the coverage
-      # profile is printed below so the total coverage is visible in CI output.
-      - name: Test and collect coverage
+      # Tests must fail the job on any failing integration test, the coverage
+      # profile is printed below so the total coverage is visible in CI output,
+      # and the whole tree runs under the race detector (CGO/cgo is enabled on
+      # ubuntu-latest, so -race works here). The -timeout is generous because
+      # the race detector roughly doubles the runtime.
+      - name: Test, race and collect coverage
         run: |
-          go test -coverprofile=coverage.out -timeout 300s ./...
+          go test -race -coverprofile=coverage.out -timeout 600s ./...
           go tool cover -func=coverage.out
+
+      # Fails the job when total coverage drops below the floor. The floor is the
+      # current measured total (53.2%) minus one point; raise it as coverage
+      # grows, lower it only with a deliberate, justified change. Reading the
+      # total from the profile's summary line (tail) keeps the threshold in sync
+      # with what the race run actually produced.
+      - name: Enforce coverage floor
+        shell: bash
+        run: |
+          set -euo pipefail
+          TOTAL=$(go tool cover -func=coverage.out | tail -1 | awk '{print $3}' | tr -d '%')
+          THRESHOLD=52.2
+          echo "Total coverage: ${TOTAL}% (floor: ${THRESHOLD}%)"
+          if [ "$(awk "BEGIN { print (${TOTAL} < ${THRESHOLD}) ? 1 : 0 }")" = "1" ]; then
+            echo "::error::Total coverage ${TOTAL}% is below the floor ${THRESHOLD}%. Add tests, or raise the floor as coverage grows."
+            exit 1
+          fi
+          echo "Coverage floor satisfied."
 
       # Fails the job (non-zero exit) when any known vulnerability is found in
       # the module or its dependencies.
