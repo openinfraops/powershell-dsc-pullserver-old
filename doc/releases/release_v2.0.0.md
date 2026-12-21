@@ -184,6 +184,19 @@ The default of a setting differs between a **fresh 2.0.0 install** and an
 | Gate defaults (per ring) | `gate_enabled=true`, `promotion_mode=automatic`, `promotion_percent=100`, `failure_tolerance_percent=10`, `empty_dependency=block` | same |
 | `observation_minutes` | `0` (no observation window) | `0` |
 
+**Databases created by development builds.** A database created or migrated by a
+development build of the 2.0.0 branch before commit `a4c6fe1` must be recreated:
+the checksum of migration `0001` changed and the migration is refused. This does
+not concern a database coming from a published v1.16.x.
+
+**SQL Server dates.** A development build before commit `664cbf0` could store some
+dates with the day and month swapped when the login's `DATEFORMAT` is not `ymd`.
+Only days 1 to 12 were affected and no error was raised. Recreate any SQL Server
+test database that ran those builds.
+
+**Drift events.** Open drift events are now resolved when a resource is observed
+compliant, whatever configuration checksum they were recorded under.
+
 **Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
 or later. To upgrade from an older version, first upgrade to the most recent
 v1.16.x release, then to 2.0.0. `go-dsc-pull migrate` (and the server at start-up)
