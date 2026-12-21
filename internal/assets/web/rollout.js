@@ -253,6 +253,17 @@
         }
     }
 
+    // groupDetailUrl builds the detail URL for a ring. Ring ids are database
+    // integers (0 = Orphaned; Quarantine/-1 is not listed on the overview). We
+    // coerce and validate the id to a non-negative safe integer, then URL-encode
+    // it, so an unexpected/attacker-controlled value can never inject a scheme
+    // (javascript:, data:) or path traversal into the redirect.
+    function groupDetailUrl(id) {
+        const n = Number(id);
+        if (!Number.isSafeInteger(n) || n < 0) { return null; }
+        return '/web/admin/rollout/' + encodeURIComponent(String(n));
+    }
+
     function renderTable() {
         const tbody = document.querySelector('#rollout-table tbody');
         if (!tbody) { return; }
@@ -285,12 +296,12 @@
             actionCell.className = 'text-right';
             const link = document.createElement('a');
             link.className = 'btn btn-outline-secondary btn-xs';
-            link.href = '/web/admin/rollout/' + g.id;
+            link.href = groupDetailUrl(g.id) || '#';
             link.textContent = 'Details';
             actionCell.appendChild(link);
             tr.appendChild(actionCell);
 
-            tr.addEventListener('click', function () { window.location.href = '/web/admin/rollout/' + g.id; });
+            tr.addEventListener('click', function () { const href = groupDetailUrl(g.id); if (href) { window.location.href = href; } });
             tbody.appendChild(tr);
         });
     }
