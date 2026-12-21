@@ -231,6 +231,50 @@ jobs:
           go install github.com/securego/gosec/v2/cmd/gosec@v2.30.0
           gosec -severity=high ./...
 
+  fuzz:
+    # Fuzzes the parsers that read data sent by nodes or users (T6.5). Every
+    # Fuzz* target runs for a short bounded burst with -fuzztime; they must never
+    # panic or hang. When the engine finds a crash it fails the job and writes the
+    # failing input to testdata/fuzz/<Target>/ so a regression test can be added.
+    # Enumeration is dynamic (go test -list '^Fuzz'), so a new target added later
+    # is picked up automatically without touching this file.
+    name: Fuzz untrusted-input parsers
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.12'
+
+      - name: Fuzz untrusted-input parsers (10s each)
+        shell: bash
+        run: |
+          set -euo pipefail
+          packages=(
+            ./internal/service
+            ./internal/platform/utils
+            ./internal/schema
+            ./internal/dsc
+            ./internal/api
+            ./internal/store
+          )
+          for pkg in "${packages[@]}"; do
+            # go test -list prints the Fuzz* targets on their own lines; skip the
+            # trailing "ok" summary line.
+            targets=$(go test -list '^Fuzz' "$pkg" | grep '^Fuzz' || true)
+            for tgt in $targets; do
+              echo "Fuzzing ${pkg} ${tgt}"
+              # Anchor the fuzz pattern (Go treats -fuzz as an unanchored regex,
+              # so FuzzExtractModuleInfo would also match FuzzExtractModuleInfoFromPsd1).
+              go test -run '^$' -fuzz "^${tgt}$" -fuzztime 10s "${pkg}"
+            done
+          done
+
   powershell-tests:
     name: PowerShell secret-file permission tests
     strategy:
