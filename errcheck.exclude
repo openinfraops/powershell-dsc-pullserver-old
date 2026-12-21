@@ -16,6 +16,7 @@
 (*database/sql.Tx).Rollback
 (*database/sql.DB).Close
 (*os.File).Close
+(*os.Root).Close
 (*archive/zip.Writer).Close
 (*archive/zip.Writer).Write
 (*compress/gzip.Writer).Close
