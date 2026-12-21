@@ -427,6 +427,46 @@ $(document).ready(function() {
     var preenrollConfirmOverlap = false;
     var preenrollTags = []; // [{key, value}]
 
+    // addTag appends a key/value tag and clears the "overlap confirmed" flag. A
+    // change of tags invalidates any earlier confirmation, so a NEW overlap must
+    // warn the operator again instead of being silently accepted (the node still
+    // lands in the highest-priority ring, but a missing warning is a UX defect).
+    // The key/value are trimmed (the calling handler also trims, this is
+    // idempotent) so a whitespace-only tag is rejected. Returns true when a tag
+    // was actually added.
+    function addTag(key, value) {
+        key = String(key == null ? '' : key).trim();
+        value = String(value == null ? '' : value).trim();
+        if (!key || !value) return false;
+        preenrollTags.push({ key: key, value: value });
+        preenrollConfirmOverlap = false;
+        return true;
+    }
+
+    // removeTagAt removes the tag at index i and clears the overlap flag (see
+    // addTag). Returns true when a tag was actually removed.
+    function removeTagAt(i) {
+        if (!(i >= 0 && i < preenrollTags.length)) return false;
+        preenrollTags.splice(i, 1);
+        preenrollConfirmOverlap = false;
+        return true;
+    }
+
+    // recordOverlapWarning handles a 409 "confirm_overlap" response (SEC2/F31):
+    // the first time an overlap is refused it flags the confirmation and returns
+    // the message to show. A subsequent identical 409 (flag already set) returns
+    // null so the earlier warning is not re-issued. Pure: only mutates
+    // preenrollConfirmOverlap.
+    function recordOverlapWarning(orig) {
+        if (orig && orig.confirm_overlap && !preenrollConfirmOverlap) {
+            preenrollConfirmOverlap = true;
+            return 'These tags would match more than one ring (' +
+                (orig.matched_rings || []).join(', ') +
+                '). Submit again to confirm the overlap.';
+        }
+        return null;
+    }
+
     function renderPreenrollTags() {
         var container = $('#preenroll-tags-selected');
         if (!container.length) return;
@@ -444,18 +484,16 @@ $(document).ready(function() {
     $('#preenroll-tag-add').click(function() {
         var key = $('#preenroll-tag-key').val().trim();
         var value = $('#preenroll-tag-value').val().trim();
-        if (!key || !value) return;
-        preenrollTags.push({ key: key, value: value });
-        $('#preenroll-tag-key').val('');
-        $('#preenroll-tag-value').val('');
-        renderPreenrollTags();
+        if (addTag(key, value)) {
+            $('#preenroll-tag-key').val('');
+            $('#preenroll-tag-value').val('');
+            renderPreenrollTags();
+        }
     });
 
     $(document).on('click', '.preenroll-tag-remove', function(e) {
         e.preventDefault();
-        var i = parseInt($(this).data('index'), 10);
-        if (!isNaN(i) && i >= 0 && i < preenrollTags.length) {
-            preenrollTags.splice(i, 1);
+        if (removeTagAt(parseInt($(this).data('index'), 10))) {
             renderPreenrollTags();
         }
     });
@@ -497,12 +535,8 @@ $(document).ready(function() {
             error: function(xhr) {
                 var msg = xhr.responseText || 'Error';
                 var orig = xhr.responseJSON;
-                if (orig && orig.confirm_overlap && !preenrollConfirmOverlap) {
-                    preenrollConfirmOverlap = true;
-                    msg = 'These tags would match more than one ring (' +
-                        (orig.matched_rings || []).join(', ') +
-                        '). Submit again to confirm the overlap.';
-                }
+                var warn = recordOverlapWarning(orig);
+                if (warn) msg = warn;
                 $('#preenroll-error').text(msg);
             }
         });
@@ -599,4 +633,20 @@ $(document).ready(function() {
         xhr.onerror = function() { alert('Export error'); };
         xhr.send();
     });
+
+    // Test hook (node --test + jsdom): exposes the pure pre-enrollment tag-editor
+    // state transitions so the suite can assert on add/remove/overlap behaviour
+    // without a full DOM + DataTables harness. Guarded by a flag that production
+    // never sets, so it is a no-op in the shipped page.
+    if (window.__ENABLE_TEST_HOOKS__) {
+        window.__test = window.__test || {};
+        window.__test.preenroll = {
+            addTag: addTag,
+            removeTagAt: removeTagAt,
+            recordOverlapWarning: recordOverlapWarning,
+            getTags: function () { return preenrollTags.slice(); },
+            getConfirmOverlap: function () { return preenrollConfirmOverlap; },
+            setConfirmOverlap: function (v) { preenrollConfirmOverlap = !!v; }
+        };
+    }
 });

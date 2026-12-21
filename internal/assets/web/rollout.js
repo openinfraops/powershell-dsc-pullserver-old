@@ -619,4 +619,12 @@
         isAdmin = !!(window.currentUser && window.currentUser.role === 'admin');
         load();
     });
+
+    // Test hook (node --test + jsdom): exposes the pure ring-detail URL builder so
+    // the suite can assert on its validation/encoding without a full DOM harness.
+    // Guarded by a flag that production never sets, so it is a no-op in the page.
+    if (window.__ENABLE_TEST_HOOKS__) {
+        window.__test = window.__test || {};
+        window.__test.groupDetailUrl = groupDetailUrl;
+    }
 })();

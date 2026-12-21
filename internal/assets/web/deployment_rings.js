@@ -75,4 +75,14 @@
     });
 
     document.addEventListener('DOMContentLoaded', bind);
+
+    // Test hook (node --test + jsdom): exposes the group-creation submit logic
+    // and an admin setter so the suite can assert on the request body / validation
+    // without driving the Bootstrap modal. Guarded by a flag production never sets.
+    if (window.__ENABLE_TEST_HOOKS__) {
+        window.__test = window.__test || {};
+        window.__test.submitCreate = submitCreate;
+        window.__test.setAdmin = function (v) { isAdmin = !!v; };
+        window.__test.msg = msg;
+    }
 })();

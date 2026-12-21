@@ -28,3 +28,8 @@ coverage.*
 
 # Windows go-build backup when overwriting a running exe
 *.exe~
+
+# Front-end JS test deps + lockfile artifacts (node --test + jsdom harness lives
+# in frontend-tests/, outside the embedded web asset tree). node_modules is never
+# committed; package-lock.json is committed so CI can npm ci deterministically.
+frontend-tests/node_modules/
