@@ -41,7 +41,7 @@ func PropertiesCreateHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		id, err := store.InsertReturningID(dbConn, "INSERT INTO properties (name, description, priority) VALUES (?, ?, ?)", p.Name, p.Description, p.Priority)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: create", err)
 			return
 		}
 		p.ID = int(id)
@@ -78,7 +78,7 @@ func PropertiesUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		_, err := dbConn.Exec("UPDATE properties SET name=?, description=?, priority=? WHERE id=?", p.Name, p.Description, p.Priority, id)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: update", err)
 			return
 		}
 		w.WriteHeader(204)
@@ -94,7 +94,7 @@ func PropertiesDeleteHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		_, err := dbConn.Exec("DELETE FROM properties WHERE id=?", id)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: delete", err)
 			return
 		}
 		w.WriteHeader(204)
@@ -131,7 +131,7 @@ func NodePropertiesCreateHandler(dbConn *sql.DB) http.HandlerFunc {
 		p.NodeName = node
 		_, err := dbConn.Exec("INSERT INTO node_properties (node_id, property_id, value) VALUES (?, ?, ?)", p.NodeName, p.PropertyID, p.Value)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: node create", err)
 			return
 		}
 		w.WriteHeader(201)
@@ -164,7 +164,7 @@ func NodePropertyUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 		}
 		_, err := dbConn.Exec("UPDATE node_properties SET value=? WHERE node_id=? AND property_id=?", p.Value, node, pid)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: node update", err)
 			return
 		}
 		w.WriteHeader(204)
@@ -177,7 +177,7 @@ func NodePropertyDeleteHandler(dbConn *sql.DB) http.HandlerFunc {
 		pid, _ := strconv.Atoi(r.PathValue("property_id"))
 		_, err := dbConn.Exec("DELETE FROM node_properties WHERE node_id=? AND property_id=?", node, pid)
 		if err != nil {
-			http.Error(w, err.Error(), 400)
+			badRequestError(w, r, "properties: node delete", err)
 			return
 		}
 		w.WriteHeader(204)

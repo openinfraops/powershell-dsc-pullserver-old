@@ -217,14 +217,13 @@ Unauthenticated (for load balancers, Zabbix and container health checks). Return
 Prometheus text format, **protected** by `web_ui.metrics_token`:
 
 - **Empty token (default):** the endpoint is **not exposed** — any request returns `404`.
-- **Token set:** the caller must present it via `Authorization: Bearer <token>` or `?token=<token>`; a missing/wrong token returns `401`.
+- **Token set:** the caller must present it via `Authorization: Bearer <token>`; a missing/wrong token returns `401`. The `?token=<token>` query form is **not** accepted — it would leak the credential into access and proxy logs.
 
 The endpoint reports the build version, database/network health, node counts by compliance state, the number of nodes pending a reboot and flagged in a reboot loop, the stalest node last-report age, the last/next run of each scheduler task, the `401`/`403` HTTP response counters, the web TLS certificate expiry and release-update state. **It exposes no node names or secrets** (only build version, compliance states, scheduler task keys and task statuses).
 
 ```bash
 # Scrape with a dedicated token (set web_ui.metrics_token in config.json)
 curl -H "Authorization: Bearer <token>" https://dsc-console:443/metrics
-curl --url "https://dsc-console:443/metrics?token=<token>"
 ```
 
 > **Production:** always set a strong, random `metrics_token` (generate one with [scripts/Generate-SecureKeys.ps1](../../scripts/Generate-SecureKeys.ps1)) and serve the web UI over HTTPS. Do **not** leave `metrics_token` empty on a publicly reachable server — the endpoint is only safe to publish when the surrounding network already restricts access.

@@ -142,6 +142,19 @@ changing them will need a new major version:
 - A secret-leak regression test asserts the DSC registration key and an API
   token never appear in captured log output.
 
+### Client-facing error hardening (T8)
+
+- API handlers no longer return raw database, driver or library error text to
+  the client: every 500 becomes a generic `Internal error` and every 400 a
+  short fixed `Bad request`, with the underlying detail logged via `slog`. Only
+  handler-built validation messages (a missing field, an invalid value, a bad
+  filter) are still returned to the user.
+- `GET /metrics` no longer accepts the token as a `?token=<token>` query
+  parameter; the token is read only from the `Authorization: Bearer <token>` (or
+  `Token <token>`) header. The query form was removed because it leaked the
+  credential into access logs and reverse-proxy logs — point scrapers at the
+  header instead.
+
 ### Registration and SAML (FN3/FN1/SEC4)
 
 - `registration_validation_mode` defaults to `strict` on a fresh install, `lax`

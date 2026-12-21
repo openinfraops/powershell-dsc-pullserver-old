@@ -26,10 +26,14 @@ import (
 // The endpoint is gated by a token. A caller is accepted when it presents
 // either:
 //   - the configured web_ui.metrics_token (via an "Authorization: Bearer
-//     <token>" header or a "?token=<token>" query parameter), or
+//     <token>" header), or
 //   - a valid user API token (the same "Authorization: Token <token>" used by
 //     the /api/v1/* endpoints), so a single {TOKEN_API} can scrape both the
 //     REST API and /metrics.
+//
+// The token is accepted only in the Authorization header; the ?token=<token>
+// query form is deliberately rejected because it leaks the credential into
+// access logs and reverse-proxy logs (T8 hardening).
 //
 // No node names or secrets are exposed; the only label values are build
 // version, compliance states, scheduler task keys and task statuses.
@@ -52,9 +56,11 @@ func metricsToken() string {
 }
 
 // validMetricsToken reports whether the request presents a token accepted by
-// /metrics. A request is accepted when either:
-//   - the presented token matches web_ui.metrics_token (Bearer header or
-//     ?token= query), or
+// /metrics. The token is read only from the Authorization header (Bearer
+// <metrics_token> or Token <user API token>); the ?token=<token> query form is
+// rejected because it leaks the credential into access and proxy logs (T8).
+// A request is accepted when either:
+//   - the presented token matches web_ui.metrics_token (Bearer header), or
 //   - the presented token is a valid user API token (the same {TOKEN_API} used
 //     by the /api/v1/* endpoints), so Zabbix/Prometheus can reuse one token.
 func validMetricsToken(r *http.Request, expected string, dbConn *sql.DB) bool {
@@ -66,9 +72,6 @@ func validMetricsToken(r *http.Request, expected string, dbConn *sql.DB) bool {
 		case strings.HasPrefix(auth, "Token "):
 			provided = strings.TrimSpace(strings.TrimPrefix(auth, "Token "))
 		}
-	}
-	if provided == "" {
-		provided = strings.TrimSpace(r.URL.Query().Get("token"))
 	}
 	if provided == "" {
 		return false

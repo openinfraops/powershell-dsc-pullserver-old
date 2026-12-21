@@ -4,6 +4,7 @@ import (
 	"errors"
 	"html/template"
 	"io/fs"
+	"log/slog"
 	"net/http"
 	"sync"
 
@@ -79,7 +80,8 @@ func RenderPage(w http.ResponseWriter, r *http.Request, pageTmpl, title string) 
 func RenderPageWithMenu(w http.ResponseWriter, r *http.Request, pageTmpl, title, activeMenu string) {
 	tmpl, err := loadTemplate(pageTmpl)
 	if err != nil {
-		http.Error(w, "Template error: "+err.Error(), http.StatusInternalServerError)
+		slog.Error("render page: load template", "template", pageTmpl, "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
 	data := map[string]interface{}{
@@ -88,7 +90,8 @@ func RenderPageWithMenu(w http.ResponseWriter, r *http.Request, pageTmpl, title,
 		"OverrideActive": uiOverrideActive,
 	}
 	if err := tmpl.ExecuteTemplate(w, "layout", data); err != nil {
-		http.Error(w, "Render error: "+err.Error(), http.StatusInternalServerError)
+		slog.Error("render page: execute template", "template", pageTmpl, "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 	}
 }
 

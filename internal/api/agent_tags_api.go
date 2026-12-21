@@ -72,12 +72,12 @@ func AgentTagsSetHandler(s *store.TagStore) http.HandlerFunc {
 		beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
 		if qErr != nil {
 			logs.Errorf("AgentTagsSetHandler: DB error resolving quarantine state: %s", qErr.Error())
-			http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		if err := s.SetAgentTag(agentId, req.Key, req.Value); err != nil {
 			logs.Errorf("AgentTagsSetHandler: DB update error: %s", err.Error())
-			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		// F1 — every tag writer applies the same effects: refresh membership, mark
@@ -136,12 +136,12 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 			beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
 			if qErr != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB error resolving quarantine state: %s", qErr.Error())
-				http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			if err := s.DeleteAgentTag(agentId, key, value); err != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB delete error: %s", err.Error())
-				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).
@@ -157,12 +157,12 @@ func AgentTagsDeleteHandler(s *store.TagStore) http.HandlerFunc {
 			beforeQuarantined, qErr := s.AgentQuarantineState(agentId)
 			if qErr != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB error resolving quarantine state: %s", qErr.Error())
-				http.Error(w, "DB error: "+qErr.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			if err := s.DeleteAllAgentTags(agentId); err != nil {
 				logs.Errorf("AgentTagsDeleteHandler: DB delete-all error: %s", err.Error())
-				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			// F1 — same effects as every other tag writer (see applyTagChangeEffects).

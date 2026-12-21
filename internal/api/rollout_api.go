@@ -133,7 +133,7 @@ func RolloutPauseHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.SetGroupDeploymentPaused(req.Paused); err != nil {
-			http.Error(w, "Failed to set rollout pause: "+err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "rollout: set pause", err)
 			return
 		}
 		actor := currentUserEmail(r, database)
@@ -218,7 +218,7 @@ func RolloutGateForceHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.ForceGroupGateOpen(id, currentUserEmail(r, database), req.Reason); err != nil {
-			http.Error(w, "Failed to force gate open: "+err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: force gate", err)
 			return
 		}
 		writeJSON(w, map[string]interface{}{"status": "forced_open"})
@@ -248,7 +248,7 @@ func RolloutGateFreezeHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.FreezeGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
-			http.Error(w, "Failed to freeze gate: "+err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: freeze gate", err)
 			return
 		}
 		writeJSON(w, map[string]interface{}{"status": "frozen"})
@@ -278,7 +278,7 @@ func RolloutGateUnfreezeHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.UnfreezeGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
-			http.Error(w, "Failed to unfreeze gate: "+err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: unfreeze gate", err)
 			return
 		}
 		writeJSON(w, map[string]interface{}{"status": "open"})
@@ -341,7 +341,7 @@ func RolloutPolicyHandler(s *store.RolloutStore) http.HandlerFunc {
 			policy.EmptyDependency = *req.EmptyDependency
 		}
 		if err := s.SaveRolloutPolicy(policy); err != nil {
-			http.Error(w, "Failed to save policy: "+err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: save policy", err)
 			return
 		}
 		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
@@ -393,7 +393,7 @@ func RolloutDependencyAddHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.AddGroupDependency(id, req.DependsOn); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: add dependency", err)
 			return
 		}
 		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
@@ -422,7 +422,7 @@ func RolloutDependencyRemoveHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		if err := s.RemoveGroupDependency(id, depID); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
+			badRequestError(w, r, "rollout: remove dependency", err)
 			return
 		}
 		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),

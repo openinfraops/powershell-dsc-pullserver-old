@@ -277,12 +277,22 @@ func TestMetricsHandler_TokenRequired(t *testing.T) {
 		t.Fatalf("wrong token status = %d, want 401", rec.Code)
 	}
 
-	// Correct token via query param -> 200.
-	req = httptest.NewRequest(http.MethodGet, "/metrics?token=super-secret", nil)
+	// Correct token via the Authorization header -> 200.
+	req = httptest.NewRequest(http.MethodGet, "/metrics", nil)
+	req.Header.Set("Authorization", "Bearer super-secret")
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("query token status = %d, want 200", rec.Code)
+		t.Fatalf("bearer token status = %d, want 200", rec.Code)
+	}
+
+	// The ?token=<token> query form is no longer accepted: it would leak the
+	// credential into access and proxy logs (T8 hardening). It must be rejected.
+	req = httptest.NewRequest(http.MethodGet, "/metrics?token=super-secret", nil)
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("query token status = %d, want 401 (query form no longer accepted)", rec.Code)
 	}
 }
 

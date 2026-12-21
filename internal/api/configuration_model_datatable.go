@@ -80,7 +80,7 @@ func ListConfigurationModelsDataTableHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		data, err := scanConfigModelRows(rows)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "configuration_model: scan rows", err)
 			return
 		}
 

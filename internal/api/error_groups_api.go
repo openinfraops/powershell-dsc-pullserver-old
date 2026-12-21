@@ -249,7 +249,7 @@ func ErrorGroupUpdateHandler(dbConn *sql.DB) http.HandlerFunc {
 		rows, err := store.UpdateErrorGroupStatus(database, fingerprint, req.Status, currentUserEmail(r, database), req.Note, time.Now())
 		if err != nil {
 			logs.Errorf("ErrorGroupUpdateHandler: DB update error: %s", err.Error())
-			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		if rows == 0 {
@@ -284,7 +284,7 @@ func ErrorGroupArchiveHandler(dbConn *sql.DB) http.HandlerFunc {
 		rows, err := store.UpdateErrorGroupArchived(database, fingerprint, req.Archived, currentUserEmail(r, database), time.Now())
 		if err != nil {
 			logs.Errorf("ErrorGroupArchiveHandler: DB update error: %s", err.Error())
-			http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		if rows == 0 {

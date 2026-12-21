@@ -3,6 +3,7 @@ package routes
 import (
 	"bytes"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -13,13 +14,15 @@ import (
 func WebLoginHandler(w http.ResponseWriter, r *http.Request) {
 	f, err := web.TemplatesFS().Open("login.tmpl")
 	if err != nil {
-		http.Error(w, "Template error: "+err.Error(), http.StatusInternalServerError)
+		slog.Error("web login: open template", "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
 	defer f.Close()
 	data, err := io.ReadAll(f)
 	if err != nil {
-		http.Error(w, "Template error: "+err.Error(), http.StatusInternalServerError)
+		slog.Error("web login: read template", "error", err)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return
 	}
 	http.ServeContent(w, r, "login.tmpl", time.Time{}, bytes.NewReader(data))

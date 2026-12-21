@@ -226,7 +226,7 @@ func BulkAgentsTagsHandler(s *store.TagStore) http.HandlerFunc {
 			q, err := s.AgentQuarantineState(id)
 			if err != nil {
 				logs.Errorf("BulkAgentsTagsHandler: DB error resolving quarantine state for %s: %s", id, err.Error())
-				http.Error(w, "DB error: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			wasQuarantined[i] = q

@@ -154,7 +154,7 @@ func GroupCreateHandler(s *store.GroupStore) http.HandlerFunc {
 		id, err := s.CreateGroup(req.Name, req.Description, req.Position)
 		if err != nil {
 			logs.Errorf("GroupCreateHandler: DB insert error: %s", err.Error())
-			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
@@ -248,7 +248,7 @@ func GroupDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		if err := s.DeleteGroup(id); err != nil {
 			logs.Errorf("GroupDeleteHandler: DB delete error: %s", err.Error())
-			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		_ = store.InsertAudit(s.DB(), config.Current.Database.Driver, currentUserEmail(r, s.DB()),
@@ -371,7 +371,7 @@ func GroupRuleCreateHandler(s *store.GroupStore) http.HandlerFunc {
 		ruleID, err := s.CreateGroupRule(id, rule.MatchOn, rule.NamePattern, rule.TagKey, rule.TagValue, rule.Priority, rule.Enabled)
 		if err != nil {
 			logs.Errorf("GroupRuleCreateHandler: DB insert error: %s", err.Error())
-			http.Error(w, "DB insert error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
@@ -470,7 +470,7 @@ func GroupRuleDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 		}
 		if err := s.DeleteGroupRule(ruleID); err != nil {
 			logs.Errorf("GroupRuleDeleteHandler: DB delete error: %s", err.Error())
-			http.Error(w, "DB delete error: "+err.Error(), http.StatusInternalServerError)
+			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return
 		}
 		_ = store.InsertAudit(database, config.Current.Database.Driver, currentUserEmail(r, database),
@@ -541,7 +541,7 @@ func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 		if req.GroupID == nil || *req.GroupID == 0 {
 			if err := s.ClearAgentGroup(agentID); err != nil {
 				logs.Errorf("AgentGroupSetHandler: DB update error: %s", err.Error())
-				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			_ = store.InsertAudit(database, config.Current.Database.Driver, actor,
@@ -560,7 +560,7 @@ func AgentGroupSetHandler(s *store.GroupStore) http.HandlerFunc {
 			}
 			if err := s.SetAgentGroup(agentID, *req.GroupID, req.Reason, actor); err != nil {
 				logs.Errorf("AgentGroupSetHandler: DB update error: %s", err.Error())
-				http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+				http.Error(w, "Internal error", http.StatusInternalServerError)
 				return
 			}
 			_ = store.InsertAudit(database, config.Current.Database.Driver, actor,

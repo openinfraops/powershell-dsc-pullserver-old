@@ -108,7 +108,7 @@ func ListUserAPITokensHandler(db *sql.DB) http.HandlerFunc {
 		}
 		rows, err := db.Query("SELECT id, user_id, label, is_active, created_at, revoked_at, token_sha256 FROM user_api_tokens WHERE user_id = ?", userId)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: list tokens", err)
 			return
 		}
 		defer rows.Close()
@@ -118,7 +118,7 @@ func ListUserAPITokensHandler(db *sql.DB) http.HandlerFunc {
 			var revokedAt sql.NullString
 			var tokenSHA sql.NullString
 			if err := rows.Scan(&t.ID, &t.UserID, &t.Label, &t.IsActive, &t.CreatedAt, &revokedAt, &tokenSHA); err != nil {
-				http.Error(w, err.Error(), http.StatusInternalServerError)
+				internalError(w, r, "user_api: scan token", err)
 				return
 			}
 			if revokedAt.Valid {
@@ -163,7 +163,7 @@ func CreateUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 		// Store the hash
 		id64, _ := strconv.ParseInt(userId, 10, 64)
 		if err := store.StoreAPIToken(db, id64, token, req.Label); err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: store token", err)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -183,7 +183,7 @@ func RevokeUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 		// driver's historical on-disk format.
 		_, err := db.Exec("UPDATE user_api_tokens SET is_active=0, revoked_at=? WHERE id=?", store.NowValue(config.Current.Database.Driver), tokenId)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: revoke token", err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -200,7 +200,7 @@ func DeleteUserAPITokenHandler(db *sql.DB) http.HandlerFunc {
 		}
 		_, err := db.Exec("DELETE FROM user_api_tokens WHERE id=?", tokenId)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: delete token", err)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -306,7 +306,7 @@ func ListUsersHandler(db *sql.DB) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		rows, err := db.Query("SELECT id, first_name, last_name, email, role, is_active, created_at, last_logon_date, source FROM users")
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: list users", err)
 			return
 		}
 		defer rows.Close()
@@ -379,7 +379,7 @@ func CreateUserHandler(db *sql.DB) http.HandlerFunc {
 		isActive := req.IsActive == "1" || req.IsActive == "true"
 		id, err := store.InsertReturningID(db, "INSERT INTO users (first_name, last_name, email, password_hash, role, is_active) VALUES (?, ?, ?, ?, ?, ?)", req.FirstName, req.LastName, req.Email, string(hash), req.Role, isActive)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: create user", err)
 			return
 		}
 		// Audit: user creation is a documented audited event. Record the actor,
@@ -411,7 +411,7 @@ func UpdateUserHandler(db *sql.DB) http.HandlerFunc {
 		}
 		_, err := db.Exec("UPDATE users SET first_name=?, last_name=?, email=?, role=?, is_active=?, last_logon_date=? WHERE id=?", u.FirstName, u.LastName, u.Email, u.Role, u.IsActive, u.LastLogonDate, id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: update user", err)
 			return
 		}
 		// Audit: user update is a documented audited event. Record the actor,
@@ -438,7 +438,7 @@ func DeleteUserHandler(db *sql.DB) http.HandlerFunc {
 		}
 		_, err := db.Exec("DELETE FROM users WHERE id=?", id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: delete user", err)
 			return
 		}
 		// Audit suppression
@@ -468,7 +468,7 @@ func SetUserActiveHandler(db *sql.DB) http.HandlerFunc {
 		}
 		_, err := db.Exec("UPDATE users SET is_active=? WHERE id=?", isActive, id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: set user active", err)
 			return
 		}
 		// Audit activation/deactivation
@@ -511,7 +511,7 @@ func ChangeUserPasswordHandler(db *sql.DB) http.HandlerFunc {
 		actorEmail := currentUserEmail(r, db)
 		_, err = db.Exec("UPDATE users SET password_hash=? WHERE id=?", string(hash), id)
 		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "user_api: change password", err)
 			return
 		}
 		// Audit password change

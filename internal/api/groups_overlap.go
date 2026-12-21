@@ -178,7 +178,7 @@ func applyGroupChangeWithMovePreview(w http.ResponseWriter, r *http.Request, dat
 
 	if err := apply(); err != nil {
 		logs.Errorf("applyGroupChangeWithMovePreview: apply: %s", err.Error())
-		http.Error(w, "DB update error: "+err.Error(), http.StatusInternalServerError)
+		http.Error(w, "Internal error", http.StatusInternalServerError)
 		return false
 	}
 	after := snapshotResolvedGroups(database, ids)

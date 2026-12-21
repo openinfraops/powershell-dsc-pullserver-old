@@ -33,7 +33,7 @@ func AboutAPIHandler(db *sql.DB) http.HandlerFunc {
 		var dbVersion sql.NullString
 		err := db.QueryRow("SELECT db_version FROM dsc_infra_info WHERE id = 1").Scan(&dbVersion)
 		if err != nil && err != sql.ErrNoRows {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
+			internalError(w, r, "about: read db_version", err)
 			return
 		}
 		if dbVersion.Valid {
