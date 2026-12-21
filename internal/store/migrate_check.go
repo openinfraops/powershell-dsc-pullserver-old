@@ -173,7 +173,9 @@ func nameMatchRuleCount(database *sql.DB, drv string) int {
 		return 0
 	}
 	var n int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM group_rules WHERE match_on = 'name'`).Scan(&n)
+	if _, err := QueryOptional(database.QueryRow(`SELECT COUNT(*) FROM group_rules WHERE match_on = 'name'`), &n); err != nil {
+		return 0
+	}
 	return n
 }
 
@@ -185,7 +187,9 @@ func samlMutableBindingCount(database *sql.DB, drv string) int {
 		return 0
 	}
 	var n int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM users WHERE source = 'saml' AND saml_subject IS NOT NULL AND (saml_subject_format IS NULL OR saml_subject_format = '' OR LOWER(saml_subject_format) IN ('urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress','urn:oasis:names:tc:saml:1.1:nameid-format:unspecified','urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress','urn:oasis:names:tc:saml:2.0:nameid-format:unspecified'))`).Scan(&n)
+	if _, err := QueryOptional(database.QueryRow(`SELECT COUNT(*) FROM users WHERE source = 'saml' AND saml_subject IS NOT NULL AND (saml_subject_format IS NULL OR saml_subject_format = '' OR LOWER(saml_subject_format) IN ('urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress','urn:oasis:names:tc:saml:1.1:nameid-format:unspecified','urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress','urn:oasis:names:tc:saml:2.0:nameid-format:unspecified'))`), &n); err != nil {
+		return 0
+	}
 	return n
 }
 
@@ -196,7 +200,9 @@ func taglessNodeCount(database *sql.DB, drv string) int {
 		return 0
 	}
 	var n int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM agents a WHERE NOT EXISTS (SELECT 1 FROM agent_tags t WHERE t.agent_id = a.agent_id)`).Scan(&n)
+	if _, err := QueryOptional(database.QueryRow(`SELECT COUNT(*) FROM agents a WHERE NOT EXISTS (SELECT 1 FROM agent_tags t WHERE t.agent_id = a.agent_id)`), &n); err != nil {
+		return 0
+	}
 	return n
 }
 
