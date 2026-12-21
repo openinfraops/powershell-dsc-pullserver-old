@@ -32,7 +32,10 @@ jobs:
       - name: Guard - tag commit must be reachable from a release source
         shell: bash
         run: |
-          git fetch --prune origin main
+          # Fetch all remote refs (not just main) so the release-branch ancestor
+          # check below sees the latest origin/v* refs, not a stale copy from the
+          # checkout.
+          git fetch --prune origin
           if git merge-base --is-ancestor "$GITHUB_SHA" "refs/remotes/origin/main"; then
             echo "Tag commit ${GITHUB_SHA} is reachable from main - proceeding."
             exit 0
