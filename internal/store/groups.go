@@ -215,7 +215,10 @@ func DeleteGroupRule(database *sql.DB, ruleID int64) error {
 // GetGroupRule returns a single rule, or nil when it does not exist.
 func GetGroupRule(database *sql.DB, ruleID int64) (*schema.GroupRule, error) {
 	var r schema.GroupRule
-	var enabled int
+	// enabled is INTEGER on SQLite but BIT on SQL Server, so it must be scanned
+	// into a driver-neutral type (sql.NullBool accepts both bool and int64) rather
+	// than an int, which SQL Server rejects.
+	var enabled sql.NullBool
 	err := database.QueryRow(`SELECT id, group_id, match_on, COALESCE(name_pattern, ''), COALESCE(tag_key, ''), COALESCE(tag_value, ''), COALESCE(priority, 0), enabled FROM group_rules WHERE id = ?`, ruleID).
 		Scan(&r.ID, &r.GroupID, &r.MatchOn, &r.NamePattern, &r.TagKey, &r.TagValue, &r.Priority, &enabled)
 	if err == sql.ErrNoRows {
@@ -224,7 +227,7 @@ func GetGroupRule(database *sql.DB, ruleID int64) (*schema.GroupRule, error) {
 	if err != nil {
 		return nil, err
 	}
-	r.Enabled = enabled == 1
+	r.Enabled = enabled.Bool
 	return &r, nil
 }
 
@@ -239,11 +242,13 @@ func ListGroupRules(database *sql.DB, groupID int64) ([]schema.GroupRule, error)
 	var rules []schema.GroupRule
 	for rows.Next() {
 		var r schema.GroupRule
-		var enabled int
+		// enabled is INTEGER on SQLite but BIT on SQL Server, so scan into a
+		// driver-neutral type (see GetGroupRule).
+		var enabled sql.NullBool
 		if err := rows.Scan(&r.ID, &r.GroupID, &r.MatchOn, &r.NamePattern, &r.TagKey, &r.TagValue, &r.Priority, &enabled); err != nil {
 			return nil, err
 		}
-		r.Enabled = enabled == 1
+		r.Enabled = enabled.Bool
 		rules = append(rules, r)
 	}
 	return rules, rows.Err()

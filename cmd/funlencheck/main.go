@@ -33,8 +33,6 @@ func main() {
 		rootPath = os.Args[1]
 	}
 	allow := readAllowlist("funlen.allowlist")
-	fset := token.NewFileSet()
-	var violations []string
 
 	// gosec G703/G122: the repo path comes from a single trusted CLI argument,
 	// but hand it to os.Root anyway so every filesystem operation below is
@@ -48,7 +46,32 @@ func main() {
 	}
 	defer root.Close()
 
-	err = fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
+	violations, err := checkTree(root, allow)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "funlencheck: %v\n", err)
+		os.Exit(1)
+	}
+	if len(violations) > 0 {
+		sort.Strings(violations)
+		fmt.Fprintf(os.Stderr, "funlencheck: %d function(s) exceed %d lines and are not in funlen.allowlist:\n", len(violations), maxLines)
+		for _, v := range violations {
+			fmt.Fprintln(os.Stderr, "  "+v)
+		}
+		fmt.Fprintln(os.Stderr, "Split the function, or (only for functions explicitly out of F23 scope) add it to funlen.allowlist with a reason.")
+		os.Exit(1)
+	}
+	fmt.Fprintf(os.Stderr, "funlencheck: OK, no named function exceeds %d lines.\n", maxLines)
+}
+
+// checkTree walks the root-scoped filesystem and returns the list of named
+// non-test functions that exceed maxLines and are not allow-listed. It is
+// extracted from main so the over-limit / at-limit / allow-list decisions can be
+// unit-tested without a subprocess. All filesystem access is confined to root
+// (os.Root), so a path escaping the scan root is refused.
+func checkTree(root *os.Root, allow map[string]bool) ([]string, error) {
+	fset := token.NewFileSet()
+	var violations []string
+	err := fs.WalkDir(root.FS(), ".", func(p string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -71,8 +94,7 @@ func main() {
 		}
 		f, err := parser.ParseFile(fset, p, src, 0)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "funlencheck: parse %s: %v\n", p, err)
-			os.Exit(1)
+			return fmt.Errorf("parse %s: %w", p, err)
 		}
 		for _, decl := range f.Decls {
 			fd, ok := decl.(*ast.FuncDecl)
@@ -96,20 +118,7 @@ func main() {
 		}
 		return nil
 	})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "funlencheck: %v\n", err)
-		os.Exit(1)
-	}
-	if len(violations) > 0 {
-		sort.Strings(violations)
-		fmt.Fprintf(os.Stderr, "funlencheck: %d function(s) exceed %d lines and are not in funlen.allowlist:\n", len(violations), maxLines)
-		for _, v := range violations {
-			fmt.Fprintln(os.Stderr, "  "+v)
-		}
-		fmt.Fprintln(os.Stderr, "Split the function, or (only for functions explicitly out of F23 scope) add it to funlen.allowlist with a reason.")
-		os.Exit(1)
-	}
-	fmt.Fprintf(os.Stderr, "funlencheck: OK, no named function exceeds %d lines.\n", maxLines)
+	return violations, err
 }
 
 // recvTypeName returns the (unstarred, unqualified) receiver type name used to
