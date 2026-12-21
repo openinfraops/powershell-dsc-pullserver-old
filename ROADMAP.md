@@ -52,17 +52,21 @@ is delivered (see the Delivered table). The following items are complete:
   documented at the top of the release note, the MS-DSCPM PDF replaced by a link
   to the official page, and the roadmap / rollout / storage docs updated.
 
-The following items remain open before the release candidate is tagged:
+The 2.0.0 work items are complete on this release branch:
 
-- [ ] **T1 — Fix four false documentation statements** (the storage, security,
+- [x] **T1 — Fix four false documentation statements** (the storage, security,
   registration and register-agent documents plus `ROADMAP.md`).
-- [ ] **T2 — Complete the release note** (`doc/releases/release_v2.0.0.md`,
+- [x] **T2 — Complete the release note** (`doc/releases/release_v2.0.0.md`,
   upgrade notes).
-- [ ] **T3 — `migrate --out` / `migrate --check`** for DBA-driven upgrades.
-- [ ] **T4 — Apply dependency updates** on the release branch.
-- [ ] **T7 — Release candidates and version progression** (`rc1` → `rc2` →
+- [x] **T3 — `migrate --out` / `migrate --check`** for DBA-driven upgrades.
+- [x] **T4 — Apply dependency updates** on the release branch.
+- [x] **T7 — Release candidates and version progression** (`rc1` → `rc2` →
   `2.0.0`).
-- [ ] **T8 — Stop returning raw error text to clients** (hardening).
+- [x] **T8 — Stop returning raw error text to clients** (hardening).
+
+The only step still open before the release candidate is tagged is the
+acceptance run:
+
 - [ ] **Acceptance run** — full build/test on both SQLite and SQL Server, CI green.
 
 ## Delivered in v1.17.0
