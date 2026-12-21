@@ -61,7 +61,10 @@ Before anything is built, the `guard` job refuses a tag that is not safe to ship
    release note.
 4. **Confirm the migration is idempotent** and that the minimum supported source
    version is stated and enforced (see
-   [Upgrade/Migration](installation.md#upgrademigration)).
+   [Upgrade/Migration](installation.md#upgrademigration)). If the application
+   account cannot be granted DDL rights, note that operators can use the two
+   read-only subcommands `migrate --check` and `migrate --out` to hand a migration
+   script to a DBA (see [Upgrade by a DBA](installation.md#upgrade-by-a-dba)).
 
 ---
 

@@ -105,6 +105,15 @@ func hasSubcommand(args []string, cmd string) bool {
 // manual (MSSQL) path and the automatic path cannot drift (F26/FN3). It loads the
 // configuration, opens the database, applies any pending migration and reports
 // the versions now recorded as applied.
+//
+// Two read-only sub-modes are supported next to it (T3):
+//   - `migrate --out <file.sql>`: connect read-only and write one SQL file a DBA
+//     can play by hand; it modifies nothing in the database.
+//   - `migrate --check`: print a read-only readiness report and exit non-zero when
+//     a blocker is present.
+//
+// Without either flag, `migrate` behaves exactly as before (it applies the
+// pending migrations).
 func runMigrate() int {
 	logs.RedirectStdLog()
 
@@ -130,6 +139,43 @@ func runMigrate() int {
 		}
 	}
 
+	// `--out` never writes to the database, so it opens read-only. `--check` needs
+	// a write probe, so it opens read-write (but only issues SELECTs plus a rolled
+	// back transaction). The default path opens read-write and applies migrations.
+	if out := flagValueFromArgs(os.Args, "out"); out != "" {
+		dbConn, err := store.OpenDBReadOnly(dbCfg)
+		if err != nil {
+			logs.Errorf("[MIGRATE] Failed to open DB read-only: %v", err)
+			return 1
+		}
+		defer dbConn.Close()
+		if err := store.WriteMigrationScript(dbConn, appCfg.Database.Driver, out); err != nil {
+			logs.Errorf("[MIGRATE] %v", err)
+			return 1
+		}
+		logs.Infof("[MIGRATE] Wrote migration script for a DBA to %s", out)
+		return 0
+	}
+
+	if hasSubcommand(os.Args, "check") {
+		dbConn, err := store.OpenDB(dbCfg)
+		if err != nil {
+			logs.Errorf("[MIGRATE] Failed to open DB: %v", err)
+			return 1
+		}
+		defer dbConn.Close()
+		report, err := store.CheckMigrationReadiness(dbConn, dbCfg)
+		if err != nil {
+			logs.Errorf("[MIGRATE] %v", err)
+			return 1
+		}
+		fmt.Print(report.String())
+		if report.HasBlockers {
+			return 1
+		}
+		return 0
+	}
+
 	dbConn, err := store.OpenDB(dbCfg)
 	if err != nil {
 		logs.Errorf("[MIGRATE] Failed to open DB: %v", err)
@@ -149,6 +195,27 @@ func runMigrate() int {
 	}
 	logs.Infof("[MIGRATE] Schema migrations up to date (applied versions: %v)", applied)
 	return 0
+}
+
+// flagValueFromArgs extracts the value of a `--name` / `-name` flag (forms
+// "--name <value>" and "--name=<value>"). If absent, returns "".
+func flagValueFromArgs(args []string, name string) string {
+	k := "--" + name
+	kShort := "-" + name
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == k || a == kShort:
+			if i+1 < len(args) {
+				return args[i+1]
+			}
+		case strings.HasPrefix(a, k+"="):
+			return strings.TrimPrefix(a, k+"=")
+		case strings.HasPrefix(a, kShort+"="):
+			return strings.TrimPrefix(a, kShort+"=")
+		}
+	}
+	return ""
 }
 
 // resolveCertKeyPath resolves relative certificate/key file paths against the

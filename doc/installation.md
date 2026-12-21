@@ -132,6 +132,42 @@ The server is a single self-contained **Go** executable (no Go runtime required 
   The migration is idempotent (a second run is a no-op) and records the applied versions in `schema_migrations`.
 - **Restart the server** after upgrade and confirm the schema initialisation in `dsc-pull-server.log`.
 
+### Upgrade by a DBA
+
+If the application account cannot be granted DDL rights (a common policy when a
+DBA owns the schema), you do not need to hand-play migration `0002` and risk
+skipping the Go-side data checks. Two read-only subcommands of `migrate` let a DBA
+validate and apply the upgrade by hand, while the server stays the single source
+of truth for the schema:
+
+1. **Back up** the database (and the configuration-repository checkout if used).
+2. **Check readiness** — read-only, prints a report and exits non-zero when a
+   blocker is present (for example `agent_id` values that differ only by case, or
+   a source version older than the minimum supported version):
+   ```sh
+   .\DSC-Admin-Console.exe migrate --check
+   ```
+3. **Generate the script** — connects read-only and writes a single SQL file with
+   the pending migrations in order, their exact checksums (the SHA-256 the runner
+   computes) and the `schema_migrations` bookkeeping rows, so the server
+   recognises the database as migrated on the next start. It **refuses** to write
+   the file when the data would block the migration (`agent_id` values colliding
+   by case, or not yet canonical) and tells you what to run first:
+   ```sh
+   .\DSC-Admin-Console.exe migrate --out upgrade.sql
+   ```
+4. **Review the file.** The header states the source and target version, the
+   engine (SQLite or SQL Server), the generation date and the SHA-256 of the body.
+   The body is deterministic: the same database state and the same binary produce
+   a byte-identical file, so it can be reviewed and versioned.
+5. **Apply it** with the engine's client, as the DBA:
+   - SQL Server: `sqlcmd -S <server> -d <database> -i upgrade.sql -b` (the `-b`
+     switch halts on the first error);
+   - SQLite: `sqlite3 dsc.db < upgrade.sql` (use `.bail on` so a pre-check
+     failure stops the script).
+6. **Start the server.** It reads `schema_migrations`, sees the migrations as
+   already applied and does not re-run them.
+
 ## Windows Deployment Best Practices
 
 - **Run as a least-privilege service account**, not `LocalSystem`. Grant only the permissions the server needs:

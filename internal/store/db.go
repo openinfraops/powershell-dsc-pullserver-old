@@ -182,6 +182,34 @@ func OpenDB(cfg *config.DBConfig) (*sql.DB, error) {
 	return nil, fmt.Errorf("database: unsupported driver %q (must be sqlite or mssql)", cfg.Driver)
 }
 
+// OpenDBReadOnly opens a connection that the caller must never write to. It is
+// used by the `migrate --out` path, which inspects the schema and generates a
+// migration script without modifying the database. On SQLite the file is opened
+// in strict read-only mode (`mode=ro`); on SQL Server the driver has no true
+// read-only connection mode, so the same guarantee is enforced by the caller
+// (the script generator issues only SELECTs and writes the file, never the
+// database).
+func OpenDBReadOnly(cfg *config.DBConfig) (*sql.DB, error) {
+	driver := strings.ToLower(cfg.Driver)
+	if IsMSSQL(driver) {
+		dsn := buildMSDSN(cfg)
+		return sql.Open(driver, dsn)
+	}
+	// SQLite read-only: no WAL/journal pragmas (they need write access); just
+	// foreign_keys so the read behaves like a normal connection.
+	dsn := cfg.Database
+	if !filepath.IsAbs(dsn) {
+		if exePath, err := utils.ExePath(); err == nil {
+			dsn = filepath.Join(filepath.Dir(exePath), dsn)
+		}
+	}
+	dsn = "file:" + filepath.ToSlash(dsn) +
+		"?mode=ro" +
+		"&_pragma=busy_timeout(5000)" +
+		"&_pragma=foreign_keys(1)"
+	return sql.Open("sqlite", dsn)
+}
+
 // buildMSDSN builds the SQL Server (go-mssqldb) connection string.
 //
 // Credentials and the database name are percent-encoded so special characters

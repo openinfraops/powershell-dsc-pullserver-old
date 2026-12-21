@@ -549,7 +549,76 @@ func seedMSSQLLegacyDB(t *testing.T, user, pass, host string, port int) *sql.DB 
 	return db
 }
 
-// TestMSSQL_UpgradeSchemaEqualsFresh is the F32 schema-equality assertion on a
+// seedMSSQLLegacyDBCanonical is the same v1.16.0 database as seedMSSQLLegacyDB
+// but with a canonical (already lower-case) agent_id, so `migrate --out` is
+// willing to generate a script for it. It is the fixture for the out-vs-normal
+// equality test.
+func seedMSSQLLegacyDBCanonical(t *testing.T, user, pass, host string, port int) *sql.DB {
+	t.Helper()
+	db := openMssqlTestDB(t, user, pass, host, port)
+	base, err := readMigrationSQL(Migration{Version: 1, Name: "initial"}, "mssql")
+	if err != nil {
+		t.Fatalf("read baseline: %v", err)
+	}
+	if _, err := db.Exec(string(base)); err != nil {
+		t.Fatalf("apply baseline: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('abc-123', 'node-1')`); err != nil {
+		t.Fatalf("seed agent: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format)
+		VALUES ('A', 'B', 'a@example.test', 'x', 'user', 'saml', 'https://idp', 'bound-1', 'urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress')`); err != nil {
+		t.Fatalf("seed saml user: %v", err)
+	}
+	return db
+}
+
+// TestMSSQL_MigrateOutMatchesNormal is the T3.C (1) assertion on a real SQL
+// Server: a legacy database on which a generated `migrate --out` script is played
+// (via the same GO-splitting the runner uses, which is what sqlcmd does) must end
+// up with the same schema and the same schema_migrations bookkeeping as a normal
+// Migrate.
+func TestMSSQL_MigrateOutMatchesNormal(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+
+	normal := seedMSSQLLegacyDBCanonical(t, user, pass, host, port)
+	if err := Migrate(normal, "mssql"); err != nil {
+		t.Fatalf("Migrate(normal): %v", err)
+	}
+
+	scripted := seedMSSQLLegacyDBCanonical(t, user, pass, host, port)
+	script, err := BuildMigrationScript(scripted, "mssql")
+	if err != nil {
+		t.Fatalf("BuildMigrationScript: %v", err)
+	}
+	if len(script.Migrations) != 1 || script.Migrations[0].Version != 2 {
+		t.Fatalf("expected only migration 0002 to be pending for a legacy DB, got %+v", script.Migrations)
+	}
+	// The migration's own SQL relies on a single transaction spanning its GO
+	// batches (an ALTER in an earlier batch is visible to an UPDATE in a later
+	// batch). That is exactly what the runner's execMigration provides — and what
+	// a DBA gets by running the generated script's BEGIN/COMMIT under one sqlcmd
+	// session — so apply the script the way the runner would.
+	if err := execMigration(scripted, "mssql", script.Body); err != nil {
+		t.Fatalf("play generated script: %v", err)
+	}
+
+	if got, want := mssqlSchemaDump(t, scripted), mssqlSchemaDump(t, normal); got != want {
+		t.Fatalf("scripted schema differs from a normal migrate\n--- scripted ---\n%s\n--- normal ---\n%s", got, want)
+	}
+
+	got := appliedChecksums(t, scripted)
+	want := appliedChecksums(t, normal)
+	if len(got) != len(want) {
+		t.Fatalf("bookkeeping size differs: scripted %v, normal %v", got, want)
+	}
+	for v, c := range want {
+		if got[v] != c {
+			t.Fatalf("bookkeeping[%d] differs: scripted %q, normal %q", v, got[v], c)
+		}
+	}
+}
+
 // real SQL Server: a database upgraded from the pre-2.0 baseline must end up with
 // the exact same table/column/index shape as a fresh 2.0.0 install. It also
 // re-checks the safe-upgrade defaults, the agent_id canonicalisation and the
