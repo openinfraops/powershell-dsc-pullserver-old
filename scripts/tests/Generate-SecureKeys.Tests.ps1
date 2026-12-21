@@ -28,14 +28,14 @@ Describe "Generate-SecureKeys.ps1 -OutputFile" {
 
     BeforeAll {
         $script:ScriptPath = Join-Path $PSScriptRoot "..\Generate-SecureKeys.ps1"
-        $script:IsWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+        $script:IsWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
 
         # Re-implements the same privacy criterion the script enforces, so the
         # tests assert on an independent reading of the resulting file's ACL/mode.
         function Test-FileIsOwnerPrivate {
             param([Parameter(Mandatory = $true)][string]$Path)
             if (-not (Test-Path -LiteralPath $Path)) { return $false }
-            if ($script:IsWindows) {
+            if ($script:IsWindowsHost) {
                 $acl = [System.IO.File]::GetAccessControl($Path)
                 if (-not $acl.AreAccessRulesProtected) { return $false }
                 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
@@ -128,7 +128,7 @@ Describe "Generate-SecureKeys.ps1 -OutputFile" {
         $dest = Join-Path $script:testDir "broad.txt"
         [System.IO.File]::WriteAllText($dest, "legacy", (New-Object System.Text.UTF8Encoding($false)))
 
-        if ($script:IsWindows) {
+        if ($script:IsWindowsHost) {
             # Grant Everyone read access so the file is clearly not owner-only.
             $acl = [System.IO.File]::GetAccessControl($dest)
             $everyone = New-Object System.Security.Principal.SecurityIdentifier("S-1-1-0")
