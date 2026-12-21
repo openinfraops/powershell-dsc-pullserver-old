@@ -2,7 +2,7 @@
 
 This roadmap describes what go-dsc-pull has delivered so far and what is proposed for the next releases. It reflects the state of the project at **v2.0.0** (December 2026).
 
-> **Status:** the sections marked *Proposed* are suggestions, not commitments. Scope and order may change. Sizes are rough estimates (S: up to about a week, M: two to three weeks, L: a month or more). The **2.x roadmap** below lists versions whose scope was decided together; the *Later* sections are open proposals.
+> **Status:** the 2.x roadmap below lists versions whose scope was decided together. Each item is **additive** and, where relevant, off or neutral by default, so it does not change how existing nodes are classified or released (see the 2.0.0 stability contract).
 
 ## Principles
 
@@ -23,11 +23,11 @@ This roadmap describes what go-dsc-pull has delivered so far and what is propose
 
 See the `doc/releases/release_v*.md` notes for the details of each version.
 
-## Delivered in v2.0.0
+## v2.0.0 (finalizing, release candidate pending)
 
-The v2.0.0 items are delivered (see the Delivered table). The release completes
-the security and rollout hardening, cleans up the database access and the
-logging, and fixes the documentation:
+The 2.0.0 release is being finalized; a release candidate is pending. Most of the
+security and rollout hardening, the database-access cleanup and the logging work
+is delivered (see the Delivered table). The following items are complete:
 
 - [x] **Fail-closed serving paths** — quarantine/gate checks and registration
   validation are enforced fail-closed (a DB error on a serving path is a 5xx,
@@ -52,6 +52,19 @@ logging, and fixes the documentation:
   documented at the top of the release note, the MS-DSCPM PDF replaced by a link
   to the official page, and the roadmap / rollout / storage docs updated.
 
+The following items remain open before the release candidate is tagged:
+
+- [ ] **T1 — Fix four false documentation statements** (the storage, security,
+  registration and register-agent documents plus `ROADMAP.md`).
+- [ ] **T2 — Complete the release note** (`doc/releases/release_v2.0.0.md`,
+  upgrade notes).
+- [ ] **T3 — `migrate --out` / `migrate --check`** for DBA-driven upgrades.
+- [ ] **T4 — Apply dependency updates** on the release branch.
+- [ ] **T7 — Release candidates and version progression** (`rc1` → `rc2` →
+  `2.0.0`).
+- [ ] **T8 — Stop returning raw error text to clients** (hardening).
+- [ ] **Acceptance run** — full build/test on both SQLite and SQL Server, CI green.
+
 ## Delivered in v1.17.0
 
 The v1.17.0 items are delivered (see the Delivered table). The release carried
@@ -60,7 +73,7 @@ deferred from v1.16, and the SAST/CSP follow-up:
 
 - [x] **Strict registration validation** — `registration_validation_mode`
   (default `strict`) rejects a malformed `AgentId` and an empty/whitespace
-  `NodeName` at registration; `lax` keeps the v1.16 log-only behavior.
+  `NodeName` at registration; `lax` keeps the previous accept-and-mark-unsafe behavior.
 - [x] **Progressive rollout — step 1** (see *Progressive rollout* below): groups
   defined by tags, dependencies, gate state, exclusions and maintenance, audit
   of gate decisions, follow-up screen.
@@ -138,65 +151,44 @@ The versions below were scoped together. Each item is **additive** and, where
 relevant, off or neutral by default, so it does not change how existing nodes are
 classified or released (see the 2.0.0 stability contract).
 
-### 2.1 — Roles and outbound notifications (M/L)
+### 2.1 — Identity and alerts
 
-- **Operator / read-only roles** beyond administrator and user: an operator may
-  freeze/pause a rollout and read state, but **never** tag or release
-  (membership decisions stay admin-only).
-- **Outbound notifications**: webhooks (and e-mail / Teams / Slack) for drift,
-  error spikes, gate transitions and security events. The webhook event names
-  become part of the 2.x stability contract.
+- [ ] Identity-provider layer shared by all providers (one account model, provider binding, stable subject identifier, no email-based matching by default).
+- [ ] OpenID Connect sign-in (Entra ID, Okta, Keycloak) alongside SAML.
+- [ ] LDAP / LDAPS sign-in and group lookup.
+- [ ] Roles beyond admin and user: **read-only**, **operator**, **administrator**, **auditor**, with scoped API tokens. Proposed permissions, to be confirmed in the 2.1 design:
+  - read-only: view nodes, rings, reports, drift; no change, no secrets;
+  - operator: everything read-only plus trigger a synchronisation, acknowledge alerts, pause or resume a ring; cannot edit tags, rules, rings, rollout policies or forced assignments, and cannot force a gate open;
+  - administrator: all of the above plus tags, rules, rings, policies, forced assignments, settings, users;
+  - auditor: read the audit log and reports; no configuration content and no secrets.
+- [ ] Outbound webhooks for alerts (drift, gate state changes, quarantine, security notifications), with signed payloads and retries.
 
-### 2.2 — Per-node enrollment keys, change freeze, maintenance freeze (M)
+### 2.2 — Change control and trust
 
-- **Per-node enrollment key**: a one-time, per-node key that authenticates a
-  pre-enrolled node (closes the pre-enrolled/merged limitation). It adds node
-  authentication, **not** a new classification: the node keeps its tags and ring.
-- **Change freeze**: a global overlay, off by default, evaluated before the
-  rings; it never reclassifies a node.
-- **Global maintenance freeze** with an MFA step-up to override.
+- [ ] Change freeze (maintenance window that blocks configuration updates and repository synchronisation), unlocked by an administrator after MFA step-up.
+- [ ] Per-node enrollment key (authenticates a node; does not reclassify nodes that already have tags).
+- [ ] Incremental compilation: compile only the nodes whose source files changed (Git diff of the previous and current commit passed to the compile script, which answers "already up to date" otherwise); an administrator-forced synchronisation and a "compile all" flag ignore the check.
+- [ ] Hash-chained audit log (tamper evidence).
 
-### 2.3 — Ephemeral pools, waves, incremental compilation (M/L)
+### 2.3 — Operations and ephemeral nodes
 
-- **Ephemeral pools**: pool tokens carry the tag the node receives at
-  registration, so an ephemeral node is classified at enrollment by its token;
-  nodes without a token behave as today.
-- **Waves inside a ring**: an optional setting on the ring policy (a single wave
-  at 100 % is the default and equals today's behaviour); nodes can be released in
-  e.g. 10 %, 50 %, 100 % waves selected by a stable hash of the node id.
-- **Incremental compilation**: compile only the configurations that changed.
+- [ ] Ephemeral nodes: pool tokens that carry the tag, so autoscaled or short-lived nodes enrol without per-node approval.
+- [ ] Key rotation procedures.
+- [ ] Backup and restore.
+- [ ] Grafana dashboards and metrics documentation.
+- [ ] Multi-instance operation.
+- [ ] Waves inside a ring.
+- [ ] Pre-publication checks on configuration changes.
+- [ ] Terraform provider or module.
 
-### 3.0 — (TBD)
+### 3.0 — DSC v3 agent
 
-A future major release. Its scope is not yet decided; it will be the first place
-where a change to the 2.x stability contract (see the 2.0.0 contract) can be
-made.
-
-## Later: Enterprise access (Proposed, size L)
-
-Items not yet assigned to a specific release:
-
-- [ ] OIDC sign-in (Entra ID, Okta, Keycloak) alongside SAML
-- [ ] API tokens limited to specific actions
-- [ ] Dependency-graph view in the console
-- [ ] Terraform/OpenTofu provider coverage for the rollout and groups API
-
-> Per-node enrollment keys, operator roles and outbound notifications are now
-> scoped in the [2.x roadmap](#roadmap-the-2x-line-and-beyond) above.
-
-## Later: Operations and compliance (Proposed)
-
-- [ ] Tamper-evident audit trail (hash chain) and signed exports
-- [ ] Rotation procedure for the credential-encryption key
-- [ ] Documented and scripted backup and restore (database, secrets certificate, configuration)
-- [ ] Grafana dashboards for the existing Prometheus metrics
-- [ ] Multi-instance operation and a shared rate limiter (high availability)
-- [ ] Pre-publication checks for configurations (Pester, MOF validation) in the Git workflow
+- [ ] A DSC v3 agent that reuses the server stack and infrastructure already built, reproducing the logic of the Local Configuration Manager (pull, apply, report).
+- DSC v3 is reserved for 3.0; it is not part of 2.x.
 
 ## Out of scope
 
-- DSC v3, Linux or macOS nodes: they use a different protocol; go-dsc-pull targets the Windows LCM.
-- General-purpose orchestration across arbitrary actions and machines: use an orchestration tool next to go-dsc-pull. The server can integrate with it, for example by sending a webhook on drift or by exposing an API-driven inventory.
+- Linux and macOS nodes using the legacy DSC pull protocol (go-dsc-pull targets the Windows LCM until 3.0).
 
 ## How to influence the roadmap
 
