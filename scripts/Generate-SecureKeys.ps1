@@ -100,7 +100,7 @@ function New-RandomSecret {
 }
 
 # True on Windows (NTFS ACLs), false on Unix-like systems (POSIX mode 0600).
-$script:IsWindows = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
+$script:IsWindowsHost = [System.Environment]::OSVersion.Platform -eq [System.PlatformID]::Win32NT
 
 # Returns $true when $Path (or any of its ancestor directories) is a symlink or
 # reparse point. Writing secrets through such a target could redirect the output
@@ -132,7 +132,7 @@ function Test-ReparsePointInPath {
 #   - Unix: mode 0600 (owner read/write, group/other none).
 function Set-PrivateFilePermissions {
     param([Parameter(Mandatory = $true)][string]$Path)
-    if ($script:IsWindows) {
+    if ($script:IsWindowsHost) {
         $identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
         $acl = New-Object System.Security.AccessControl.FileSecurity
         $acl.SetAccessRuleProtection($true, $false) # disable inheritance, drop inherited ACEs
@@ -154,7 +154,7 @@ function Set-PrivateFilePermissions {
 function Test-PrivateFilePermissions {
     param([Parameter(Mandatory = $true)][string]$Path)
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
-    if ($script:IsWindows) {
+    if ($script:IsWindowsHost) {
         $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
         $acl = [System.IO.File]::GetAccessControl($Path)
         foreach ($rule in $acl.Access) {
