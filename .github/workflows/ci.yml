@@ -335,9 +335,13 @@ jobs:
 
       - name: Run secret-file permission tests
         shell: pwsh
-        # -EnableExit makes Pester return a non-zero exit code on any failed test,
-        # which fails the job and thereby protects against regressions.
-        run: Invoke-Pester ./scripts/tests/Generate-SecureKeys.Tests.ps1 -Output Detailed -EnableExit
+        # Pester 5's -EnableExit lives in the deprecated "Legacy" parameter set,
+        # so it cannot be combined with -Output Detailed (in the "Simple" set):
+        # `Invoke-Pester -Output Detailed -EnableExit` fails to bind a parameter
+        # set. Use -PassThru and fail the job explicitly on any failed test.
+        run: |
+          $result = Invoke-Pester -Path ./scripts/tests/Generate-SecureKeys.Tests.ps1 -Output Detailed -PassThru
+          if ($result.FailedCount -gt 0) { throw "Pester reported $($result.FailedCount) failed test(s)." }
 
   mssql-test:
     # SQL Server schema + migration on a real engine, run on every push to main and
