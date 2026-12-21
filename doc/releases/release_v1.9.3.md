@@ -87,7 +87,7 @@ Every message also always appears in the combined log. Each file rotates
 independently with the existing `enable_log_rotation` / `log_rotate_*` settings,
 and log-backup cleanup now runs on the combined log and every category file.
 A new `dsc_pullserver.disable_category_logs` setting (default `false`) lets
-operators keep only the combined log. See [Log files](logging.md).
+operators keep only the combined log. See [Log files](../logging.md).
 
 ### Fix: stabilize SQLite `:memory:` tests with a shared-cache database
 

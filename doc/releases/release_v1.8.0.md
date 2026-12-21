@@ -60,11 +60,11 @@ On non-Windows platforms the server now listens for `SIGTERM`/`SIGINT` and perfo
 
 ### Documentation
 
-- [Security](dscpull/security.md) documents the fail-closed client-certificate behaviour over HTTP, the supported-versions / threat-model summary, and the security reporting policy.
-- [API v1 reference](APIv1.md) adds the `error_groups` endpoints, the agent reboot fields/filters, and the non-versioned `/health` and `/metrics` endpoints.
-- [Database schema](DatabaseSchema.md) documents the `error_groups`, `error_occurrences` tables and the new `agents.reboot_*` columns.
-- [Configuration reference](Configuration.md) documents `web_ui.metrics_token`.
-- [Integrations](Integrations.md) documents API stability and the cross-links with the Terraform provider.
+- [Security](../dscpull/security.md) documents the fail-closed client-certificate behaviour over HTTP, the supported-versions / threat-model summary, and the security reporting policy.
+- [API v1 reference](../APIv1.md) adds the `error_groups` endpoints, the agent reboot fields/filters, and the non-versioned `/health` and `/metrics` endpoints.
+- [Database schema](../DatabaseSchema.md) documents the `error_groups`, `error_occurrences` tables and the new `agents.reboot_*` columns.
+- [Configuration reference](../Configuration.md) documents `web_ui.metrics_token`.
+- [Integrations](../Integrations.md) documents API stability and the cross-links with the Terraform provider.
 
 ## Impacted files
 

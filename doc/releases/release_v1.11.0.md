@@ -38,7 +38,7 @@ the same pull server registers **twice** (same `agent_id`, same certificate); in
 `deny` mode the second (report-server) registration was rejected with `403`
 even though it is the **same identity**, not a takeover.
 
-A protocol trace ([MS-DSCPM](dscpull/protocol-registration.md)) confirmed that
+A protocol trace ([MS-DSCPM](../dscpull/protocol-registration.md)) confirmed that
 `RegistrationMessageType` is a free-form string and the source IP is identical
 for a double registration — **neither** distinguishes the configuration-repo
 registration from the report-server registration. The certificate thumbprint is

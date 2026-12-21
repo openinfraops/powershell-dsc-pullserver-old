@@ -311,7 +311,7 @@ Operators must **not** grant the service account write access to the code tree:
 the writable data directory (SQLite DB, logs) belongs outside it, and the
 default protected `Program Files` location is recommended. The installation
 documentation has been updated accordingly (see
-[Windows Deployment Best Practices](installation.md)).
+[Windows Deployment Best Practices](../installation.md)).
 
 ### JWT shared secret: fail closed on a guessable key (administrator session forgery)
 
@@ -844,7 +844,7 @@ The credential is now **encrypted at rest** with AES-256-GCM
 
 - A new `dsc_pullserver.credential_encryption_key` holds the key **outside the
   database** (in `config.json`, gitignored and written `0600`). Generate it with
-  the new [`scripts/Generate-CredentialEncryptionKey.ps1`](../scripts/Generate-CredentialEncryptionKey.ps1).
+  the new [`scripts/Generate-CredentialEncryptionKey.ps1`](../../scripts/Generate-CredentialEncryptionKey.ps1).
 - `SaveConfigurationRepoSettings` encrypts the credential before binding it to the
   database; `GetConfigurationRepoSettings` decrypts it only in memory. The Git
   sync path (go-git HTTP BasicAuth) continues to use the decrypted value at the

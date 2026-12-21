@@ -209,7 +209,7 @@ ring membership) — `register.go` skips quarantine when the row already exists.
 An operator's registration key plus a pre-enrolled `node_name` is therefore
 enough to inherit the pre-staged tags/ring. Tracked as a known limitation; a
 per-node enrollment key is planned for a future release. See
-[Security](doc/dscpull/security.md#deployment-ring-membership-the-node-name-is-not-a-security-boundary-r3).
+[Security](../dscpull/security.md#deployment-ring-membership-the-node-name-is-not-a-security-boundary-r3).
 
 ## Upgrade
 

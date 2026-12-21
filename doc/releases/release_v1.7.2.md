@@ -53,12 +53,12 @@ The `release` job of `.github/workflows/release.yml` is now deterministic: it do
 
 ### Documentation
 
-- [MS-DSCPM protocol implementation state](dscpull/protocol-implementation.md) documents the spec-correct `RotationInformation` payload, the end-to-end renewal flow, the Windows LCM caveat, the `[CERTROTATION]` observability, and the public-key capture.
-- [DSC Security](dscpull/security.md) updated with the `RotationInformation` envelope, the Windows LCM caveat, and the public-key capture (registration from the presented cert, rotation from the body).
-- [DSC Pull Server configuration](dscpull/configuration.md) documents how to read/set the renewal window via the admin API.
-- [API v1 reference](APIv1.md) adds the `GET`/`PUT /api/v1/dsc/settings` endpoints, and the agent detail endpoint now returns `certificate_public_key` / `certificate_key_algorithm`.
-- [Configuration repository](dscpull/configuration-repo.md) notes the lazy node-context resolution.
-- [Database schema](DatabaseSchema.md) documents the two new `agents` columns.
+- [MS-DSCPM protocol implementation state](../dscpull/protocol-implementation.md) documents the spec-correct `RotationInformation` payload, the end-to-end renewal flow, the Windows LCM caveat, the `[CERTROTATION]` observability, and the public-key capture.
+- [DSC Security](../dscpull/security.md) updated with the `RotationInformation` envelope, the Windows LCM caveat, and the public-key capture (registration from the presented cert, rotation from the body).
+- [DSC Pull Server configuration](../dscpull/configuration.md) documents how to read/set the renewal window via the admin API.
+- [API v1 reference](../APIv1.md) adds the `GET`/`PUT /api/v1/dsc/settings` endpoints, and the agent detail endpoint now returns `certificate_public_key` / `certificate_key_algorithm`.
+- [Configuration repository](../dscpull/configuration-repo.md) notes the lazy node-context resolution.
+- [Database schema](../DatabaseSchema.md) documents the two new `agents` columns.
 
 ## Impacted files
 
