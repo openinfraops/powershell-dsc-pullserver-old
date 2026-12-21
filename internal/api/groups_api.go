@@ -20,15 +20,13 @@ import (
 // ---------------------------------------------------------------------------
 
 // GroupListHandler lists all deployment groups, with rule and member counts. The
-// store is injected at route registration (OPT6/F24).
+// store is injected at route registration (OPT6/F24). It is readable by any
+// authenticated user so the Deployment rings screen is consultable read-only by
+// a `user` role; writes are admin only (defense in depth in each handler).
 //
-//	GET /api/v1/groups (admin only)
+//	GET /api/v1/groups (any authenticated user)
 func GroupListHandler(s *store.GroupStore) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !auth.IsAdmin(r, s.DB()) {
-			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
-			return
-		}
 		groups, err := s.ListGroups()
 		if err != nil {
 			logs.Errorf("GroupListHandler: DB query error: %s", err.Error())

@@ -105,7 +105,7 @@ func loadTemplate(pageTmpl string) (*template.Template, error) {
 	}
 	tmpl, err := template.New("layout.tmpl").
 		Funcs(staticassets.FuncMap()).
-		ParseFS(templateFS, "layout.tmpl", "head.tmpl", "menu.tmpl", "footer.tmpl", pageTmpl)
+		ParseFS(templateFS, "layout.tmpl", "head.tmpl", "menu.tmpl", "footer.tmpl", "rings_header.tmpl", pageTmpl)
 	if err != nil {
 		return nil, err
 	}

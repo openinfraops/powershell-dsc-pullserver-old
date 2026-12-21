@@ -8,11 +8,11 @@ function esc(text) {
 
 $(document).ready(function() {
     var p = window.location.pathname;
-    if (p.indexOf('/web/admin/groups') !== 0) {
+    if (p.indexOf('/web/rings/groups') !== 0) {
         return;
     }
-    // /web/admin/groups/new => create mode; /web/admin/groups/{id} => edit mode.
-    var idPart = p.replace('/web/admin/groups', '').replace(/^\//, '');
+    // /web/rings/groups/new => create mode; /web/rings/groups/{id} => edit mode.
+    var idPart = p.replace('/web/rings/groups', '').replace(/^\//, '');
     var isNew = idPart === 'new';
     var groupId = isNew ? null : parseInt(idPart, 10);
 
@@ -141,7 +141,7 @@ $(document).ready(function() {
         $.ajax({ url: url, method: method, contentType: 'application/json', data: JSON.stringify(payload) })
             .done(function(resp) {
                 if (isNew && resp && resp.id) {
-                    window.location.href = '/web/admin/groups/' + resp.id;
+                    window.location.href = '/web/rings/groups/' + resp.id;
                 } else {
                     msg('Saved');
                     reloadAll();
@@ -170,7 +170,7 @@ $(document).ready(function() {
     $('#group-delete-confirm-btn').on('click', function() {
         if ($(this).prop('disabled')) return;
         $.ajax({ url: '/api/v1/groups/' + groupId, method: 'DELETE' })
-            .done(function() { window.location.href = '/web/admin/groups'; })
+            .done(function() { window.location.href = '/web/rings/groups'; })
             .fail(function() { alert('Failed to delete group'); });
     });
 

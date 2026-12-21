@@ -39,10 +39,13 @@ func ActiveMenuForPath(p string) string {
 		return "notifications"
 	case p == "/web/admin/dsc_settings":
 		return "dsc_settings"
-	case p == "/web/admin/groups" || strings.HasPrefix(p, "/web/admin/groups/"):
-		return "groups"
-	case p == "/web/admin/rollout":
-		return "rollout"
+	// "Deployment rings" is a single sidebar entry with two tabs (Groups
+	// management and Rollout). Both tabs (and the ring detail page) belong to
+	// the same menu key, so the item stays highlighted whichever tab is shown.
+	case p == "/web/rings/groups" || strings.HasPrefix(p, "/web/rings/groups/"):
+		return "rings"
+	case p == "/web/rings/rollout" || strings.HasPrefix(p, "/web/rings/rollout/"):
+		return "rings"
 	}
 	return ""
 }

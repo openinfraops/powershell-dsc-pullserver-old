@@ -1,35 +1,50 @@
 {{define "content"}}
-<div class="container-fluid mt-4 px-3">
-    <div class="d-flex justify-content-between align-items-center mb-3">
-        <h2 class="mb-0">Deployment rollout</h2>
-        <div>
+{{template "ringsHeader" .}}
+
+<section class="content">
+  <div class="container-fluid">
+    <div class="card">
+      <div class="card-header">
+        {{template "ringsTabs" "rollout"}}
+      </div>
+      <div class="card-body">
+        <div class="d-flex justify-content-between align-items-center mb-3">
+          <div></div>
+          <div>
             <span id="rollout-master-badge" class="badge badge-secondary mr-2" style="font-size:0.95em;"></span>
             <button id="rollout-pause-btn" class="btn btn-outline-danger btn-sm mr-2" type="button" style="display:none;">Pause</button>
-            <button id="rollout-map-btn" class="btn btn-outline-secondary btn-sm mr-2" type="button">Show map</button>
-            <button id="rollout-refresh" class="btn btn-outline-primary btn-sm" type="button">Refresh</button>
+            <button id="rollout-map-btn" class="btn btn-outline-secondary btn-sm mr-2" type="button">
+              <i class="fas fa-project-diagram mr-1"></i>Show map
+            </button>
+            <button id="rollout-refresh" class="btn btn-outline-primary btn-sm" type="button">
+              <i class="fas fa-sync-alt mr-1"></i>Refresh
+            </button>
+          </div>
         </div>
-    </div>
 
-    <div id="rollout-status-banner" class="alert mb-3" style="display:none;"></div>
+        <div id="rollout-status-banner" class="alert mb-3" style="display:none;"></div>
 
-    <div class="card mb-3">
-        <div class="card-body p-0">
-            <table id="rollout-table" class="display table table-bordered table-sm mb-0" style="width:100%">
-                <thead>
-                    <tr>
-                        <th>Ring</th>
-                        <th>Gate state</th>
-                        <th>Validated</th>
-                        <th>Promotion</th>
-                        <th>Blocking reason</th>
-                        <th></th>
-                    </tr>
-                </thead>
-                <tbody></tbody>
-            </table>
+        <div class="table-responsive">
+          <table id="rollout-table" class="display table table-bordered table-sm mb-0" style="width:100%">
+            <thead>
+              <tr>
+                <th>Ring</th>
+                <th>Gate state</th>
+                <th>Validated</th>
+                <th>Promotion</th>
+                <th>Blocking reason</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
         </div>
+      </div>
     </div>
-</div>
+  </div>
+</section>
+
+{{template "ringsCreateModal" .}}
 
 <!-- Fullscreen dependency map: the deployment rings as nodes and their
      dependency DAG as directed edges. Toggled by the "Show map" button. Only

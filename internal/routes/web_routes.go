@@ -132,7 +132,10 @@ func (c *webRouteCtx) registerSettingsRoutes() {
 // only.
 func (c *webRouteCtx) registerGroupRoutes() {
 	mux := c.mux
-	mux.Handle("GET /api/v1/groups", c.jwtAuthMiddleware(c.adminOnly(api.GroupListHandler(c.groupStore))))
+	// The groups LIST is readable by any authenticated user so the Deployment
+	// rings screen is usable read-only by a `user` role. All writes (create,
+	// update, delete, rules, members, sync, forced assignment) stay admin only.
+	mux.Handle("GET /api/v1/groups", c.jwtAuthMiddleware(api.GroupListHandler(c.groupStore)))
 	mux.Handle("GET /api/v1/groups/overlaps", c.jwtAuthMiddleware(c.adminOnly(api.GroupOverlapsHandler(c.groupStore))))
 	mux.Handle("POST /api/v1/groups", c.jwtAuthMiddleware(c.adminOnly(api.GroupCreateHandler(c.groupStore))))
 	mux.Handle("GET /api/v1/groups/{id}", c.jwtAuthMiddleware(c.adminOnly(api.GroupGetHandler(c.groupStore))))
@@ -185,20 +188,31 @@ func (c *webRouteCtx) registerSchedulerRoutes() {
 }
 
 // registerSamlDispatchRoutes registers the admin web pages for SAML, scheduler,
-// DSC settings, groups and rollout, plus the LIVE SAML middleware dispatch.
+// DSC settings, and the Deployment rings screen (groups + rollout tabs), plus
+// the LIVE SAML middleware dispatch.
 func (c *webRouteCtx) registerSamlDispatchRoutes() {
 	mux := c.mux
 	// Web UI for SAML config (admin only)
 	mux.Handle("GET /web/saml_config", web.WebJWTAuthMiddleware(c.dbConn, middleware.WebAdminOnly(c.dbConn, c.renderDenied)(http.HandlerFunc(web.WebSAMLConfigHandler))))
 	mux.Handle("GET /web/scheduler", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebSchedulerConfigHandler)))
 	mux.Handle("GET /web/admin/dsc_settings", web.WebJWTAuthMiddleware(c.dbConn, middleware.WebAdminOnly(c.dbConn, c.renderDenied)(http.HandlerFunc(web.WebDscSettingsHandler))))
-	mux.Handle("GET /web/admin/groups", web.WebJWTAuthMiddleware(c.dbConn, middleware.WebAdminOnly(c.dbConn, c.renderDenied)(http.HandlerFunc(web.WebGroupsHandler))))
-	mux.Handle("GET /web/admin/groups/{id}", web.WebJWTAuthMiddleware(c.dbConn, middleware.WebAdminOnly(c.dbConn, c.renderDenied)(http.HandlerFunc(web.WebGroupEditHandler))))
-	// Progressive rollout tracking screen: readable by any authenticated user
-	// (shown in the main nav, not the admin menu); mutating controls are hidden
-	// for non-admin and refused by the API (defense in depth).
-	mux.Handle("GET /web/admin/rollout", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebRolloutHandler)))
-	mux.Handle("GET /web/admin/rollout/{id}", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebRolloutRingHandler)))
+	// "Deployment rings" menu: one sidebar entry with two tabs. The Groups
+	// management tab (/web/rings/groups) is readable by any authenticated user
+	// (read-only for the `user` role); the group edit page stays admin only.
+	mux.Handle("GET /web/rings/groups", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebGroupsHandler)))
+	mux.Handle("GET /web/rings/groups/{id}", web.WebJWTAuthMiddleware(c.dbConn, middleware.WebAdminOnly(c.dbConn, c.renderDenied)(http.HandlerFunc(web.WebGroupEditHandler))))
+	// Progressive rollout tracking screen: readable by any authenticated user;
+	// mutating controls are hidden for non-admin and refused by the API
+	// (defense in depth).
+	mux.Handle("GET /web/rings/rollout", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebRolloutHandler)))
+	mux.Handle("GET /web/rings/rollout/{id}", web.WebJWTAuthMiddleware(c.dbConn, http.HandlerFunc(web.WebRolloutRingHandler)))
+	// The old /web/admin/groups and /web/admin/rollout paths were replaced by the
+	// Deployment rings tabs. Keep redirects so bookmarks and old links still
+	// land on the consolidated screen instead of a 404.
+	mux.Handle("GET /web/admin/groups", redirectOldRingsPath("/web/admin/groups", "/web/rings/groups"))
+	mux.Handle("GET /web/admin/groups/", redirectOldRingsPath("/web/admin/groups", "/web/rings/groups"))
+	mux.Handle("GET /web/admin/rollout", redirectOldRingsPath("/web/admin/rollout", "/web/rings/rollout"))
+	mux.Handle("GET /web/admin/rollout/", redirectOldRingsPath("/web/admin/rollout", "/web/rings/rollout"))
 	// SAML endpoints dispatch through the LIVE runtime middleware (see
 	// auth.CurrentSamlMiddleware). Disabling SAML or rotating IdP trust at
 	// runtime therefore takes effect immediately.
@@ -443,6 +457,21 @@ func RegisterWebRoutes(mux *http.ServeMux, dbConn *sql.DB, jwtAuthMiddleware fun
 	c.registerUserRoutes()
 	c.registerAgentDetailRoutes()
 	c.registerAuditRoutes()
+}
+
+// redirectOldRingsPath redirects a legacy /web/admin/groups (or /web/admin/
+// rollout) path to its consolidated /web/rings/... equivalent, preserving any
+// trailing sub-path (e.g. /web/admin/groups/12 -> /web/rings/groups/12). It is
+// a 301 so bookmarks and search engine caches update, but the browser (and the
+// shared assets under /web/) are unaffected.
+func redirectOldRingsPath(oldPrefix, newPrefix string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		newPath := newPrefix
+		if strings.HasPrefix(r.URL.Path, oldPrefix) {
+			newPath = newPrefix + strings.TrimPrefix(r.URL.Path, oldPrefix)
+		}
+		http.Redirect(w, r, newPath, http.StatusMovedPermanently)
+	}
 }
 
 // samlServeCurrent dispatches a SAML endpoint through the LIVE runtime

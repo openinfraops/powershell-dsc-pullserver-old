@@ -193,8 +193,8 @@ Per-ring policy (`gate_enabled`, `promotion_*`, `failure_tolerance_percent`, `em
 
 | Screen | Path |
 | --- | --- |
-| Rollout overview, per-ring gate, events, dependency map | `/web/admin/rollout` |
-| Groups and rules | `/web/admin/groups` |
+| Rollout overview, per-ring gate, events, dependency map | `/web/rings/rollout` |
+| Groups and rules | `/web/rings/groups` |
 | Nodes page (shows each node's group; "Quarantine" is visible and filterable) | Nodes page of the console |
 
 | API | Purpose | Role |
@@ -235,14 +235,14 @@ Per-ring policy (`gate_enabled`, `promotion_*`, `failure_tolerance_percent`, `em
 7. Tag the nodes (env=dev / env=prod), then switch group_deployment_enabled on.
 ```
 
-Check the result on `/web/admin/rollout`: `dev` is open, `prod` is closed with a reason such as `blocked by "dev": 60% validated (3/5) < 100%; awaiting: node1, node2`.
+Check the result on `/web/rings/rollout`: `dev` is open, `prod` is closed with a reason such as `blocked by "dev": 60% validated (3/5) < 100%; awaiting: node1, node2`.
 
 ## 12. Troubleshooting
 
 | Symptom | Likely cause | What to do |
 | --- | --- | --- |
 | New node enrolled but receives nothing | it is quarantined (no tag) | Add a tag, or force it into a ring with a reason. |
-| Node in a ring but receives nothing | gate closed, frozen, paused or `manual_wait` | Open `/web/admin/rollout`; read the gate's reason. |
+| Node in a ring but receives nothing | gate closed, frozen, paused or `manual_wait` | Open `/web/rings/rollout`; read the gate's reason. |
 | Reason says `blocked by "X": N% validated … awaiting: …` | some nodes of X have not applied the version | Wait, put the missing node in maintenance, lower `promotion_percent`, or force the ring. |
 | Reason says `blocked by empty group "X"` | no active member in the upstream ring | Fix the rule, or set `empty_dependency` to `open`. |
 | Reason says `persisted decision is stale` or `different configuration version` | the monitor is not running or lags | Check that `group_deployment_enabled` is on and that the monitor task is scheduled; wait one interval after a publish. |

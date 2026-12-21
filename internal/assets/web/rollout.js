@@ -16,11 +16,11 @@
     let isAdmin = false;
     let state = { groups: [], enabled: false, paused: false, selectedId: null };
 
-    // The list screen (/web/admin/rollout) shows the rings table; the dedicated
-    // detail screen (/web/admin/rollout/{id}) shows a single ring's full
+    // The list screen (/web/rings/rollout) shows the rings table; the dedicated
+    // detail screen (/web/rings/rollout/{id}) shows a single ring's full
     // configuration. Detect which screen we are on so load() renders the right
     // thing (the ring id is read from the URL; no per-request server data).
-    const detailIdMatch = window.location.pathname.match(/\/web\/admin\/rollout\/(\d+)/);
+    const detailIdMatch = window.location.pathname.match(/\/web\/rings\/rollout\/(\d+)/);
     const detailRingId = detailIdMatch ? Number(detailIdMatch[1]) : null;
     const isDetailPage = detailRingId != null;
 
@@ -261,7 +261,7 @@
     function groupDetailUrl(id) {
         const n = Number(id);
         if (!Number.isSafeInteger(n) || n < 0) { return null; }
-        return '/web/admin/rollout/' + encodeURIComponent(String(n));
+        return '/web/rings/rollout/' + encodeURIComponent(String(n));
     }
 
     function renderTable() {

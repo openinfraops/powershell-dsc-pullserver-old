@@ -28,6 +28,10 @@ func TestActiveMenuForPath(t *testing.T) {
 		{"/web/admin/audit", "audit"},
 		{"/web/admin/notifications", "notifications"},
 		{"/web/admin/dsc_settings", "dsc_settings"},
+		{"/web/rings/groups", "rings"},
+		{"/web/rings/groups/5", "rings"},
+		{"/web/rings/rollout", "rings"},
+		{"/web/rings/rollout/7", "rings"},
 		// Pages that are not part of the sidebar must not highlight anything.
 		{"/web/login", ""},
 		{"/web/profile", ""},
