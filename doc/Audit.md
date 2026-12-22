@@ -11,11 +11,7 @@ the identified gaps and their follow-up issues.
 
 ## Storage
 
-Audit events are stored in the `audit` table (created in
-`db/migration_v0.0.6_to_v1.0.0.sql` for MSSQL upgrades, and in
-`db/schema_sqlite.sql` / `db/schema_mssql.sql` for fresh deployments;
-`db.EnsureAuditSchema` adds the columns and triggers on already-created
-databases). Every event is written by `db.InsertAudit(...)` /
+Audit events are stored in the `audit` table (created by the `0001_initial` migration, which the migration runner applies on both fresh installs and upgrades — the audit table and its append-only triggers are part of the base schema). Every event is written by `db.InsertAudit(...)` /
 `db.InsertAuditBeforeAfter(...)`, which also forwards the entry to syslog when
 the syslog output is enabled (`MSGID = AUDIT`, structured data `audit@48577`).
 
@@ -95,12 +91,17 @@ the syslog output is enabled (`MSGID = AUDIT`, structured data `audit@48577`).
 | Module download by node                            | `module.download`                      | `module`             |
 | Forced certificate rotation (admin)                | `agent.cert_rotation`                  | `agent`              |
 | Node-initiated certificate rotation (node, #4)      | `agent.certificate_rotation`           | `agent`              |
+| Registration field validation (lax mode only, v1.17) | `agent.register_validation`          | `agent`              |
+| Rollout gate forced (admin, v1.17)                  | `rollout.gate.force`                   | `group`              |
+| Rollout gate frozen manually (admin, v1.17)         | `rollout.gate.manual_freeze`           | `group`              |
+| Rollout gate auto-frozen (system, v1.17)            | `rollout.gate.auto_frozen`             | `group`              |
+| Rollout ring blocked (system, v1.17)                | `rollout.gate.blocked`                 | `group`              |
 
 ---
 
 ## How to query it
 
-- **Web UI** — `GET /web/admin/audit` (`templates/audit.tmpl`), admin only.
+- **Web UI** — `GET /web/admin/audit` (`internal/assets/templates/audit.tmpl`), admin only.
 - **API** (all admin only):
   - `GET /api/v1/audit` — paginated JSON, DataTables-compatible, with filters
     (`users`, `actions`, `date_from`, `date_to`, `search`) and ordering.
@@ -217,9 +218,9 @@ The `.zip` path in `module_upload.go` now goes through `db.InsertAudit`, so the
 entry matches the real `audit` table. Resolved on the `v1.11.0` branch.
 
 ### 6. Audit table was not created on SQLite (bug) — **resolved**
-`db/schema_sqlite.sql` now creates the `audit` table (`CREATE TABLE IF NOT
-EXISTS audit`), so the trail works on SQLite deployments. Resolved on the
-`v1.11.0` branch.
+`internal/store/migrations/0001_initial.sqlite.sql` creates the `audit` table
+(`CREATE TABLE IF NOT EXISTS audit`), so the trail works on SQLite deployments.
+Resolved on the `v1.11.0` branch.
 
 ### 7. No structured before/after value — **resolved**
 The `audit` table now has `before_value` / `after_value` columns and
@@ -228,10 +229,10 @@ changes, configuration reverts and forced certificate rotations. Resolved on
 the `v1.11.0` branch.
 
 ### 8. No integrity / tamper protection — **resolved**
-`db.EnsureAuditSchema` creates append-only triggers — SQLite `BEFORE
-UPDATE`/`DELETE` that `RAISE(ABORT)`, and MSSQL `INSTEAD OF UPDATE`/`DELETE`
-that raise an error — so any `UPDATE` or `DELETE` of an audit row is rejected.
-Resolved on the `v1.11.0` branch.
+The `audit` table's append-only triggers are created by the `0001_initial`
+migration — SQLite `BEFORE UPDATE`/`DELETE` that `RAISE(ABORT)`, and MSSQL
+`INSTEAD OF UPDATE`/`DELETE` that raise an error — so any `UPDATE` or `DELETE`
+of an audit row is rejected. Resolved on the `v1.11.0` branch.
 
 ### 9. No bulk structured export — **resolved**
 `GET /api/v1/audit/export/json` (admin only) streams the full audit trail as a

@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/golang-jwt/jwt/v5"
 	samlsp "github.com/crewjam/saml/samlsp"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 )
 
 // samlRuntimeState holds the live SAML middleware that the web routes dispatch
@@ -52,7 +52,7 @@ func SamlActive() bool { return CurrentSamlMiddleware() != nil }
 // installs it as the live runtime middleware. Returns the middleware (or nil
 // when SAML is disabled). On a build failure it fails closed and leaves the
 // previous runtime state in place.
-func InitSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, error) {
+func InitSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, error) {
 	mw, issuer, err := buildSamlMiddleware(appCfg)
 	if err != nil {
 		return nil, err
@@ -68,7 +68,7 @@ func InitSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, error) {
 // cannot be fetched. The runtime config endpoint uses it to validate/rebuild the
 // middleware BEFORE persisting, so a failed rebuild fails closed without
 // reporting success.
-func BuildSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, string, error) {
+func BuildSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, string, error) {
 	return buildSamlMiddleware(appCfg)
 }
 
@@ -82,31 +82,31 @@ func InstallSamlMiddleware(mw *samlsp.Middleware, issuer string) {
 
 // buildSamlMiddleware constructs a SAML middleware from the configuration. It
 // returns (nil, "", nil) when SAML is disabled.
-func buildSamlMiddleware(appCfg *schema.AppConfig) (*samlsp.Middleware, string, error) {
+func buildSamlMiddleware(appCfg *config.AppConfig) (*samlsp.Middleware, string, error) {
 	if appCfg == nil || !appCfg.SAML.Enabled {
 		return nil, "", nil
 	}
-	   // Dynamically resolve the key/cert file paths if necessary
-	   spKeyPath := appCfg.SAML.SPKeyFile
-	   spCertPath := appCfg.SAML.SPCertFile
-	   if !filepath.IsAbs(spKeyPath) || !filepath.IsAbs(spCertPath) {
-		   exePath, err := utils.ExePath()
-		   if err != nil {
-			   return nil, "", fmt.Errorf("Error locating executable: %v", err)
-		   }
-		   baseDir := filepath.Dir(exePath)
-		   if !filepath.IsAbs(spKeyPath) {
-			   spKeyPath = filepath.Join(baseDir, spKeyPath)
-		   }
-		   if !filepath.IsAbs(spCertPath) {
-			   spCertPath = filepath.Join(baseDir, spCertPath)
-		   }
-	   }
-	   // Load the private key and the certificate
-	   cert, err := tls.LoadX509KeyPair(spCertPath, spKeyPath)
-	   if err != nil {
-		   return nil, "", fmt.Errorf("Error loading SP key/cert: %v", err)
-	   }
+	// Dynamically resolve the key/cert file paths if necessary
+	spKeyPath := appCfg.SAML.SPKeyFile
+	spCertPath := appCfg.SAML.SPCertFile
+	if !filepath.IsAbs(spKeyPath) || !filepath.IsAbs(spCertPath) {
+		exePath, err := utils.ExePath()
+		if err != nil {
+			return nil, "", fmt.Errorf("Error locating executable: %v", err)
+		}
+		baseDir := filepath.Dir(exePath)
+		if !filepath.IsAbs(spKeyPath) {
+			spKeyPath = filepath.Join(baseDir, spKeyPath)
+		}
+		if !filepath.IsAbs(spCertPath) {
+			spCertPath = filepath.Join(baseDir, spCertPath)
+		}
+	}
+	// Load the private key and the certificate
+	cert, err := tls.LoadX509KeyPair(spCertPath, spKeyPath)
+	if err != nil {
+		return nil, "", fmt.Errorf("Error loading SP key/cert: %v", err)
+	}
 	// Use the config's entity_id for the SP URL
 	spURL := appCfg.SAML.EntityID
 	idpMetadataURL := appCfg.SAML.IdpMetadataURL
@@ -208,38 +208,62 @@ func SamlIssuedSessionRevoked(claims jwt.MapClaims) bool {
 	return tokIssuer == "" || tokIssuer != SamlIdPIssuer()
 }
 
-// StableSAMLNameIDFormats are the SAML NameID formats whose value identifies a
-// principal across logins. Assertion Subject values reused every login are the
-// only ones safe to use as the immutable federated identity. Keys are stored
-// lower-cased and the lookup normalises the incoming format to lower case, so
-// the standard URI casings ('emailAddress', 'persistent', 'unspecified') and
-// any case variation an IdP emits are all accepted, while 'transient' and
-// 'entity' (re-issued per login) never match.
+// StableSAMLNameIDFormats are the SAML NameID formats whose value the IdP can
+// reassign (an e-mail address, a display name) and that are therefore only
+// accepted to bind a federated identity when the operator explicitly allows it
+// (dsc_settings.saml_allow_mutable_nameid = 1). Keys are stored lower-cased and
+// the lookup normalises the incoming format to lower case. 'persistent' is
+// immutable by contract and handled separately; 'transient' and 'entity'
+// (re-issued per login) never match.
 var StableSAMLNameIDFormats = map[string]bool{
 	"urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress": true,
 	"urn:oasis:names:tc:saml:1.1:nameid-format:unspecified":  true,
-	"urn:oasis:names:tc:saml:2.0:nameid-format:persistent":   true,
 	"urn:oasis:names:tc:saml:2.0:nameid-format:emailaddress": true,
 	"urn:oasis:names:tc:saml:2.0:nameid-format:unspecified":  true,
 }
 
 // IsStableSAMLNameIDFormat reports whether a SAML NameID format yields a value
-// that is stable across logins (persistent / e-mail / unspecified), so it may be
-// used as the immutable federated identity. A transient or entity NameID is
-// re-issued on (or per) login and must never be used as an identity — an IdP
-// that issues a transient Subject would otherwise re-bind a different value on
-// every login, breaking login on the second assertion.
-func IsStableSAMLNameIDFormat(format string) bool {
-	if format == "" {
-		// An unspecified/omitted format is treated as stable: the value is the
-		// principal's name as the IdP issued it and is not transient by contract.
+// that is stable across logins, so it may be used as the immutable federated
+// identity. Only `persistent` is immutable by contract. emailAddress, unspecified
+// and an empty format identify a principal by a value the IdP can reassign (an
+// e-mail address, a display name), so they are accepted only when allowMutable is
+// true (dsc_settings.saml_allow_mutable_nameid, SEC4/F15). A transient or entity
+// NameID is re-issued on (or per) login and must never be used as an identity —
+// an IdP that issues a transient Subject would otherwise re-bind a different
+// value on every login, breaking login on the second assertion.
+func IsStableSAMLNameIDFormat(format string, allowMutable bool) bool {
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "" {
+		// An omitted/empty format is not persistent by contract; accept it only
+		// when the operator explicitly allowed mutable NameIDs (fresh default 0).
+		return allowMutable
+	}
+	if f == "urn:oasis:names:tc:saml:2.0:nameid-format:persistent" {
 		return true
 	}
-	// NameID format URIs are compared case-insensitively; the standard token is
-	// 'SAML' (uppercase) and the value token 'emailAddress' (capital A in the
-	// SAML 1.1 / 2.0 emailAddress form), but IdPs vary the casing, so normalise
-	// both sides to lower case. 'transient'/'entity' lower-case URLs never match.
-	return StableSAMLNameIDFormats[strings.ToLower(strings.TrimSpace(format))]
+	// emailAddress / unspecified (1.1 and 2.0): mutable, accepted only when the
+	// escape hatch is on. 'transient'/'entity' lower-case URLs never match the map.
+	if StableSAMLNameIDFormats[f] {
+		return allowMutable
+	}
+	return false
+}
+
+// IsMutableSAMLNameIDFormat reports whether a NameID format is one whose value
+// the IdP can reassign (emailAddress, unspecified or empty). These are the
+// formats accepted for a federated identity only when the operator has set
+// dsc_settings.saml_allow_mutable_nameid. persistent and the configured
+// user_mapping.subject claim marker are immutable and never reported mutable;
+// transient/entity are re-issued per login and never acceptable.
+func IsMutableSAMLNameIDFormat(format string) bool {
+	f := strings.ToLower(strings.TrimSpace(format))
+	if f == "" {
+		return true
+	}
+	if f == "urn:oasis:names:tc:saml:2.0:nameid-format:persistent" {
+		return false
+	}
+	return StableSAMLNameIDFormats[f]
 }
 
 // newMetadataHTTPClient returns the dedicated HTTP client used to fetch the SAML
@@ -261,5 +285,3 @@ func newMetadataHTTPClient(idpOrigin *url.URL) *http.Client {
 		},
 	}
 }
-
-

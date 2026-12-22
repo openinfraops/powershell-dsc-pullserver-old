@@ -15,10 +15,12 @@ Because everything lives in the database, backups are one operation and there is
 
 The engine is chosen in `config.json` → `database.driver`:
 
-- **`sqlite`** (embedded). The DB file (`database.name`, e.g. `dsc.db`) is created **next to the executable** (a relative path is resolved against the executable directory, `db.go` / `main.go`). The `db/` install directory contains **only the read-only SQL schema files** (`schema_sqlite.sql`), not the data file.
+- **`sqlite`** (embedded). The DB file (`database.name`, e.g. `dsc.db`) is created **next to the executable** (a relative path is resolved against the executable directory, `db.go` / `main.go`). The schema is embedded in the binary (via the migration runner), not read from a `db/` directory next to the executable.
+
+> **SQLite WAL (2.0.0).** SQLite is opened in **WAL** mode (`journal_mode=WAL`, `busy_timeout=5000`, `synchronous=NORMAL`, `foreign_keys=1`). WAL creates two extra files next to the database: `dsc.db-wal` and `dsc.db-shm`. Backups must copy **all three** (or use `VACUUM INTO` / the SQLite backup API, which produce a single consistent file). The database must **not** sit on a network share (WAL needs local filesystem semantics).
 - **`mssql`** (or `sqlserver`). Connection via `server` / `port` / `user` / `password` / `name`. **Timestamps are stored in UTC** (`GETUTCDATE()`).
 
-The schema is applied automatically at startup (`InitDB` reads `db/schema_sqlite.sql` or `db/schema_mssql.sql`, which are idempotent — `CREATE TABLE IF NOT EXISTS` on SQLite, `IF NOT EXISTS`/`ALTER TABLE` guards on MSSQL).
+The schema is applied automatically at startup by the migration runner (`db.InitDB` → `db.Migrate`), which applies the embedded ordered migrations (`0001_initial` + `0002_v2_0_0`, each with a SQLite and an MSSQL variant) — idempotent (`CREATE TABLE IF NOT EXISTS` on SQLite, `IF NOT EXISTS`/`ALTER TABLE` guards on MSSQL).
 
 See [Database Schema](../DatabaseSchema.md) for the full table reference.
 
@@ -38,7 +40,7 @@ See [Configuration repository (Git) & Scheduler](../dscpull/configuration-repo.m
 
 ## Migration
 
-- Schema upgrades are applied via **`db/migration_*.sql`** scripts (see the `db/` directory). Apply the relevant script for the target version, replace the executable, then restart.
+- Schema upgrades are applied by the built-in migration runner. Back up the database, replace the executable, then run `go-dsc-pull migrate` (or start the server, which refuses to run on an out-of-date schema). Applied migrations are recorded in the `schema_migrations` table with a checksum; a modified or newer migration is refused. The oldest supported source version is v1.16.0.
 - The current schema version is tracked in the `dsc_infra_info` table (`db_version`).
 - Back up the database (and the configuration-repository checkout if used) before any upgrade.
 

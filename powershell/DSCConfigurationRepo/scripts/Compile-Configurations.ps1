@@ -41,6 +41,20 @@ function ConvertTo-Hashtable {
     }
 }
 
+# Test-NodeNameSafe is the PowerShell half of the SEC2/F5 (R7) node-name defence
+# in depth. The regular expression MUST stay identical to its single source of
+# truth: internal/service/nodename.go (func ValidNodeName). A node name becomes a
+# filesystem path (definitions/node/<NodeName>.psd1, Join-Path $OutputPath
+# $NodeName, <NodeName>.mof) and is passed to the compiler, so a name with path
+# separators, a traversal sequence, non-ASCII characters or an excessive length is
+# refused rather than risk a path escape.
+function Test-NodeNameSafe {
+    param([string]$NodeName)
+    if ([string]::IsNullOrWhiteSpace($NodeName)) { return $false }
+    if ($NodeName.Contains('..')) { return $false }
+    return $NodeName -match '^(?:[A-Za-z0-9]|[A-Za-z0-9][A-Za-z0-9._-]{0,61}[A-Za-z0-9])$'
+}
+
 # Converts the node certificate (DER base64, stored in the database) into a .cer file
 # usable as a temporary CertificateFile in the DSC ConfigurationData.
 # Returns the path, or $null if the DER is missing/unreadable.
@@ -253,6 +267,12 @@ if ($hasNodeContext) {
     $nodeContext = ConvertTo-Hashtable (Get-Content -LiteralPath $NodeContextPath -Raw | ConvertFrom-Json)
 }
 $nodeName = [string]$nodeContext.node_name
+# SEC2/F5 (R7) defence in depth: an unsafe node_name (already filtered on the Go
+# side) must never reach the compiler / DSC ConfigurationData. Refuse it here too
+# rather than risk a path escape or an injected node block.
+if (-not [string]::IsNullOrWhiteSpace($nodeName) -and (-not (Test-NodeNameSafe -NodeName $nodeName))) {
+    throw "Refusing unsafe node name '$($nodeName -replace '[^\x20-\x7E]','?')'."
+}
 $requestedNames = @($nodeContext.configuration_names)
 if (-not [string]::IsNullOrWhiteSpace($ConfigurationNamesJson)) {
     $parsedNames = ConvertFrom-Json -InputObject $ConfigurationNamesJson
@@ -394,6 +414,9 @@ function Invoke-LegacyDSCCompilation {
 
     if ([string]::IsNullOrWhiteSpace($NodeName)) {
         throw 'The legacy dsc-config layout requires node_name in the node context.'
+    }
+    if (-not (Test-NodeNameSafe -NodeName $NodeName)) {
+        throw "Refusing unsafe node name '$($NodeName -replace '[^\x20-\x7E]','?')'."
     }
     $os = Get-LegacyTagValue -Tags $Tags -Names @('OS', 'OperatingSystem') | Select-Object -First 1
     $environment = Get-LegacyTagValue -Tags $Tags -Names @('Environnement', 'Environment') | Select-Object -First 1

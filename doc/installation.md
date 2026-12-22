@@ -7,7 +7,7 @@ This page explains how to install and deploy the Go DSC Pull Server.
 The server is a single self-contained **Go** executable (no Go runtime required on the target host). Before installing, ensure:
 
 - **Operating system:** Windows is the primary target. The binary itself is cross-platform (the `init-bootstrap-admin` CLI and the web UI run anywhere), but the DSC config-repository **compilation** feature requires Windows + PowerShell (7 recommended, Windows PowerShell 5.1 works too).
-- **Database:** either **Microsoft SQL Server** (MSSQL) or **SQLite** (embedded). Choose the driver in `config.json` → `database.driver`. An existing MSSQL database may require a migration script when upgrading (see `db/migration_*.sql`).
+- **Database:** either **Microsoft SQL Server** (MSSQL) or **SQLite** (embedded). Choose the driver in `config.json` → `database.driver`. Schema is managed by the embedded migration runner (SQLite + MSSQL); see [Upgrade/Migration](#upgrademigration) for how an existing database is upgraded.
 - **Windows PowerShell** — **only required** if you use the Git-backed **configuration repository** (compilation). The compiler script (`Compile-Configurations.ps1`) imports the `PSDesiredStateConfiguration` module, which ships with **Windows PowerShell 5.1** and is also available in **PowerShell 7 (`pwsh`)** — **either works**. `pwsh` is the default (`configuration_powershell_executable`), but you can point it at `powershell.exe` if only Windows PowerShell 5.1 is installed. Must be installed on the server and reachable by the service account. The DSC resource modules referenced by your configurations must be installed for that PowerShell environment.
 - **Certificates:**
   - A **server certificate + private key** (PEM) for HTTPS, configured via `cert_file` / `key_file` (DSC and/or web UI). Use a certificate trusted by the clients.
@@ -18,24 +18,23 @@ The server is a single self-contained **Go** executable (no Go runtime required 
   - DSC pull server port (`8484` in the example configs).
   - Web UI / API port (`443` in the example configs).
   - Open these in the firewall. In HTTPS mode bind the ports to a trusted certificate.
-- **Service account** (when installing as a Windows service): a least-privilege account is recommended (see [Best practices](#windows-deployment-best-practices)). It needs **read** access to the executable, `config.json`, the certificates, and the `web/`, `templates/`, and `db/` (schema) directories; and **write** access to the **installation directory** (where the SQLite `dsc.db` file and the log files `dsc-pull-server.log` + `dsc-pull-server-*.log` are created) and the configuration-repository checkout directory (if used).
+- **Service account** (when installing as a Windows service): a least-privilege account is recommended (see [Best practices](#windows-deployment-best-practices)). It needs **read** access to the executable, `config.json`, the certificates, and the optional `ui_dir` overlay folder (if used); and **write** access to the **data directory** (where the SQLite `dsc.db` file and the log files `dsc-pull-server.log` + `dsc-pull-server-*.log` are created) and the configuration-repository checkout directory (if used). The web interface, templates and SQL schema are embedded in the binary, so no `web/`, `templates/` or `db/` folders are required.
 
 ## Steps
 
 1. **Download the latest release:**
    - Go to the [GitHub Releases page](https://github.com/openinfraops/powershell-dsc-pullserver/releases) and download the pre-built executable for your platform.
-   - Extract the archive. Make sure to keep the `web/`, `templates/`, and `db/` directories, which are required (the web interface, the HTML templates, and the SQL schema files) and are included in the release zip.
-   - Place the executable and all required directories in your desired location.
+   - **Release candidates** (`v2.0.0-rc1`, `v2.0.0-rc2`, …) are published as GitHub **pre-releases** (never the "latest" release) and are **not for production**. They carry the candidate version in the About page and metrics, and are intended for validation on a copy of a production database. Download the newest **stable** release for production.
+   - Extract the archive. The executable is **self-contained**: the web interface, HTML templates and SQL schema are embedded in the binary, so no extra folders are required. Only the executable and `config.json` are needed at run time.
+   - Place the executable and `config.json` in your desired location.
 
    **Expected directory structure:**
    ```
    go-dsc-pull/
    ├── DSC-Admin-Console.exe
-   ├── config.json
-   ├── web/
-   ├── templates/
-   ├── db/
+   └── config.json
    ```
+   (SQLite creates the database `dsc.db` next to the executable; an optional `ui_dir` overlay folder and the configuration-repository checkout are used only if you configure them.)
 
 2. **Configure the application:**
     - Edit `config.json` for database, SAML, and web UI settings.
@@ -59,7 +58,7 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 
 3. **Database setup:**
    - **SQLite:** nothing to do. The server creates the `dsc.db` file and the tables automatically on first start (`db.InitDB`).
-   - **MSSQL:** the **database** must exist on your SQL Server instance (`CREATE DATABASE DSCPullServer`). The **tables** are created automatically by the server on start; the [db/schema_mssql.sql](../db/schema_mssql.sql) script is provided as a reference and for pre-provisioning if you prefer to create the schema before first run.
+   - **MSSQL:** the **database** must exist on your SQL Server instance (`CREATE DATABASE DSCPullServer`). The **tables** are created automatically by the server on start via the migration runner; the [internal/store/migrations](../internal/store/migrations) files are provided as a reference (and for pre-provisioning if you prefer to create the schema before first run).
    - The server loads and initializes the schema automatically when the database is empty (check `dsc-pull-server.log` for confirmation). You do **not** need to run the schema script manually on a fresh install.
 
 4. **Create the initial administrator account:**
@@ -67,7 +66,7 @@ The server is a single self-contained **Go** executable (no Go runtime required 
      ```sh
      ./DSC-Admin-Console.exe init-bootstrap-admin
      ```
-   - The command reads `config.json`, initializes the database schema if needed (requires the `db/` directory next to the executable), creates the `admin@localhost` account (role `admin`) **only if no user exists**, and prints a **single-use 30-character random password** on the console.
+   - The command reads `config.json`, initializes the database schema if needed (the schema is embedded, so no `db/` directory is required next to the executable), creates the `admin@localhost` account (role `admin`) **only if no user exists**, and prints a **single-use 30-character random password** on the console.
    - Store this password securely and change it after the first login. Re-running the command **refuses to overwrite** an existing account.
 
 > **Configuration file location.** `config.json` is resolved **next to the executable**, so it is found regardless of the process working directory (the Windows SCM starts the service in `System32`). Override the location with the `--config <path>` flag or the `DSC_CONFIG` environment variable:
@@ -123,23 +122,73 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 - Review `config.json` for correct paths and settings.
 
 ## Upgrade/Migration
-- Backup your database before upgrading.
-- Run migration scripts if schema changes are present.
-- Restart the server after upgrade.
+
+- **Minimum supported source version:** you can upgrade to 2.0.0 from **v1.16.0** or later. To upgrade from an older version, first upgrade to the most recent v1.16.x release, then to 2.0.0. `migrate` (and the server at start-up) refuses a database whose recorded schema version is older than v1.16.0 with an explicit message, leaving it untouched. See the [2.0.0 release note](releases/release_v2.0.0.md) for the supported versions matrix.
+- **Backup** your database (and the configuration-repository checkout if used) before upgrading.
+- **Apply the migration:** replace the executable, then run the `migrate` subcommand (or simply start the server, which applies any pending migration on start):
+  ```sh
+  .\DSC-Admin-Console.exe migrate
+  ```
+  The migration is idempotent (a second run is a no-op) and records the applied versions in `schema_migrations`.
+- **Restart the server** after upgrade and confirm the schema initialisation in `dsc-pull-server.log`.
+
+### Upgrade by a DBA
+
+If the application account cannot be granted DDL rights (a common policy when a
+DBA owns the schema), you do not need to hand-play migration `0002` and risk
+skipping the Go-side data checks. Two read-only subcommands of `migrate` let a DBA
+validate and apply the upgrade by hand, while the server stays the single source
+of truth for the schema:
+
+> **Use a read-only account for `--check` and `--out`.** Neither subcommand ever
+> writes to the database. On SQLite the file is opened in strict read-only mode
+> (`mode=ro`); on SQL Server the driver has no true read-only connection mode, so
+> the same guarantee is enforced by the command itself (it issues only `SELECT`s
+> and writes the script to a file, never to the database). Grant the DBA the
+> narrowest login that can read the schema and the relevant data — the read-only
+> behaviour is not enforced by the SQL Server login.
+
+1. **Back up** the database (and the configuration-repository checkout if used).
+2. **Check readiness** — read-only, prints a report and exits non-zero when a
+   blocker is present (for example `agent_id` values that differ only by case, or
+   a source version older than the minimum supported version):
+   ```sh
+   .\DSC-Admin-Console.exe migrate --check
+   ```
+3. **Generate the script** — connects read-only and writes a single SQL file with
+   the pending migrations in order, their exact checksums (the SHA-256 the runner
+   computes) and the `schema_migrations` bookkeeping rows, so the server
+   recognises the database as migrated on the next start. It **refuses** to write
+   the file when the data would block the migration (`agent_id` values colliding
+   by case, or not yet canonical) and tells you what to run first:
+   ```sh
+   .\DSC-Admin-Console.exe migrate --out upgrade.sql
+   ```
+4. **Review the file.** The header states the source and target version, the
+   engine (SQLite or SQL Server), the generation date and the SHA-256 of the body.
+   The body is deterministic: the same database state and the same binary produce
+   a byte-identical file, so it can be reviewed and versioned.
+5. **Apply it** with the engine's client, as the DBA:
+   - SQL Server: `sqlcmd -S <server> -d <database> -i upgrade.sql -b` (the `-b`
+     switch halts on the first error);
+   - SQLite: `sqlite3 dsc.db < upgrade.sql` (use `.bail on` so a pre-check
+     failure stops the script).
+6. **Start the server.** It reads `schema_migrations`, sees the migrations as
+   already applied and does not re-run them.
 
 ## Windows Deployment Best Practices
 
 - **Run as a least-privilege service account**, not `LocalSystem`. Grant only the permissions the server needs:
-  - read: the executable, `config.json`, the TLS certificate/key, the SAML SP key/cert, and the `web/`, `templates/`, and `db/` (schema) directories;
+  - read: the executable, `config.json`, the TLS certificate/key, the SAML SP key/cert, and the optional `ui_dir` overlay folder (if used);
   - write: a **separate data directory** (for the SQLite `dsc.db` file and the log files `dsc-pull-server.log` + `dsc-pull-server-*.log`) and the configuration-repository checkout directory (if used). **Do not grant the service account write access to the installation (code) tree**: it contains the service binary and the uninstall script, and a writable tree would let a low-privilege principal replace them for later privileged execution.
   - If the account does not have rights to `C:\Windows\System32\...` etc., that is expected — do not widen permissions.
-- **Protect the installation tree.** The install/update scripts now restrict the installation directory so only **Administrators** and **SYSTEM** can modify it (inheritance disabled, owner = Administrators). Keep the executable, `web/`, `templates/`, `db/` and the uninstall script under this protected tree; never place the writable data directory (DB, logs) inside it. Use the default protected `Program Files` path, or verify that a custom install path is not writable by a standard user.
+- **Protect the installation tree.** The install/update scripts now restrict the installation directory so only **Administrators** and **SYSTEM** can modify it (inheritance disabled, owner = Administrators). Keep the executable and the uninstall script under this protected tree; never place the writable data directory (DB, logs) inside it. Use the default protected `Program Files` path, or verify that a custom install path is not writable by a standard user.
 - **Restrict file permissions.** Set `config.json` to `0600` (it holds secrets and the DB password). Protect the TLS private key and the SAML SP key the same way. The server writes `config.json` with `0600` when it persists settings.
 - **Use a properly formed HTTPS certificate.** The certificate hostname/SAN must match the hostname or IP the clients use. For the DSC endpoint the certificate is presented to the node LCM; for the web UI it is presented to browsers. The server warns at startup when HTTPS is disabled, and **refuses to start** (fail-closed) if `enable_client_cert_validation` is enabled while the DSC endpoint is served over plain HTTP (see [DSC security](dscpull/security.md)).
 - **Open only the needed ports** in the firewall (DSC `8484`, web UI `443`). Do not expose plain HTTP to the network.
 - **Enable log rotation** (`enable_log_rotation: true`) and monitor the size of the log files (`dsc-pull-server.log` and the per-category `dsc-pull-server-*.log`) and their rotated backups. To keep only the combined log, set `dsc_pullserver.disable_category_logs: true`.
 - **Graceful shutdown.** Stopping the Windows service lets in-flight requests finish and the scheduler tasks stop cleanly (the service uses a cancellable context): prefer `sc.exe stop DSC-Console` over killing the process. Avoid `taskkill /F`, which tears down requests mid-flight. On **non-Windows** (Docker, systemd), send **`SIGTERM`** or **`SIGINT`** so the process shuts down gracefully (it drains in-flight requests within the 10 s shutdown window) instead of `SIGKILL`.
-- **Upgrade procedure.** Back up the database and `config.json` first. Apply the relevant `db/migration_*.sql` script, replace the executable, then restart the service. Verify schema initialisation in `dsc-pull-server.log`.
+- **Upgrade procedure.** Back up the database and `config.json` first. Replace the executable, then run `.\DSC-Admin-Console.exe migrate` (or simply start the server, which applies any pending migration on start), then restart the service. Verify `schema_migrations` and the schema-initialisation lines in `dsc-pull-server.log`.
 - **Upgrading an existing deployment with a configuration-repository credential.** The Git password/token previously stored in **plaintext** in the database is now **encrypted at rest**. On first start after this upgrade, the server **migrates the existing credential to ciphertext** automatically — **provided `dsc_pullserver.credential_encryption_key` is set**. If that key is missing while a repository credential exists, the server **refuses to start**: run `.\scripts\Generate-CredentialEncryptionKey.ps1` to add the key, then start. (If you do not use the configuration repository, no key is required.)
 - **Back up the database** (and the configuration-repository checkout if used) before any upgrade or maintenance.
 

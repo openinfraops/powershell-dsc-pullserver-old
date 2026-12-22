@@ -67,9 +67,9 @@ Add a `syslog` section to `config.json`:
 
 ## Level mapping
 
-The application embeds the level as a prefix of each log message (`INFO`,
-`ERROR`, `WARN`, `ALERT`, or `[ERROR] …`). It is mapped to an RFC 5424
-severity:
+Every application log record carries an explicit level (from `log/slog`,
+OPT4/F25); the human-readable text format also prefixes it (`DEBUG`, `INFO`,
+`WARN`, `ERROR`). The level is mapped to an RFC 5424 severity:
 
 | Application level | Syslog severity | PRI suffix |
 |-------------------|-----------------|------------|

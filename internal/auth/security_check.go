@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // minimumSecretLen is the recommended minimum length (in characters) for a
@@ -30,7 +30,7 @@ var knownWeakSecrets = map[string]bool{
 // startup warnings for secrets that are missing or too weak to be used safely.
 // It is intended to be emitted once at boot, next to the existing empty-value
 // checks.
-func SecurityWarnings(appCfg *schema.AppConfig) []string {
+func SecurityWarnings(appCfg *config.AppConfig) []string {
 	if appCfg == nil {
 		return nil
 	}
@@ -56,7 +56,7 @@ func SecurityWarnings(appCfg *schema.AppConfig) []string {
 // (fail-closed). Unlike SecurityWarnings, these are hard failures: emitting a
 // warning and continuing would let an operator believe a protection is active
 // when it is not (fail-open).
-func FatalSecurityErrors(appCfg *schema.AppConfig) []string {
+func FatalSecurityErrors(appCfg *config.AppConfig) []string {
 	if appCfg == nil {
 		return nil
 	}
@@ -92,7 +92,7 @@ func FatalSecurityErrors(appCfg *schema.AppConfig) []string {
 // reported here: it is handled at the point of use (the JWT middleware and the
 // login flow refuse to sign/verify without a secret), so it is not a forgery
 // vector.
-func jwtSecretFatalError(appCfg *schema.AppConfig) string {
+func jwtSecretFatalError(appCfg *config.AppConfig) string {
 	v := strings.TrimSpace(ResolveJWTSecret(appCfg))
 	if v == "" {
 		return ""

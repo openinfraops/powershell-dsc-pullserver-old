@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
 // These tests cover the fail-closed JWT secret check (guessable shared secret =>
@@ -27,7 +27,7 @@ func TestFatalSecurityErrorsEmptyJWTSecretAllowed(t *testing.T) {
 	// refuse to sign or verify), so it is not a forgery vector and must not be
 	// fatal.
 	os.Unsetenv("JWT_SECRET")
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	if errs := FatalSecurityErrors(cfg); fatalErrorsContainJWT(t, errs) {
 		t.Fatalf("empty JWT secret must not be fatal, got %v", errs)
 	}
@@ -35,7 +35,7 @@ func TestFatalSecurityErrorsEmptyJWTSecretAllowed(t *testing.T) {
 
 func TestFatalSecurityErrorsShortJWTSecretFails(t *testing.T) {
 	os.Unsetenv("JWT_SECRET")
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "abc"
 	errs := FatalSecurityErrors(cfg)
 	if len(errs) == 0 || !fatalErrorsContainJWT(t, errs) {
@@ -48,7 +48,7 @@ func TestFatalSecurityErrorsShortJWTSecretFails(t *testing.T) {
 
 func TestFatalSecurityErrorsPlaceholderJWTSecretFails(t *testing.T) {
 	os.Unsetenv("JWT_SECRET")
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "example-shared-secret"
 	if errs := FatalSecurityErrors(cfg); !fatalErrorsContainJWT(t, errs) {
 		t.Fatalf("expected a JWT fatal error for a placeholder secret, got %v", errs)
@@ -57,7 +57,7 @@ func TestFatalSecurityErrorsPlaceholderJWTSecretFails(t *testing.T) {
 
 func TestFatalSecurityErrorsLowDiversityJWTSecretFails(t *testing.T) {
 	os.Unsetenv("JWT_SECRET")
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	if errs := FatalSecurityErrors(cfg); !fatalErrorsContainJWT(t, errs) {
 		t.Fatalf("expected a JWT fatal error for a low-diversity secret, got %v", errs)
@@ -66,7 +66,7 @@ func TestFatalSecurityErrorsLowDiversityJWTSecretFails(t *testing.T) {
 
 func TestFatalSecurityErrorsStrongJWTSecretAllowed(t *testing.T) {
 	os.Unsetenv("JWT_SECRET")
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "pQw8vZ3rT6sJkL2xQ9eBfG7hN1uVtX4yC5zR8aW0sD3mPqE6bH0jKfL9nS2tU7vY1"
 	if errs := FatalSecurityErrors(cfg); fatalErrorsContainJWT(t, errs) {
 		t.Fatalf("a strong JWT secret must not be fatal, got %v", errs)
@@ -76,7 +76,7 @@ func TestFatalSecurityErrorsStrongJWTSecretAllowed(t *testing.T) {
 func TestFatalSecurityErrorsJWTSecretOverrideValidated(t *testing.T) {
 	// A weak config secret is overridden by a strong JWT_SECRET env value: the
 	// effective key is strong, so it must not be fatal.
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "example-shared-secret" // weak config
 	t.Setenv("JWT_SECRET", "pQw8vZ3rT6sJkL2xQ9eBfG7hN1uVtX4yC5zR8aW0sD3mPqE6bH0jKfL9nS2tU7vY1")
 	if errs := FatalSecurityErrors(cfg); fatalErrorsContainJWT(t, errs) {
@@ -86,7 +86,7 @@ func TestFatalSecurityErrorsJWTSecretOverrideValidated(t *testing.T) {
 
 func TestFatalSecurityErrorsWeakJWTSecretOverrideFails(t *testing.T) {
 	// A weak JWT_SECRET override is the effective key and must fail closed.
-	cfg := &schema.AppConfig{}
+	cfg := &config.AppConfig{}
 	cfg.WebUI.SharedAccessSecret = "pQw8vZ3rT6sJkL2xQ9eBfG7hN1uVtX4yC5zR8aW0sD3mPqE6bH0jKfL9nS2tU7vY1" // strong config
 	t.Setenv("JWT_SECRET", "changeme")
 	if errs := FatalSecurityErrors(cfg); !fatalErrorsContainJWT(t, errs) {

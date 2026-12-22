@@ -3,10 +3,9 @@ package service
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
 // ScheduledTask describes one recurring background task. Run performs a single
@@ -53,7 +52,7 @@ func StartScheduledTasks(ctx context.Context, dbConn *sql.DB, driver string, rec
 	for i := range tasks {
 		t := &tasks[i]
 		if err := recorder.UpsertTask(t.Key, t.DisplayName, firstRunTime(*t)); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to register scheduler task %q: %v", t.Key, err))
+			logs.Warnf("[SCHEDULER] Failed to register scheduler task %q: %v", t.Key, err)
 		}
 		if !t.Enabled {
 			continue
@@ -75,7 +74,7 @@ func runScheduledTaskLoop(ctx context.Context, dbConn *sql.DB, driver string, re
 			nextRunAt = &n
 		}
 		if err := recorder.BeginRun(t.Key, t.DisplayName, "automatic", startedAt, nextRunAt); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to record the start of task %q: %v", t.Key, err))
+			logs.Warnf("[SCHEDULER] Failed to record the start of task %q: %v", t.Key, err)
 		}
 
 		message, runErr := t.Run(dbConn, driver)
@@ -89,7 +88,7 @@ func runScheduledTaskLoop(ctx context.Context, dbConn *sql.DB, driver string, re
 			status = "error"
 		}
 		if err := recorder.CompleteRun(t.Key, status, message, time.Now().UTC(), &next); err != nil {
-			logs.WriteLogFile(fmt.Sprintf("WARN [SCHEDULER] Failed to record the completion of task %q: %v", t.Key, err))
+			logs.Warnf("[SCHEDULER] Failed to record the completion of task %q: %v", t.Key, err)
 		}
 	}
 

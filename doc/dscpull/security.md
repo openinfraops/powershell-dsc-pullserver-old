@@ -55,9 +55,9 @@ At registration the node sends `RegistrationInformation.CertificateInformation` 
 
 There are **two** ways to renew a node certificate, both supported:
 
-1. **Server-initiated rotation (recommended, MS-DSCPM `CertificateRotation`)**. When the DB setting `certificate_rotation_enabled` is `true`, the server adds the `DSC-certificateRotation: True` response header to node-scoped pull responses (`GetDscAction`, `ConfigurationContent`, `SendReport`) when the node's certificate is inside the configured renewal window (`certificate_renewal_days` days before `certificate_notafter`, or already expired). The LCM then sends `POST /PSDSCPullServer.svc/Nodes(AgentId='…')/CertificateRotation` with its **new** `CertificateInformation` **wrapped in `RotationInformation`** (`RotationInformation.CertificateInformation`, the spec « RotateCertificate request » envelope); the server stores it and answers **HTTP 201**, clearing `force_cert_rotation`. `state`, `registered_at`, `last_communication`, `has_error_last_report` and `needs_recompile` are preserved.
+1. **Server-initiated rotation (recommended, MS-DSCPM `CertificateRotation`)**. When the DB setting `certificate_rotation_enabled` is `true`, the server adds the `DSC-certificateRotation: True` response header to node-scoped pull responses (`GetDscAction`, `ConfigurationContent`, `SendReport`) when the node's certificate is inside the configured renewal window (`certificate_renewal_days` days before `certificate_notafter`, or already expired). The LCM then sends `POST /PSDSCPullServer.svc/Nodes(AgentId='…')/CertificateRotation` with its **new** `CertificateInformation` **wrapped in `RotationInformation`** (`RotationInformation.CertificateInformation`, the spec « RotateCertificate request » envelope); the server stores it and answers **HTTP 201**, clearing `force_cert_rotation`. `state`, `registered_at`, `last_communication` and `has_error_last_report` are preserved; `needs_recompile` is preserved when the certificate is unchanged, and set to `1` when the thumbprint is actually **replaced** (the MOF is encrypted with the node's certificate, so it must be recompiled with the new one).
 
-2. **Client-driven re-registration (classic)**. The node re-registers on the same endpoint (`PUT`/`POST /PSDSCPullServer.svc/{node}`) with the same registration key. The server refreshes the stored certificate fields; the new thumbprint becomes the one checked by the middleware. `state`, `last_communication`, `has_error_last_report`, `needs_recompile` and `registered_at` are preserved. This works on both SQLite and MSSQL.
+2. **Client-driven re-registration (classic)**. The node re-registers on the same endpoint (`PUT`/`POST /PSDSCPullServer.svc/{node}`) with the same registration key. The server refreshes the stored certificate fields; the new thumbprint becomes the one checked by the middleware. `state`, `last_communication`, `has_error_last_report` and `registered_at` are preserved; `needs_recompile` is preserved when the certificate is unchanged, and set to `1` when the thumbprint is actually **replaced**. This works on both SQLite and MSSQL.
 
 > **Windows LCM caveat (important).** On Windows, `CertificateRotation` is **not** supported on older releases (Product Behavior `<17>`: Windows 7 / Server 2008 R2 / 2012 / 8.1 / 2012 R2 / Windows 10). Where it **is** supported, the LCM still does **not** mint a fresh certificate by itself — it publishes the certificate it already has, so `CertificateRotation` mainly **syncs the node's current thumbprint to the server**. A real rollover is driven by the certificate lifecycle on the node (auto-enrolment / GPO / manual install) and is completed on the server by **re-registration** (`Set-DscLocalConfigurationManager -Path <LCMConfig>`). Treat `CertificateRotation` as "sync the thumbprint", not as a self-service renewal.
 
@@ -70,7 +70,7 @@ The MS-DSCPM protocol has **no protocol-level timer** that forces a renewal: `DS
 | `certificate_rotation_enabled` | `0` (off) | Enables emitting `DSC-certificateRotation: True` to nodes whose certificate is inside the renewal window. **Opt-in**; when off the server behaves as before (classic re-registration only). |
 | `certificate_renewal_days` | `30` | Renewal window: number of days before `certificate_notafter` at which the server starts asking the node to rotate. A **zero/negative** value disables the time-based trigger even if the feature is enabled. |
 
-The renewal is therefore **"when the node's certificate expires within N days"**, evaluated from the stored `agents.certificate_notafter` (sent by the node at registration or during a previous rotation). The window is **adjustable at runtime** through the admin API (`GET`/`PUT /api/v1/dsc/settings`, admin-only) and is stored in the `dsc_settings` table — not in `config.json`. Use the `db/migration_v1.6.7.sql` script (MSSQL) or the schema files to create the table on existing databases.
+The renewal is therefore **"when the node's certificate expires within N days"**, evaluated from the stored `agents.certificate_notafter` (sent by the node at registration or during a previous rotation). The window is **adjustable at runtime** through the admin API (`GET`/`PUT /api/v1/dsc/settings`, admin-only) and is stored in the `dsc_settings` table — not in `config.json`. The `dsc_settings` table is created (with its columns) by the `0001_initial` migration, applied automatically at startup.
 
 **Admin-forced renewal (ASAP).** An administrator can request that a **specific** node rotate its certificate on its **next** cycle, regardless of the renewal window and even when `certificate_rotation_enabled` is off. This sets `agents.force_cert_rotation` to `1`; `maybeSetCertificateRotationHeader` then emits `DSC-certificateRotation: True` unconditionally on that node's next pull. The flag is cleared automatically once the rotation succeeds (the `CertificateRotation` handler) or on re-registration. The admin API is `POST` / `DELETE /api/v1/agents/{id}/rotate-certificate` (admin-only), and the corresponding button is on the node detail page.
 
@@ -136,7 +136,7 @@ The modes below describe the behaviour at re-registration of a **persistent** no
 
 | Mode | Default | Behaviour at re-registration of a persistent node |
 |---|---|---|
-| `deny` | ✅ | **Reject** with HTTP `403` — **unless** the re-registration keeps the **same certificate thumbprint** (same identity). That is not an identity change, so it is **accepted** (audited with `outcome=deny_same_cert`). Any attempt with a **different** thumbprint is rejected (the takeover case). |
+| `deny` | ✅ | **Reject** with HTTP `403` — **unless** the re-registration keeps the **same certificate thumbprint** (same identity). That is not an identity change, so it is **accepted** (audited with `outcome=allowed_same_identity`). Any attempt with a **different** thumbprint is rejected (the takeover case). |
 | `approval` | | **Accept** the re-registration but set the node to `pending_reregistration`. Its configuration is **not served** (the pull returns `404`) until an admin approves. |
 | `proof` | | **Accept** only if the incoming certificate **thumbprint equals the stored one** (i.e. the node proves it still holds the same key). Any other thumbprint is rejected (`403`). |
 | `window` | | **Accept** only if the admin has opened a re-registration window for the node (`agents.reregistration_window_until`, set via the admin API) and it has **not yet elapsed**. Otherwise reject (`403`). |
@@ -144,7 +144,7 @@ The modes below describe the behaviour at re-registration of a **persistent** no
 
 > An **unknown or empty** `reregistration_mode` is treated as `deny` (fail-closed), so a database created before #87 keeps the safest behaviour. The same fail-closed rule applies to `ephemeral_reregistration_mode`.
 
-> **Double registration with a report server.** A node whose LCM has both a `ConfigurationRepositoryWeb` and a `ReportServerWeb` pointing at the same pull server registers **twice** (`ConfigurationManager == reportserver`): once for the configuration repository and once for the report server. Both carry the same `agent_id` and the same certificate, so the second one is a **same-identity** re-registration, not an identity change. In `deny` mode this is what the `deny_same_cert` branch accepts (same certificate thumbprint). Note: the two registrations are **not** distinguishable via `RegistrationMessageType` or the source IP (verified by a protocol trace — a real double registration carries the same `RegistrationMessageType` and the same IP), so the **only reliable identity signal is the certificate thumbprint**. `deny` therefore accepts **any** same-thumbprint re-registration (this also covers an LCM restart with an unchanged certificate); a re-registration presenting a **different** thumbprint is the takeover case and is rejected. See [Registration protocol & double registration](protocol-registration.md) for the protocol evidence.
+> **Double registration with a report server.** A node whose LCM has both a `ConfigurationRepositoryWeb` and a `ReportServerWeb` pointing at the same pull server registers **twice** (`ConfigurationManager == reportserver`): once for the configuration repository and once for the report server. Both carry the same `agent_id` and the same certificate, so the second one is a **same-identity** re-registration, not an identity change. In `deny` mode this is what the `allowed_same_identity` branch accepts (same certificate thumbprint). Note: the two registrations are **not** distinguishable via `RegistrationMessageType` or the source IP (verified by a protocol trace — a real double registration carries the same `RegistrationMessageType` and the same IP), so the **only reliable identity signal is the certificate thumbprint**. `deny` therefore accepts **any** same-thumbprint re-registration (this also covers an LCM restart with an unchanged certificate); a re-registration presenting a **different** thumbprint is the takeover case and is rejected. See [Registration protocol & double registration](protocol-registration.md) for the protocol evidence.
 
 ### Ephemeral (non-persistent) nodes
 
@@ -190,7 +190,7 @@ The server **never creates a default admin account** (the old `admin@localhost /
 DSC-Admin-Console.exe init-bootstrap-admin
 ```
 
-- Reads `config.json`, initializes the DB schema if needed (requires the `db/` directory next to the executable).
+- Reads `config.json` and initializes or migrates the database schema if needed. The schema is embedded in the executable; no `db/` directory is required.
 - Creates `admin@localhost` (role `admin`, source `local`) **only if no user exists**.
 - Generates a **cryptographically secure 30-character password** and prints it **once**.
 - **Refuses** to run if any user already exists (no account overwrite).
@@ -271,7 +271,7 @@ form-action 'self';
 object-src 'none'
 ```
 
-> **`style-src 'unsafe-inline'` caveat.** `script-src` is `'self'` only: the front-end has no inline `<script>` blocks or inline `onclick`/`javascript:` handlers (a few templates used to carry them; they were moved to external `web/*.js` files). `style-src` keeps `'unsafe-inline'` because the templates and JavaScript set inline `style` attributes — removing it would require refactoring those inline styles, a separate follow-up. The policy still restricts `object-src`, `base-uri`, `form-action`, `connect-src`, `frame-ancestors`, and enforces `'self'` as the default.
+> **`style-src 'unsafe-inline'` caveat.** `script-src` is `'self'` only: the front-end has no inline `<script>` blocks or inline `onclick`/`javascript:` handlers (a few templates used to carry them; they were moved to external JavaScript files embedded in the binary (`internal/assets/web/*.js`)). `style-src` keeps `'unsafe-inline'` because the templates and JavaScript set inline `style` attributes — removing it would require refactoring those inline styles, a separate follow-up. The policy still restricts `object-src`, `base-uri`, `form-action`, `connect-src`, `frame-ancestors`, and enforces `'self'` as the default.
 
 ### HSTS and load balancers
 
@@ -316,6 +316,36 @@ If a node is compromised (its certificate private key is stolen), the attacker c
 - read any current/future secrets encrypted to the node's public key.
 
 The compromise is **contained to that node**: the per-node thumbprint binding prevents impersonating **another** node, and the configuration-to-node linkage prevents pulling an arbitrary MOF **by name**. Compromising one node does **not** expose other nodes' configurations or secrets.
+
+### Deployment-ring membership: the node name is not a security boundary (R3)
+
+A deployment ring is a **serving** boundary, not an identity boundary. Because a node **declares its own `node_name`** at registration, a membership rule that matched on the name **alone** would let a node place itself in whatever ring it chose (e.g. skip a canary and jump straight to wide/prod). The server therefore:
+
+- **Rejects name-only rules** (`match_on=name`). A rule must match on a `tag` (`match_on=tag`) or on a tag **and** a name regex (`match_on=both`). The node **cannot self-tag** — tags are set only by an admin, via pre-enrollment, or by token/policy rules — so the tag is the trustable part of the rule. A name regex may only ever **narrow** a tag-based rule, never allocate membership on its own. Legacy `name` rules are migrated to `both` (the regex is kept) but are **inert** until an admin adds a matching tag, so they grant nothing.
+- **Quarantines untagged nodes** (`agents.quarantined`): a freshly-enrolled node has no tag, so it is placed in the built-in **Quarantine** ring at registration and is **never served** a configuration (the pull answers `OK` with no MOF). It leaves quarantine only when an admin adds a tag that matches a rule, or **forces** it into a ring — and a force requires a non-empty justification (`agent_group_assignments.reason`), which is audited. The rollout master switch does **not** bypass quarantine: quarantine is a membership/serving policy, not a rollout-gate policy. **The "never served" guarantee is enforced on every content endpoint**, not only `GetDscAction`: `ConfigurationContent` rejects a quarantined node with `403`, and also rejects a node whose deployment ring's rollout gate is closed (a gated/frozen/paused ring cannot be bypassed by fetching the MOF URL directly).
+- Keeps the built-in **Orphaned** ring (id `0`) for a node that **is** tagged but matches no rule: it is served **last**, after every real gated ring.
+
+Residual (intentional) risk: an admin who tags a node is explicitly making a membership decision; a compromised (or malicious) node **cannot** change its own ring because it cannot set its own tags and cannot satisfy a name-only rule.
+
+**Known limitation (R16, point 3) — pre-enrollment and identity merge keep tags.** A node that was **pre-enrolled by name** (`POST /api/v1/agents/preenroll`, which can supply tags) or that **merges** an ephemeral identity into a persistent one is **not** re-quarantined at registration: `register.go` skips quarantine when `!isNewNode` (pre-enrolled) or when an identity merge occurred, so the existing tags (and therefore the deployment-ring membership) are **kept**. Consequently an operator's **registration key** combined with a **pre-enrolled `node_name`** is enough to register a node that **inherits the pre-enrolled tags and ring** — this is a node-identity/ownership gap, not a privilege escalation (the node is limited to the ring it was pre-staged into). It is tracked as a known limitation; a per-node enrollment key (planned for a future release) removes this shortcut. Until then, treat pre-enrollment as an admin-staged identity: only pre-enroll names you expect to register, and limit the registration key's blast radius.
+
+**Two distinct notions: release order vs matching priority.** Do not confuse them.
+*Release order* is the dependency graph — it decides **when** a ring opens (see
+[Progressive rollout](../APIv1.md#progressive-rollout)): a ring is released
+only once each ring it depends on has both validated and opened. *Matching
+priority* is different — it decides **which** ring a node lands in when several
+rules match: the rule with the lowest `position`, then the lowest rule `priority`,
+then the lowest rule `id` (in `ruleMatchingGroup`). A node belongs to exactly one
+effective ring. `GET /api/v1/groups/overlaps` (admin) lists rings whose matching
+priority can overlap, flagging a ring whose winner is upstream of another matched
+ring (`group_overlap.high`).
+
+**The observation window is resolved by the rollout monitor.** `observation_minutes`
+is checked by the `rollout_monitor` scheduler task, which runs on the scheduler
+interval (default ~1 minute), not synchronously on every pull. A ring stays
+closed until it has been observed (validated at `promotion_percent`) for at least
+its configured window; a forced-open gate (version-scoped) short-circuits the
+window.
 
 ### `bypass_ca_validation: true`
 
@@ -381,6 +411,6 @@ Convert-DSCPassword -Value 'Secret123' -PublicKeyPath '.\dsc-secret-encryption.c
 
 ### Monitoring endpoints
 
-The web/API server exposes `GET /health` (unauthenticated) and `GET /metrics` (Prometheus text). The `/health` endpoint is intentionally public so load balancers and health checks can probe the process; it exposes **no node names or secrets** (only `status`, `version`, DB reachability and worker liveness). `/metrics` is **not exposed unless** `web_ui.metrics_token` is set — with an empty token it returns `404`; with a token it requires `Authorization: Bearer <token>` or `?token=<token>` (else `401`). The metrics stream also never exposes node names or secrets. When exposing `/metrics` to a scraper over an untrusted network, always serve it over HTTPS and use a strong, random `metrics_token`.
+The web/API server exposes `GET /health` (unauthenticated) and `GET /metrics` (Prometheus text). The `/health` endpoint is intentionally public so load balancers and health checks can probe the process; it exposes **no node names or secrets** (only `status`, `version`, DB reachability and worker liveness). `/metrics` is **not exposed unless** `web_ui.metrics_token` is set — with an empty token it returns `404`; with a token it requires `Authorization: Bearer <token>` (else `401`); the `?token=<token>` query form is not accepted because it leaks the credential into access and proxy logs. The metrics stream also never exposes node names or secrets. When exposing `/metrics` to a scraper over an untrusted network, always serve it over HTTPS and use a strong, random `metrics_token`.
 
 > **401/403 counters.** The `dsc_http_responses_total{code="401"}` / `403` gauges count authentication/authorization failures across both the web and DSC servers. A sudden spike on a previously clean endpoint is a useful brute-force / misconfiguration signal. Note that `/metrics` itself counts its own failed token attempts in the `401` gauge, which is intended.

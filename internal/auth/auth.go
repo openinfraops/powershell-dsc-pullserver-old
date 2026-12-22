@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
-	"github.com/golang-jwt/jwt/v5"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/db"
 	"net/http"
 	"strings"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
 // JWT Bearer verification middleware
@@ -30,7 +31,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 			}
 
 			if tokenStr != "" {
-				appCfg, err := internal.LoadAppConfig("config.json")
+				appCfg, err := config.LoadAppConfig("config.json")
 				if err != nil {
 					http.Error(w, "Server configuration error: unable to load config", http.StatusInternalServerError)
 					return
@@ -59,7 +60,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 							// Reject a deactivated user: disabling an account must
 							// revoke access granted by an already-issued JWT rather
 							// than let it stay valid until expiry (GHSA-5x62).
-							if !db.IsUserActive(dbConn, sub) {
+							if !store.IsUserActive(dbConn, sub) {
 								http.Error(w, "User not found or inactive", http.StatusUnauthorized)
 								return
 							}
@@ -88,7 +89,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 			// If it is not Bearer, try the API token
 			if strings.HasPrefix(auth, "Token ") {
 				tokenStr := strings.TrimPrefix(auth, "Token ")
-				userId, apiErr := db.CheckAPIToken(dbConn, tokenStr)
+				userId, apiErr := store.CheckAPIToken(dbConn, tokenStr)
 				if apiErr == nil && userId > 0 {
 					// Verify that the user exists and is active
 					var isActiveBool bool
@@ -98,7 +99,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 						return
 					}
 					// Keep last login date fresh for API-token based sessions.
-					_ = db.TouchLastLogon(dbConn, userId)
+					_ = store.TouchLastLogon(dbConn, userId)
 					ctx := context.WithValue(r.Context(), "userId", userId)
 					r = r.WithContext(ctx)
 					next.ServeHTTP(w, r)

@@ -9,6 +9,7 @@ This section details the operation, installation, and security of the DSC Pull S
 - [Configuration repository (Git) & Scheduler](configuration-repo.md)
 - [Node Registration](registration.md)
 - [Configuration drift detection & event retention](drift.md)
+- [Progressive rollout (deployment rings, gates, quarantine)](rollout.md)
 - [Security](security.md)
 - [Registration protocol & double registration](protocol-registration.md)
 - [MS-DSCPM protocol implementation state](protocol-implementation.md)

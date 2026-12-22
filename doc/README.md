@@ -27,7 +27,8 @@ The documentation is organized into three layers:
 
 ## Protocol reference (spec)
 
-- [MS-DSCPM] Desired State Configuration Pull Model Protocol: [`[MS-DSCPM].pdf`](%5BMS-DSCPM%5D.pdf) (reference specification, v20240423).
+- [MS-DSCPM] Desired State Configuration Pull Model Protocol: [official specification, rev. 10.0](https://learn.microsoft.com/openspecs/windows_protocols/ms-dscpm/) (v20240423; published by Microsoft, not bundled).
+- [Per-operation reference & interoperability notes](dsc-protocol-spec/README.md) — a one-file-per-operation mapping of the MS-DSCPM operations, with the server's implementation status.
 
 ## Tested platforms & support lifecycle
 
@@ -46,30 +47,34 @@ Dates per the Microsoft lifecycle pages for [Windows Server 2019](https://learn.
 
 > New release notes must follow the [release-notes template](release-notes-template.md), which includes a mandatory **`API changes`** section.
 
-- [v1.16.0](release_v1.16.0.md)
-- [v1.15.1](release_v1.15.1.md)
-- [v1.15.0](release_v1.15.0.md)
-- [v1.14.2](release_v1.14.2.md)
-- [v1.14.1](release_v1.14.1.md)
-- [v1.14.0](release_v1.14.0.md)
-- [v1.13.2](release_v1.13.2.md)
-- [v1.13.0](release_v1.13.0.md)
-- [v1.12.0](release_v1.12.0.md)
-- [v1.11.0](release_v1.11.0.md)
-- [v1.10.0](release_v1.10.0.md)
-- [v1.9.3](release_v1.9.3.md)
-- [v1.9.2](release_v1.9.2.md)
-- [v1.9.1](release_v1.9.1.md)
-- [v1.9.0](release_v1.9.0.md)
-- [v1.8.3](release_v1.8.3.md)
-- [v1.8.2](release_v1.8.2.md)
-- [v1.8.1](release_v1.8.1.md)
-- [v1.8.0](release_v1.8.0.md)
-- [v1.7.2](release_v1.7.2.md)
-- [v1.7.0](release_v1.7.0.md)
-- [v1.6.7](release_v1.6.7.md)
-- [v1.6.6](release_v1.6.6.md)
-- [v1.2.10](release_v1.2.10.md)
-- [v1.2.9](release_v1.2.9.md)
-- [v1.1.4](release_v1.1.4.md)
-- [v1.1.3p2](release_v1.1.3p2.md)
+The process for cutting a release (including the release-candidate procedure and
+the upgrade matrix) is documented in [Releasing](RELEASING.md).
+
+- [v2.0.0](releases/release_v2.0.0.md)
+- [v1.16.0](releases/release_v1.16.0.md)
+- [v1.15.1](releases/release_v1.15.1.md)
+- [v1.15.0](releases/release_v1.15.0.md)
+- [v1.14.2](releases/release_v1.14.2.md)
+- [v1.14.1](releases/release_v1.14.1.md)
+- [v1.14.0](releases/release_v1.14.0.md)
+- [v1.13.2](releases/release_v1.13.2.md)
+- [v1.13.0](releases/release_v1.13.0.md)
+- [v1.12.0](releases/release_v1.12.0.md)
+- [v1.11.0](releases/release_v1.11.0.md)
+- [v1.10.0](releases/release_v1.10.0.md)
+- [v1.9.3](releases/release_v1.9.3.md)
+- [v1.9.2](releases/release_v1.9.2.md)
+- [v1.9.1](releases/release_v1.9.1.md)
+- [v1.9.0](releases/release_v1.9.0.md)
+- [v1.8.3](releases/release_v1.8.3.md)
+- [v1.8.2](releases/release_v1.8.2.md)
+- [v1.8.1](releases/release_v1.8.1.md)
+- [v1.8.0](releases/release_v1.8.0.md)
+- [v1.7.2](releases/release_v1.7.2.md)
+- [v1.7.0](releases/release_v1.7.0.md)
+- [v1.6.7](releases/release_v1.6.7.md)
+- [v1.6.6](releases/release_v1.6.6.md)
+- [v1.2.10](releases/release_v1.2.10.md)
+- [v1.2.9](releases/release_v1.2.9.md)
+- [v1.1.4](releases/release_v1.1.4.md)
+- [v1.1.3p2](releases/release_v1.1.3p2.md)

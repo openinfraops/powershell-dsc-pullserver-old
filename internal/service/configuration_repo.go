@@ -15,13 +15,14 @@ import (
 	"sync"
 	"time"
 
+	"sort"
+
 	git "github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/plumbing/transport/http"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/logs"
-	"sort"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 )
 
 const configurationCompileTimeout = 30 * time.Minute
@@ -85,22 +86,22 @@ func RunConfigurationRepoSyncForNode(config ConfigurationRepoConfig, names []str
 func RunConfigurationRepoSyncForNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string, process func([]CompiledConfiguration) (int, error)) (int, error) {
 	configurationRepoSyncMu.Lock()
 	defer configurationRepoSyncMu.Unlock()
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Sync and compile started")
+	logs.Infof("[CONFIGURATION REPO] Sync and compile started")
 	compiled, err := SyncAndCompileConfigurationsForNodeContext(config, names, nodeName, tags, certDER)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Sync or compilation failed: %v", err))
+		logs.Errorf("[CONFIGURATION REPO] Sync or compilation failed: %v", err)
 		return 0, err
 	}
 	if process == nil {
 		return 0, fmt.Errorf("configuration importer is required")
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Importing %d compiled MOF(s)", len(compiled)))
+	logs.Infof("[CONFIGURATION REPO] Importing %d compiled MOF(s)", len(compiled))
 	changed, err := process(compiled)
 	if err != nil {
-		_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Database import failed: %v", err))
+		logs.Errorf("[CONFIGURATION REPO] Database import failed: %v", err)
 		return 0, err
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Sync completed; changed configurations=%d", changed))
+	logs.Infof("[CONFIGURATION REPO] Sync completed; changed configurations=%d", changed)
 	return changed, nil
 }
 
@@ -142,55 +143,49 @@ func ValidateConfigurationRepoURL(u string) error {
 	return nil
 }
 
-func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string) ([]CompiledConfiguration, error) {
+// validateConfigurationRepoConfig enforces the required fields, the HTTPS
+// transport boundary and the default PowerShell executable ("pwsh"). It mutates
+// the config in place so the default is visible to the caller (F23: pure
+// extraction, no logic change).
+func validateConfigurationRepoConfig(config *ConfigurationRepoConfig) error {
 	if strings.TrimSpace(config.URL) == "" || strings.TrimSpace(config.Directory) == "" || strings.TrimSpace(config.CompilerScript) == "" {
-		return nil, fmt.Errorf("repository URL, working directory, and compiler script are required")
+		return fmt.Errorf("repository URL, working directory, and compiler script are required")
 	}
 	// Enforce the transport boundary before any Git operation: only HTTPS is
 	// allowed for the repository (see ValidateConfigurationRepoURL).
 	if err := ValidateConfigurationRepoURL(config.URL); err != nil {
-		return nil, err
+		return err
 	}
 	if config.PowerShellExecutable == "" {
 		config.PowerShellExecutable = "pwsh"
 	}
+	return nil
+}
 
+// resolveRepoDir resolves the (possibly relative) working directory against the
+// executable directory and creates its parent.
+func resolveRepoDir(config ConfigurationRepoConfig) (string, error) {
 	repoDir := config.Directory
 	if !filepath.IsAbs(repoDir) {
 		executable, err := os.Executable()
 		if err != nil {
-			return nil, err
+			return "", err
 		}
 		repoDir = filepath.Join(filepath.Dir(executable), repoDir)
 	}
 	repoDir, err := filepath.Abs(repoDir)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] Git sync started; branch=%q directory=%q", config.Branch, repoDir))
 	if err := os.MkdirAll(filepath.Dir(repoDir), 0755); err != nil {
-		return nil, err
+		return "", err
 	}
-	gitContext, cancelGit := context.WithTimeout(context.Background(), configurationGitSyncTimeout)
-	defer cancelGit()
-	gitChanged, err := syncGitRepositoryContext(gitContext, repoDir, config.URL, config.Branch, config.RepositoryUsername, config.RepositoryPassword)
-	if err != nil {
-		return nil, err
-	}
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Git sync completed")
-	if !gitChanged && nodeName == "" && len(tags) == 0 {
-		_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] Git repository is up to date; skipping compilation")
-		return []CompiledConfiguration{}, nil
-	}
-	_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] PowerShell compilation starting")
+	return repoDir, nil
+}
 
-	script := config.CompilerScript
-	if !filepath.IsAbs(script) {
-		script = filepath.Join(repoDir, script)
-	}
-	if _, err := os.Stat(script); err != nil {
-		return nil, fmt.Errorf("compiler script unavailable: %w", err)
-	}
+// compileNodeContext runs the PowerShell compiler on the managed checkout and
+// collects the generated MOFs.
+func compileNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER, repoDir string) ([]CompiledConfiguration, error) {
 	outputDir, err := os.MkdirTemp("", "dsc-compiled-mofs-")
 	if err != nil {
 		return nil, err
@@ -199,37 +194,66 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 
 	ctx, cancel := context.WithTimeout(context.Background(), configurationCompileTimeout)
 	defer cancel()
-	// The compiler is invoked directly (exec.CommandContext with an argv slice),
-	// NOT through a shell (no cmd.exe / sh), so no shell-metacharacter injection
-	// is possible. User-controlled data (the requested configuration names) is
-	// never placed on the command line: it is carried inside the node-context
-	// JSON file (see writeNodeCompilationContext), which the compiler reads via
-	// -NodeContextPath. Every other argument is a static flag or a
-	// server-generated path (script, repoDir, outputDir, contextPath).
+
+	cmd, cleanup, err := buildPowerShellCommand(ctx, config, names, nodeName, tags, certDER, repoDir, outputDir)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	if err := runPowerShellCompilation(ctx, cmd); err != nil {
+		return nil, err
+	}
+	return collectCompiledMOFs(outputDir)
+}
+
+// buildPowerShellCommand assembles the compiler command. The compiler is invoked
+// directly (exec.CommandContext with an argv slice), NOT through a shell (no
+// cmd.exe / sh), so no shell-metacharacter injection is possible. User-controlled
+// data (the requested configuration names) is never placed on the command line:
+// it is carried inside the node-context JSON file (see writeNodeCompilationContext),
+// which the compiler reads via -NodeContextPath. Every other argument is a static
+// flag or a server-generated path (script, repoDir, outputDir, contextPath).
+func buildPowerShellCommand(ctx context.Context, config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER, repoDir, outputDir string) (*exec.Cmd, func(), error) {
+	script := config.CompilerScript
+	if !filepath.IsAbs(script) {
+		script = filepath.Join(repoDir, script)
+	}
+	if _, err := os.Stat(script); err != nil {
+		return nil, nil, fmt.Errorf("compiler script unavailable: %w", err)
+	}
 	args := []string{"-NoLogo", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-SourcePath", repoDir, "-OutputPath", outputDir}
 	nodeContexts := append([]NodeCompilationContext(nil), config.NodeContexts...)
 	if config.ResolveNodeContexts != nil {
 		resolved, err := config.ResolveNodeContexts()
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		nodeContexts = append(nodeContexts, resolved...)
 	}
 	if nodeName != "" || len(tags) > 0 || certDER != "" {
 		nodeContexts = append(nodeContexts, NodeCompilationContext{NodeName: nodeName, Tags: tags, CertificateDER: certDER})
 	}
+	// Repository-boundary defence in depth (SEC2/F5, R7): every node name that will
+	// reach the compiler is validated against the single source of truth before any
+	// path is built. internal/store already filters the context list, but this
+	// guards the per-node / re-registration / manual paths that pass nodeName
+	// directly. Never compile with an unsafe name.
+	for _, nc := range nodeContexts {
+		if nc.NodeName != "" && !ValidNodeName(nc.NodeName) {
+			return nil, nil, fmt.Errorf("refusing unsafe node name %q", nc.NodeName)
+		}
+	}
+	cleanup := func() {}
 	// The node-context file carries the requested configuration names (plus any
 	// node context). It is written whenever we have names or node contexts, so
-	// user input stays off the command line. If only names are given (no node
-	// context), the JSON still contains configuration_names and the compiler
-	// uses those (equivalent to the previous -ConfigurationNamesJson, but via a
-	// file instead of argv).
+	// user input stays off the command line.
 	if len(nodeContexts) > 0 || len(names) > 0 {
 		contextPath, err := writeNodeCompilationContext(nodeContexts, names)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		defer os.Remove(contextPath)
+		cleanup = func() { os.Remove(contextPath) }
 		args = append(args, "-NodeContextPath", contextPath)
 	}
 	// Secret encryption key: the public certificate is passed as a visible
@@ -239,6 +263,15 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 	// (Unprotect-CmsMessage). No secret is exposed in the process command line.
 	secretArgs, secretEnv := secretKeyCommandExtras(config)
 	args = append(args, secretArgs...)
+	// SAST (Aikido #nosec): command-injection flagged on the line below is NOT
+	// applicable. exec.CommandContext is invoked with an argv slice, so the
+	// process is spawned directly (CreateProcess/execve) with no sh/cmd shell;
+	// shell metacharacters are therefore never interpreted. No user-controlled
+	// data is placed on the command line (names/nodes/tags travel via the JSON
+	// -NodeContextPath file, see writeNodeCompilationContext), and
+	// PowerShellExecutable is a server-admin configuration value (default "pwsh"),
+	// not attacker input. Kept as documentational suppression; see Aikido.
+	// nosec
 	cmd := exec.CommandContext(ctx, config.PowerShellExecutable, args...)
 	cmd.Dir = repoDir
 	// Only an explicit allowlist of runtime variables is passed to the
@@ -247,16 +280,23 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 	// read application secrets such as JWT_SECRET via $env:NAME. The DSC secret
 	// thumbprint (secretEnv), when configured, is still supplied.
 	cmd.Env = buildCompilerEnvironment(secretEnv)
+	return cmd, cleanup, nil
+}
+
+// runPowerShellCompilation starts the compiler, streams its stdout/stderr into
+// the log while emitting a periodic "still running" heartbeat, waits for it and
+// reports a timeout or a non-zero exit.
+func runPowerShellCompilation(ctx context.Context, cmd *exec.Cmd) error {
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, fmt.Errorf("open PowerShell stdout: %w", err)
+		return fmt.Errorf("open PowerShell stdout: %w", err)
 	}
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
-		return nil, fmt.Errorf("open PowerShell stderr: %w", err)
+		return fmt.Errorf("open PowerShell stderr: %w", err)
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("start PowerShell compilation: %w", err)
+		return fmt.Errorf("start PowerShell compilation: %w", err)
 	}
 	var outputMu sync.Mutex
 	var output strings.Builder
@@ -271,10 +311,10 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 			output.WriteString(line)
 			output.WriteByte('\n')
 			outputMu.Unlock()
-			_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] PowerShell %s: %s", name, line))
+			logs.Infof("[CONFIGURATION REPO] PowerShell %s: %s", name, line)
 		}
 		if scanErr := scanner.Err(); scanErr != nil {
-			_ = logs.WriteLogFile(fmt.Sprintf("ERROR [CONFIGURATION REPO] Reading PowerShell %s: %v", name, scanErr))
+			logs.Errorf("[CONFIGURATION REPO] Reading PowerShell %s: %v", name, scanErr)
 		}
 	}
 	outputReaders.Add(2)
@@ -289,7 +329,7 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 		for {
 			select {
 			case <-ticker.C:
-				_ = logs.WriteLogFile("INFO [CONFIGURATION REPO] PowerShell compilation still running")
+				logs.Infof("[CONFIGURATION REPO] PowerShell compilation still running")
 			case <-stopHeartbeat:
 				return
 			}
@@ -302,14 +342,19 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 	<-heartbeatDone
 	if err != nil {
 		if ctx.Err() != nil {
-			return nil, fmt.Errorf("PowerShell compilation timed out after %s", configurationCompileTimeout)
+			return fmt.Errorf("PowerShell compilation timed out after %s", configurationCompileTimeout)
 		}
-		return nil, fmt.Errorf("PowerShell compilation failed: %w: %s", err, strings.TrimSpace(output.String()))
+		return fmt.Errorf("PowerShell compilation failed: %w: %s", err, strings.TrimSpace(output.String()))
 	}
-	_ = logs.WriteLogFile(fmt.Sprintf("INFO [CONFIGURATION REPO] PowerShell compilation completed in %s", time.Since(compileStarted).Round(time.Second)))
+	logs.Infof("[CONFIGURATION REPO] PowerShell compilation completed in %s", time.Since(compileStarted).Round(time.Second))
+	return nil
+}
 
+// collectCompiledMOFs walks the freshly-compiled output directory and returns the
+// sorted list of generated MOF configurations, rejecting duplicate names.
+func collectCompiledMOFs(outputDir string) ([]CompiledConfiguration, error) {
 	compiled := make([]CompiledConfiguration, 0)
-	err = filepath.WalkDir(outputDir, func(path string, entry fs.DirEntry, walkErr error) error {
+	err := filepath.WalkDir(outputDir, func(path string, entry fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
 			return walkErr
 		}
@@ -345,6 +390,32 @@ func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, 
 		}
 	}
 	return compiled, nil
+}
+
+// SyncAndCompileConfigurationsForNodeContext syncs a managed checkout and returns
+// the generated MOFs for the given node context.
+func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string) ([]CompiledConfiguration, error) {
+	if err := validateConfigurationRepoConfig(&config); err != nil {
+		return nil, err
+	}
+	repoDir, err := resolveRepoDir(config)
+	if err != nil {
+		return nil, err
+	}
+	logs.Infof("[CONFIGURATION REPO] Git sync started; branch=%q directory=%q", config.Branch, repoDir)
+	gitContext, cancelGit := context.WithTimeout(context.Background(), configurationGitSyncTimeout)
+	defer cancelGit()
+	gitChanged, err := syncGitRepositoryContext(gitContext, repoDir, config.URL, config.Branch, config.RepositoryUsername, config.RepositoryPassword)
+	if err != nil {
+		return nil, err
+	}
+	logs.Infof("[CONFIGURATION REPO] Git sync completed")
+	if !gitChanged && nodeName == "" && len(tags) == 0 {
+		logs.Infof("[CONFIGURATION REPO] Git repository is up to date; skipping compilation")
+		return []CompiledConfiguration{}, nil
+	}
+	logs.Infof("[CONFIGURATION REPO] PowerShell compilation starting")
+	return compileNodeContext(config, names, nodeName, tags, certDER, repoDir)
 }
 
 func writeNodeCompilationContext(nodes []NodeCompilationContext, names []string) (string, error) {
@@ -400,38 +471,38 @@ func secretKeyCommandExtras(config ConfigurationRepoConfig) (extraArgs []string,
 // compilerEnvironmentAllowlist lists the process variables that the compiler
 // subprocess legitimately needs in order to run PowerShell on Windows (and, for
 // macOS/Linux pwsh hosts, the locale variables). Every other variable in the
-// parent environment — including application secrets such as JWT_SECRET,
-// database connection strings, SAML secrets and repository credentials — is
+// parent environment â€” including application secrets such as JWT_SECRET,
+// database connection strings, SAML secrets and repository credentials â€” is
 // deliberately withheld so that repository-controlled compiler code cannot read
 // it through $env:NAME.
 var compilerEnvironmentAllowlist = map[string]struct{}{
-	"SYSTEMROOT":             {},
-	"windir":                 {},
-	"ComSpec":                {},
-	"PATH":                   {},
-	"PATHEXT":                {},
-	"TEMP":                   {},
-	"TMP":                    {},
-	"TMPDIR":                 {},
-	"NUMBER_OF_PROCESSORS":   {},
-	"PROCESSOR_ARCHITECTURE": {},
-	"PROCESSOR_IDENTIFIER":   {},
-	"OS":                     {},
-	"USERNAME":               {},
-	"USERPROFILE":            {},
-	"HOMEDRIVE":              {},
-	"HOMEPATH":               {},
-	"APPDATA":                {},
-	"LOCALAPPDATA":           {},
-	"ProgramFiles":           {},
-	"ProgramFiles(x86)":      {},
-	"ProgramData":            {},
-	"ProgramW6432":           {},
-	"PSModulePath":           {},
+	"SYSTEMROOT":                  {},
+	"windir":                      {},
+	"ComSpec":                     {},
+	"PATH":                        {},
+	"PATHEXT":                     {},
+	"TEMP":                        {},
+	"TMP":                         {},
+	"TMPDIR":                      {},
+	"NUMBER_OF_PROCESSORS":        {},
+	"PROCESSOR_ARCHITECTURE":      {},
+	"PROCESSOR_IDENTIFIER":        {},
+	"OS":                          {},
+	"USERNAME":                    {},
+	"USERPROFILE":                 {},
+	"HOMEDRIVE":                   {},
+	"HOMEPATH":                    {},
+	"APPDATA":                     {},
+	"LOCALAPPDATA":                {},
+	"ProgramFiles":                {},
+	"ProgramFiles(x86)":           {},
+	"ProgramData":                 {},
+	"ProgramW6432":                {},
+	"PSModulePath":                {},
 	"POWERSHELL_TELEMETRY_OPTOUT": {},
-	"LANG":                  {},
-	"LC_ALL":                {},
-	"LANGUAGE":              {},
+	"LANG":                        {},
+	"LC_ALL":                      {},
+	"LANGUAGE":                    {},
 }
 
 // buildCompilerEnvironment returns an explicit, allowlisted environment for the

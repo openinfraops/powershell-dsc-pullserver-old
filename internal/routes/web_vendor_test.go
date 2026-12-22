@@ -29,7 +29,7 @@ var srcAttrRe = regexp.MustCompile(`(?i)\bsrc\s*=`)
 // TestTemplatesNoInlineScript asserts no template carries an inline <script>
 // block, so the console keeps working with a script-src of 'self' only.
 func TestTemplatesNoInlineScript(t *testing.T) {
-	dir := filepath.Join("..", "..", "templates")
+	dir := filepath.Join("..", "assets", "templates")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read templates dir: %v", err)
@@ -76,7 +76,7 @@ func TestVendoredFontMIME(t *testing.T) {
 // TestTemplatesNoExternalCDN asserts no template references a public CDN host
 // anymore, so the console does not depend on an external network at runtime.
 func TestTemplatesNoExternalCDN(t *testing.T) {
-	dir := filepath.Join("..", "..", "templates")
+	dir := filepath.Join("..", "assets", "templates")
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		t.Fatalf("read templates dir: %v", err)
@@ -103,10 +103,10 @@ func TestTemplatesNoExternalCDN(t *testing.T) {
 // TestTemplatesReferenceExistingVendorAssets asserts every /web/vendor/...
 // path referenced by the templates resolves to a real file under web/vendor/.
 func TestTemplatesReferenceExistingVendorAssets(t *testing.T) {
-	webDir := filepath.Join("..", "..", "web")
+	webDir := filepath.Join("..", "assets", "web")
 	templates := []string{
-		filepath.Join("..", "..", "templates", "head.tmpl"),
-		filepath.Join("..", "..", "templates", "login.tmpl"),
+		filepath.Join("..", "assets", "templates", "head.tmpl"),
+		filepath.Join("..", "assets", "templates", "login.tmpl"),
 	}
 	seen := map[string]bool{}
 	for _, tmpl := range templates {
@@ -140,7 +140,7 @@ func TestTemplatesReferenceExistingVendorAssets(t *testing.T) {
 // navigation does not flash the white <body> default before the large AdminLTE
 // stylesheet is applied. login.tmpl already sets the same inline background.
 func TestHeadTemplateAntiFlashBackground(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "templates", "head.tmpl"))
+	content, err := os.ReadFile(filepath.Join("..", "assets", "templates", "head.tmpl"))
 	if err != nil {
 		t.Fatalf("read head.tmpl: %v", err)
 	}
@@ -189,7 +189,7 @@ func TestCacheControlForAsset(t *testing.T) {
 // {{if eq .ActiveMenu "..."}} conditionals, so the correct item is highlighted
 // before the first paint and the client side has nothing to fix.
 func TestMenuActiveRenderedServerSide(t *testing.T) {
-	content, err := os.ReadFile(filepath.Join("..", "..", "templates", "menu.tmpl"))
+	content, err := os.ReadFile(filepath.Join("..", "assets", "templates", "menu.tmpl"))
 	if err != nil {
 		t.Fatalf("read menu.tmpl: %v", err)
 	}

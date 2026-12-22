@@ -1,6 +1,6 @@
 # DSC Pull Server Configuration
 
-This page describes the expected structure and options of the DSC Pull Server configuration file (`config.json`). The exhaustive reference for **every** section (`database`, `dsc_pullserver`, `web_ui`, `saml`) is in [Configuration.md](../Configuration.md); this page focuses on the `dsc_pullserver` block and the mutual-TLS settings.
+This page describes the expected structure and options of the DSC Pull Server configuration file (`config.json`). The exhaustive per-key reference for **every** section (`database`, `dsc_pullserver`, `web_ui`, `saml`, `syslog`) is in [Configuration.md](../Configuration.md). This page focuses on the `dsc_pullserver` **runtime behaviour** — reboot detection, error detection, the DB-stored (`dsc_settings`) values and the monitoring endpoints — which the exhaustive reference does not cover.
 
 ## Main Section: `dsc_pullserver`
 
@@ -21,23 +21,11 @@ Example:
 }
 ```
 
-### Option Descriptions
+### Per-key reference
 
-| Key                              | Description |
-|----------------------------------|-------------|
-| **cert_file**                    | Path to the server's SSL certificate file. Required for HTTPS. |
-| **key_file**                     | Path to the server's private key file. Required for HTTPS. |
-| **enable_https**                 | Set to `true` to enable HTTPS. If `false`, the server runs in plain HTTP mode. **The server emits a `WARN` at startup when running over plain HTTP.** In HTTP mode no client certificate is negotiated, so mutual TLS is unavailable. **If `enable_client_cert_validation` is also `true`, the server refuses to start (fail-closed):** it logs an `ERROR [SECURITY]` naming both settings and exits with a non-zero code, rather than running with an mTLS protection that is not actually active. |
-| **enable_client_cert_validation** | If `true`, the DSC endpoint **always** requires a client certificate (**mutual TLS**). Recommended for production. `false` disables mutual TLS entirely. |
-| **bypass_ca_validation**         | Controls the **CA/chain validation** of the presented client certificate, **not** whether a certificate is required. A client certificate is always required when `enable_client_cert_validation` is `true`, whatever this value: |
-|                                  | - `true`: the server accepts any certificate without validating its signature/chain (suitable for **self-signed** node certificates). The node is identified **only** by its enrolled certificate thumbprint. This is the classic DSC model. |
-|                                  | - `false`: the server additionally validates the certificate chain/signature against the **OS system trust store** (`RequireAndVerifyClientCert`), **and** still checks the enrolled thumbprint. |
-| **port**                         | Port the server listens on (default: `8484`). |
-| **registrationKey**              | Key required for agent registration. Set any string value; agents must provide it to register. **The server emits a `WARN` at startup if this value is empty** (no node would be able to register). |
+The **exhaustive** per-key reference for every `config.json` section — including the complete `dsc_pullserver` key table, the mutual-TLS / client-certificate validation deep-dive, the secure-secret guidance (`Generate-SecureKeys.ps1`) and the configuration-repository credential-at-rest note — is in [Configuration.md](../Configuration.md). This guide focuses on the `dsc_pullserver` **runtime behaviour** built on top of those keys: reboot detection, error detection, the DB-stored settings and the monitoring endpoints.
 
-> **Generating secure secrets:** use [scripts/Generate-SecureKeys.ps1](../../scripts/Generate-SecureKeys.ps1) to generate a cryptographically strong `shared_secret` and `registrationKey`. **The server also emits a `WARN [SECURITY]` at startup if either value is too short, is a known placeholder, or has too little character diversity.**
-
-> **⚠️ Configuration-repository credential at rest.** If you use the Git-backed configuration repository, generate `dsc_pullserver.credential_encryption_key` with [scripts/Generate-CredentialEncryptionKey.ps1](../../scripts/Generate-CredentialEncryptionKey.ps1) (it adds the key to `config.json` and refuses to overwrite an existing one). The Git password/token stored in the database is **encrypted at rest** (AES-256-GCM) with this key, and the server **refuses to start if a repository credential is configured but the key is missing**. Rotate the key with the `rotate-credential-key` subcommand. See [Configuration repository (Git) & Scheduler](configuration-repo.md).
+The `dsc_pullserver` block shares the same structure as `web_ui` (both use `HTTPConfig`), so the core keys (`cert_file`, `key_file`, `enable_https`, `enable_client_cert_validation`, `bypass_ca_validation`, `port`, `registrationKey`, `shared_secret`, `credential_encryption_key`) are documented once in [Configuration.md](../Configuration.md) and apply identically here.
 
 ### Optional / operational keys
 
@@ -229,14 +217,13 @@ Unauthenticated (for load balancers, Zabbix and container health checks). Return
 Prometheus text format, **protected** by `web_ui.metrics_token`:
 
 - **Empty token (default):** the endpoint is **not exposed** — any request returns `404`.
-- **Token set:** the caller must present it via `Authorization: Bearer <token>` or `?token=<token>`; a missing/wrong token returns `401`.
+- **Token set:** the caller must present it via `Authorization: Bearer <token>`; a missing/wrong token returns `401`. The `?token=<token>` query form is **not** accepted — it would leak the credential into access and proxy logs.
 
 The endpoint reports the build version, database/network health, node counts by compliance state, the number of nodes pending a reboot and flagged in a reboot loop, the stalest node last-report age, the last/next run of each scheduler task, the `401`/`403` HTTP response counters, the web TLS certificate expiry and release-update state. **It exposes no node names or secrets** (only build version, compliance states, scheduler task keys and task statuses).
 
 ```bash
 # Scrape with a dedicated token (set web_ui.metrics_token in config.json)
 curl -H "Authorization: Bearer <token>" https://dsc-console:443/metrics
-curl --url "https://dsc-console:443/metrics?token=<token>"
 ```
 
 > **Production:** always set a strong, random `metrics_token` (generate one with [scripts/Generate-SecureKeys.ps1](../../scripts/Generate-SecureKeys.ps1)) and serve the web UI over HTTPS. Do **not** leave `metrics_token` empty on a publicly reachable server — the endpoint is only safe to publish when the surrounding network already restricts access.

@@ -1,27 +1,47 @@
 package routes
 
 import (
-	"net/http"
-	"github.com/openinfraops/powershell-dsc-pullserver/handlers"
-	"github.com/openinfraops/powershell-dsc-pullserver/utils"
 	"database/sql"
+	"net/http"
 	"strings"
-	"log"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/dsc"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
+	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux
+// RegisterDSCRoutes sets up all DSC (.svc) endpoints on the provided mux.
+//
+// The per-domain stores (OPT6/F24) are built here and injected into the
+// handlers, so a handler holds no sql.DB handle and never reaches for the
+// process-wide db.Shared() pool.
 func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
+	driver := ""
+	if config.Current != nil {
+		driver = config.Current.Database.Driver
+	}
+	nodeStore := store.NewNodeStore(dbConn, driver)
+
 	// Strict MS-DSCPM registration route: PUT only.
-	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", handlers.RegisterHandler)
-	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", handlers.ConfigurationContentHandler)
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", handlers.SendReportHandler)
-	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", handlers.CertificateRotationHandler)
-	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", handlers.GetReportsHandler)
+	mux.HandleFunc("PUT /PSDSCPullServer.svc/{node}", dsc.RegisterHandler(dbConn))
+	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{config}/ConfigurationContent", func(w http.ResponseWriter, r *http.Request) {
+		dsc.ConfigurationContentHandler(nodeStore, w, r)
+	})
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/SendReport", dsc.SendReportHandler(dbConn))
+	mux.HandleFunc("POST /PSDSCPullServer.svc/{node}/CertificateRotation", func(w http.ResponseWriter, r *http.Request) {
+		dsc.CertificateRotationHandler(nodeStore, w, r)
+	})
+	mux.HandleFunc("GET /PSDSCPullServer.svc/{node}/{reports}", func(w http.ResponseWriter, r *http.Request) {
+		dsc.GetReportsHandler(nodeStore, w, r)
+	})
 	mux.HandleFunc("POST /PSDSCPullServer.svc/{id}/GetDscAction", func(w http.ResponseWriter, r *http.Request) {
 		raw := r.PathValue("id")
 		agentId := utils.ExtractAgentId(raw)
-		log.Printf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
-		handlers.GetDscActionNodeHandlerWithId(w, r, agentId)
+		// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
+		logs.Debugf("[GETDSCACTION-ROUTE] rawId=%q extractedAgentId=%q", raw, agentId)
+		dsc.GetDscActionNodeHandlerWithId(nodeStore, w, r, agentId)
 	})
 	mux.HandleFunc("GET /PSDSCPullServer.svc/{module}/ModuleContent", func(w http.ResponseWriter, r *http.Request) {
 		moduleSeg := r.PathValue("module")
@@ -42,13 +62,16 @@ func RegisterDSCRoutes(mux *http.ServeMux, dbConn *sql.DB) {
 				}
 			}
 		}
-		log.Printf("[MODULECONTENT] Agent request ModuleName=%s, ModuleVersion=%s", name, version)
+		// OPT4/F19 — per-poll line; debug level (off unless log_level=debug).
+		logs.Debugf("[MODULECONTENT] Agent request ModuleName=%s, ModuleVersion=%s", name, version)
 		checksum := r.URL.Query().Get("Checksum")
 		q := r.URL.Query()
 		q.Set("ModuleName", name)
 		q.Set("ModuleVersion", version)
-		if checksum != "" { q.Set("Checksum", checksum) }
+		if checksum != "" {
+			q.Set("Checksum", checksum)
+		}
 		r.URL.RawQuery = q.Encode()
-		handlers.ModuleDownloadHandler(dbConn)(w, r)
+		dsc.ModuleDownloadHandler(dbConn)(w, r)
 	})
 }
