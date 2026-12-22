@@ -140,6 +140,14 @@ skipping the Go-side data checks. Two read-only subcommands of `migrate` let a D
 validate and apply the upgrade by hand, while the server stays the single source
 of truth for the schema:
 
+> **Use a read-only account for `--check` and `--out`.** Neither subcommand ever
+> writes to the database. On SQLite the file is opened in strict read-only mode
+> (`mode=ro`); on SQL Server the driver has no true read-only connection mode, so
+> the same guarantee is enforced by the command itself (it issues only `SELECT`s
+> and writes the script to a file, never to the database). Grant the DBA the
+> narrowest login that can read the schema and the relevant data — the read-only
+> behaviour is not enforced by the SQL Server login.
+
 1. **Back up** the database (and the configuration-repository checkout if used).
 2. **Check readiness** — read-only, prints a report and exits non-zero when a
    blocker is present (for example `agent_id` values that differ only by case, or

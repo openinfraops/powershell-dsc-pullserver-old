@@ -172,7 +172,11 @@ SQLite and SQL Server variant (`internal/store/migrations/0001_initial.*`,
 `0002_v2_0_0.*`). On start-up the server applies pending migrations inside a
 transaction, refuses a modified migration (checksum) and refuses a database
 newer than the binary. The manual SQL Server path is `go-dsc-pull migrate`.
-All 2.0.0 schema changes live in `0002_v2_0_0`.
+All 2.0.0 schema changes live in `0002_v2_0_0`. `go-dsc-pull migrate` also has two
+read-only sub-modes for a DBA-driven upgrade: `--check` (a readiness report,
+exiting non-zero on a blocker) and `--out <file.sql>` (a deterministic migration
+script in the exact order and with the exact checksums the runner would apply).
+See "Upgrade by a DBA" in `doc/installation.md`.
 
 ### Documentation and assets (FN4)
 
