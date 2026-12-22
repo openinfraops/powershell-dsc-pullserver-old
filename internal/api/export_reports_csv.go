@@ -34,7 +34,12 @@ func ExportAgentReportsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 
 		database := dbConn
 
-		query := `SELECT job_id, created_at, status, operation_type, mof_applied, start_time, end_time FROM reports WHERE agent_id = ?`
+		// mof_applied is INTEGER on SQLite but BIT on SQL Server, where the driver
+		// returns a Go bool. CAST(... AS INT) is valid on both engines and keeps the
+		// value an integer, so the scan into int (and the "0"/"1" CSV output) works
+		// on both. Without it, every row fails the scan on SQL Server and the export
+		// is empty.
+		query := `SELECT job_id, created_at, status, operation_type, CAST(mof_applied AS INT), start_time, end_time FROM reports WHERE agent_id = ?`
 		params := []interface{}{agentID}
 
 		if opType := strings.TrimSpace(r.URL.Query().Get("operationtype")); opType != "" {

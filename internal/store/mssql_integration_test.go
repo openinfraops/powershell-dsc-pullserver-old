@@ -913,3 +913,51 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 		t.Fatalf("newest gate event action = %q, want %q", events[0].Action, GateEventOpen)
 	}
 }
+
+// TestMSSQL_QuarantineScan guards against scanning the agents.quarantined BIT
+// column into an int (which the go-mssqldb driver rejects: it returns BIT as a
+// Go bool). membershipCacheState is on the group-resolution hot path, so a
+// regression here breaks every pull of an enrolled node on SQL Server. On SQLite
+// the column is INTEGER and scans into int, so the SQLite tests never catch it.
+func TestMSSQL_QuarantineScan(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	// quarantine_enabled defaults to 1 on a fresh install (no agent at migration
+	// time), so the quarantine switch is on below.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('q-0', 'node-q0')`); err != nil {
+		t.Fatalf("seed agent q-0: %v", err)
+	}
+
+	// quarantined = 0 (bit), effective_group_id = NULL.
+	gid, q, present, err := membershipCacheState(db, "q-0")
+	if err != nil {
+		t.Fatalf("membershipCacheState(q-0): %v (BIT quarantined must scan into bool)", err)
+	}
+	if !present || q || gid != nil {
+		t.Fatalf("membershipCacheState(q-0) = gid=%v q=%v present=%v, want nil/false/true", gid, q, present)
+	}
+	if _, q, err := resolveAgentGroupCached(db, "q-0"); err != nil || q {
+		t.Fatalf("resolveAgentGroupCached(q-0) err=%v q=%v, want err=nil q=false", err, q)
+	}
+
+	// Flip quarantined to 1.
+	if _, err := db.Exec(`UPDATE agents SET quarantined=1 WHERE agent_id='q-0'`); err != nil {
+		t.Fatalf("set quarantined=1: %v", err)
+	}
+	gid, q, present, err = membershipCacheState(db, "q-0")
+	if err != nil {
+		t.Fatalf("membershipCacheState(q-0 quarantined): %v", err)
+	}
+	if !present || !q || gid != nil {
+		t.Fatalf("membershipCacheState(q-0 quarantined) = gid=%v q=%v present=%v, want nil/true/true", gid, q, present)
+	}
+	// The quarantine switch is on, so the hot path reports the node quarantined.
+	if _, q, err := resolveAgentGroupCached(db, "q-0"); err != nil || !q {
+		t.Fatalf("resolveAgentGroupCached(q-0 quarantined) err=%v q=%v, want err=nil q=true", err, q)
+	}
+}

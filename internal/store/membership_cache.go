@@ -119,7 +119,11 @@ func RefreshMembershipCacheAll(database *sql.DB) error {
 // means the node has no real ring (orphan or quarantine).
 func membershipCacheState(database *sql.DB, agentID string) (*int64, bool, bool, error) {
 	var id sql.NullInt64
-	var q int
+	// quarantined is INTEGER on SQLite but BIT on SQL Server, so it must be
+	// scanned into a driver-neutral type (sql.NullBool accepts both bool and
+	// int64) rather than an int, which SQL Server rejects. Same pattern as
+	// GetGroupRule.
+	var q sql.NullBool
 	err := database.QueryRow(`SELECT effective_group_id, quarantined FROM agents WHERE agent_id = ?`, agentID).Scan(&id, &q)
 	if err != nil {
 		if err == sql.ErrNoRows {
@@ -132,7 +136,7 @@ func membershipCacheState(database *sql.DB, agentID string) (*int64, bool, bool,
 		v := id.Int64
 		idPtr = &v
 	}
-	return idPtr, q != 0, true, nil
+	return idPtr, q.Bool, true, nil
 }
 
 // resolvedGroupFromID builds a ResolvedGroup from a cached group id, reading only
