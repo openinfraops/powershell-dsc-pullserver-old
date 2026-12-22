@@ -141,7 +141,16 @@ function Set-PrivateFilePermissions {
             [System.Security.AccessControl.FileSystemRights]::FullControl,
             [System.Security.AccessControl.AccessControlType]::Allow)
         $acl.AddAccessRule($rule)
-        [System.IO.File]::SetAccessControl($Path, $acl)
+        # Apply the DACL with the edition-appropriate .NET API. Set-Acl is avoided
+        # for file ACLs: it can demand the SeSecurityPrivilege (audit privilege),
+        # which a normal process does not hold. [System.IO.File]::SetAccessControl is
+        # .NET Framework-only (Windows PowerShell 5.1); FileSystemAclExtensions is the
+        # .NET Core (PowerShell 7) replacement.
+        if ($PSVersionTable.PSEdition -eq 'Core') {
+            [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]$Path, $acl)
+        } else {
+            [System.IO.File]::SetAccessControl($Path, $acl)
+        }
     } else {
         $mode = [System.IO.UnixFileMode]::UserRead -bor [System.IO.UnixFileMode]::UserWrite
         [System.IO.File]::SetUnixFileMode($Path, $mode)
@@ -156,7 +165,9 @@ function Test-PrivateFilePermissions {
     if (-not (Test-Path -LiteralPath $Path)) { return $false }
     if ($script:IsWindowsHost) {
         $currentSid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
-        $acl = [System.IO.File]::GetAccessControl($Path)
+        # Get-Acl works on both Windows PowerShell 5.1 and PowerShell 7; the
+        # [System.IO.File]::GetAccessControl API is .NET Framework-only.
+        $acl = Get-Acl -LiteralPath $Path
         foreach ($rule in $acl.Access) {
             if ($rule.AccessControlType -ne [System.Security.AccessControl.AccessControlType]::Allow) {
                 continue
@@ -211,6 +222,7 @@ function Write-PrivateSecretFile {
     $bytes = $utf8NoBom.GetBytes($Content)
 
     $tempPath = $null
+    $lastError = $null
     for ($attempt = 0; $attempt -lt 10; $attempt++) {
         $candidate = Join-Path $dir (".secret-" + [System.Guid]::NewGuid().ToString("N") + ".tmp")
         $stream = $null
@@ -223,6 +235,9 @@ function Write-PrivateSecretFile {
             $stream.Write($bytes, 0, $bytes.Length)
             $stream.Flush()
         } catch {
+            # Keep the last failure so the final throw below is actionable rather
+            # than burying the real cause behind the generic retry message.
+            $lastError = $_.Exception.Message
             if ($null -ne $stream) { $stream.Dispose() }
             if ($null -ne $tempPath -and (Test-Path -LiteralPath $tempPath)) {
                 Remove-Item -LiteralPath $tempPath -Force -ErrorAction SilentlyContinue
@@ -235,7 +250,7 @@ function Write-PrivateSecretFile {
         break
     }
     if (-not $tempPath) {
-        throw "Could not create a private temporary file in '$dir' to stage the secrets."
+        throw "Could not create a private temporary file in '$dir' to stage the secrets. Last error: $lastError"
     }
 
     try {

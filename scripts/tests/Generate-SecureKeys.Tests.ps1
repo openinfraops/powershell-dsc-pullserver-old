@@ -36,7 +36,7 @@ Describe "Generate-SecureKeys.ps1 -OutputFile" {
             param([Parameter(Mandatory = $true)][string]$Path)
             if (-not (Test-Path -LiteralPath $Path)) { return $false }
             if ($script:IsWindowsHost) {
-                $acl = [System.IO.File]::GetAccessControl($Path)
+                $acl = Get-Acl -LiteralPath $Path
                 if (-not $acl.AreAccessRulesProtected) { return $false }
                 $sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User.Value
                 foreach ($rule in $acl.Access) {
@@ -130,11 +130,17 @@ Describe "Generate-SecureKeys.ps1 -OutputFile" {
 
         if ($script:IsWindowsHost) {
             # Grant Everyone read access so the file is clearly not owner-only.
-            $acl = [System.IO.File]::GetAccessControl($dest)
+            $acl = Get-Acl -LiteralPath $dest
             $everyone = New-Object System.Security.Principal.SecurityIdentifier("S-1-1-0")
             $rule = New-Object System.Security.AccessControl.FileSystemAccessRule($everyone, 'Read', 'Allow')
             $acl.AddAccessRule($rule)
-            [System.IO.File]::SetAccessControl($dest, $acl)
+            # Same edition-appropriate .NET API as the script (Set-Acl can demand
+            # SeSecurityPrivilege; SetAccessControl is Framework-only in 5.1).
+            if ($PSVersionTable.PSEdition -eq 'Core') {
+                [System.IO.FileSystemAclExtensions]::SetAccessControl([System.IO.FileInfo]$dest, $acl)
+            } else {
+                [System.IO.File]::SetAccessControl($dest, $acl)
+            }
         } else {
             # chmod 0644: group/other read.
             [System.IO.File]::SetUnixFileMode($dest, 0x1A4) # 0o644
