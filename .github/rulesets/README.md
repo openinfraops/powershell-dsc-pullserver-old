@@ -7,7 +7,7 @@ configuration.
 
 ## `release_tags.json` — tags de release `v*`
 
-- `target: tag`, `conditions.ref_name.include: ["v*"]`.
+- `target: tag`, `conditions.ref_name.include: ["refs/tags/v*"]`.
 - Règles : **`deletion`** (interdit de supprimer un tag `v*`) +
   **`non_fast_forward`** (interdit de réécrire/forcer un tag `v*`).
 - `enforcement: active`.
@@ -18,7 +18,7 @@ Appliqué :
 
 ## `release_branches.json` — branches de release `v*`
 
-- `target: branch`, `conditions.ref_name.include: ["v*"]`.
+- `target: branch`, `conditions.ref_name.include: ["refs/heads/v*"]`.
 - Règles : **`deletion`** + **`non_fast_forward`** (pas de suppression ni force
   push sur une branche `vX.Y.Z`).
 - `enforcement: active`.
