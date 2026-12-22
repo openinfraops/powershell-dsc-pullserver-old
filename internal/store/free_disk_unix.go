@@ -16,5 +16,12 @@ func freeDiskSpace(path string) (uint64, error) {
 	if err := unix.Statfs(path, &st); err != nil {
 		return 0, fmt.Errorf("Statfs(%q): %w", path, err)
 	}
-	return uint64(st.Bavail) * uint64(st.Bsize), nil
+	// The kernel never reports negative block counts, but the fields are signed
+	// on some platforms: guard them so the int64->uint64 conversion below can
+	// never widen a negative value into a huge positive one (gosec G115). Compare
+	// the raw fields (never a uint64->int64 conversion, which gosec also flags).
+	if st.Bsize < 0 || st.Bavail < 0 {
+		return 0, fmt.Errorf("Statfs(%q): negative block counts", path)
+	}
+	return uint64(st.Bavail) * uint64(st.Bsize), nil // #nosec G115 -- non-negative statfs counters, checked above
 }
