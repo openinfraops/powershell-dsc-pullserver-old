@@ -629,6 +629,50 @@ func TestRolloutPolicy_EmptyDependencyRoundtrip(t *testing.T) {
 	}
 }
 
+// TestRolloutPolicy_GateEnabledRoundtrip verifies that gate_enabled survives a
+// write/read through GetRolloutPolicy. On SQLite the column is INTEGER; the scan
+// target is a bool and database/sql converts 0/1 to false/true. On SQL Server the
+// column is BIT and the driver returns a bool directly, so the same scan target
+// must be a bool (see the MSSQL test). This guards against a regression that
+// scans it into an int.
+func TestRolloutPolicy_GateEnabledRoundtrip(t *testing.T) {
+	database := setupRolloutDB(t)
+	seedGroup(t, database, 1, "A")
+
+	// No row: the default is gate enabled.
+	p, err := GetRolloutPolicy(database, 1)
+	if err != nil {
+		t.Fatalf("get default: %v", err)
+	}
+	if !p.GateEnabled {
+		t.Fatalf("default GateEnabled = false, want true")
+	}
+
+	// Persist false, read back false.
+	if err := SaveRolloutPolicy(database, "sqlite", RolloutPolicy{GroupID: 1, GateEnabled: false, PromotionMode: "automatic", PromotionPercent: 100}); err != nil {
+		t.Fatalf("save false: %v", err)
+	}
+	p, err = GetRolloutPolicy(database, 1)
+	if err != nil {
+		t.Fatalf("get after false: %v", err)
+	}
+	if p.GateEnabled {
+		t.Fatalf("GateEnabled = true, want false")
+	}
+
+	// Persist true, read back true.
+	if err := SaveRolloutPolicy(database, "sqlite", RolloutPolicy{GroupID: 1, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100}); err != nil {
+		t.Fatalf("save true: %v", err)
+	}
+	p, err = GetRolloutPolicy(database, 1)
+	if err != nil {
+		t.Fatalf("get after true: %v", err)
+	}
+	if !p.GateEnabled {
+		t.Fatalf("GateEnabled = false, want true")
+	}
+}
+
 func TestSetAgentServedApplied(t *testing.T) {
 	database := setupRolloutDB(t)
 	rolloutSeedAgent(t, database, "a1", "NODE-A", "cfg", "", "Success")

@@ -506,7 +506,11 @@ func ReportChecksum(statusData []string) string {
 // no row exists (or the group is not gated at all).
 func GetRolloutPolicy(database *sql.DB, groupID int64) (RolloutPolicy, error) {
 	p := RolloutPolicy{GroupID: groupID, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100, FailureTolerancePct: 10, EmptyDependency: EmptyDependencyDefault}
-	var gateEnabled int
+	// gate_enabled is INTEGER on SQLite but BIT on SQL Server, so it must be
+	// scanned into a driver-neutral type (sql.NullBool accepts both bool and
+	// int64) rather than an int, which SQL Server rejects (the go-mssqldb driver
+	// returns BIT as a Go bool). Same pattern as GetGroupRule.
+	var gateEnabled sql.NullBool
 	var mode, emptyDep string
 	var promoPct, failPct float64
 	var obs int
@@ -518,7 +522,7 @@ func GetRolloutPolicy(database *sql.DB, groupID int64) (RolloutPolicy, error) {
 		}
 		return p, err
 	}
-	p.GateEnabled = gateEnabled != 0
+	p.GateEnabled = gateEnabled.Bool
 	if mode == "manual" {
 		p.PromotionMode = "manual"
 	}

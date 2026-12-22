@@ -839,6 +839,21 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 		t.Fatalf("SaveRolloutPolicy: %v", err)
 	}
 
+	// 1b. Read the policy back. gate_enabled is a BIT column on SQL Server, which
+	// the go-mssqldb driver scans as a Go bool; GetRolloutPolicy must scan it into
+	// a bool (not an int) or it fails with "converting driver.Value type bool to a
+	// int". This is the exact regression the fix guards against.
+	p, err := GetRolloutPolicy(db, gid)
+	if err != nil {
+		t.Fatalf("GetRolloutPolicy: %v", err)
+	}
+	if !p.GateEnabled {
+		t.Fatalf("GateEnabled = false, want true (gate_enabled BIT scan failed)")
+	}
+	if p.PromotionPercent != 50 || p.ObservationMinutes != 30 {
+		t.Fatalf("policy = %+v, want PromotionPercent=50 ObservationMinutes=30", p)
+	}
+
 	// 2. ForceGroupGateOpen (MERGE upsert + RecordGateEvent with [percent]).
 	if err := ForceGroupGateOpen(db, "mssql", gid, "admin@example.com", "expedite ring"); err != nil {
 		t.Fatalf("ForceGroupGateOpen: %v", err)
