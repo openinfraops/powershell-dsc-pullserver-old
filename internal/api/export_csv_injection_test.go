@@ -142,6 +142,13 @@ func TestExportReportsCSV_NeutralizesReportFields(t *testing.T) {
 	if row[3] != "'+SUM(A1)" {
 		t.Fatalf("operation_type not neutralized: %q", row[3])
 	}
+	// mof_applied is exported as an integer ("0"/"1"). The handler reads it via
+	// CAST(mof_applied AS INT) so it scans into an int on both SQLite (INTEGER)
+	// and SQL Server (BIT); if that scan/CAST regressed the row would be skipped
+	// and this value would be empty.
+	if row[4] != "1" {
+		t.Fatalf("mof_applied exported = %q, want \"1\"", row[4])
+	}
 }
 
 // TestExportAgentsCSV_NonAdminForbidden verifies that a non-admin authenticated
