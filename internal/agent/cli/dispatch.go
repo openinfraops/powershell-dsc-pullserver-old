@@ -1,0 +1,49 @@
+package cli
+
+import (
+	"fmt"
+	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/version"
+)
+
+// Run dispatches a dsc-agent subcommand and returns the process exit code.
+func (a *App) Run(args []string) int {
+	if len(args) == 0 {
+		a.usage()
+		return 2
+	}
+	cmd, rest := args[0], args[1:]
+	switch cmd {
+	case "version":
+		fmt.Fprintln(a.Stdout, version.Short())
+		return 0
+	case "config":
+		return a.runConfig(rest)
+	case "enroll":
+		return a.runEnroll(rest)
+	default:
+		a.usage()
+		return 2
+	}
+}
+
+func (a *App) usage() {
+	fmt.Fprintln(a.Stderr, "Usage: dsc-agent <command> [args]")
+	fmt.Fprintln(a.Stderr, "Commands:")
+	for _, c := range []string{
+		"version",
+		"config show|set <key> <value>|validate",
+		"enroll [--key-file <path>] [--cancel]",
+	} {
+		fmt.Fprintln(a.Stderr, "  "+c)
+	}
+}
+
+// splitArgs returns the first non-empty token, trimmed.
+func firstArg(args []string) string {
+	if len(args) == 0 {
+		return ""
+	}
+	return strings.TrimSpace(args[0])
+}
