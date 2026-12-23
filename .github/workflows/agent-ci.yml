@@ -1,0 +1,92 @@
+# Agent CI — build, vet, test and cross-compile checks for dsc-agent.
+#
+# This is the dedicated workflow for the v2.1-agent line. It is intentionally
+# separate from ci.yml (which runs on the server and must not be modified for
+# the agent). The Linux job validates the portable logic and proves the agent
+# cross-compiles for Windows; the Windows job validates the real target.
+#
+# Push to the branch and every pull request run this workload. The workflow
+# only builds/tests, so GITHUB_TOKEN is read-only.
+name: Agent CI
+
+on:
+  push:
+    branches: [v2.1-agent]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    name: Linux (build, vet, test, race, Windows cross-build/vet)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.12'
+
+      - name: Add Go bin to PATH
+        run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Check formatting (gofmt, whole tree)
+        shell: bash
+        run: |
+          set -euo pipefail
+          UNFORMATTED=$(gofmt -l $(git ls-files '*.go'))
+          if [ -n "$UNFORMATTED" ]; then
+            echo "::error::The following Go files are not gofmt-clean:"
+            echo "${UNFORMATTED}"
+            exit 1
+          fi
+
+      - name: Boundary test (agent must not import server packages)
+        run: go test ./internal/agent/ -run 'Boundary' -v
+
+      - name: Test, race
+        run: go test -race -timeout 600s ./...
+
+      - name: Windows cross-build
+        shell: bash
+        run: GOOS=windows go build ./...
+
+      - name: Windows cross-vet
+        shell: bash
+        run: GOOS=windows go vet ./...
+
+  windows:
+    name: Windows (build, vet, tests)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+        with:
+          go-version: '1.26.12'
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Tests (agent packages)
+        # WP2 adds the Windows-tagged tests and the "no listening socket" check,
+        # which enumerate sockets/pipes owned by the process and expect none.
+        run: go test ./internal/agent/...
