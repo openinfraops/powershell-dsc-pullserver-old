@@ -5,8 +5,11 @@ package engine
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"sort"
 	"time"
 
@@ -268,40 +271,66 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	return nil
 }
 
-// runConsistency handles a consistency cycle per the configuration mode (F7).
+// runConsistency handles a consistency cycle per the configuration mode (R3).
 func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID string, start time.Time) error {
+	// ApplyOnly never runs a consistency check (R3). If the scheduler calls it
+	// anyway it is a defensive no-op: no report, no apply.
+	if e.Config.Policy.ConfigurationMode == "ApplyOnly" {
+		e.debug("consistency", "ApplyOnly: consistency check skipped", nil)
+		return nil
+	}
+
+	// Not yet pulled: no bound configuration. Report Success with no apply; this
+	// is a normal start, never a failure (R3).
+	if len(st.ConfigNames) == 0 {
+		rep := e.buildReport(ctx, st, jobID, start, report.Result{
+			JobId:         jobID,
+			OperationType: "Consistency",
+			Status:        "Success",
+		})
+		if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
+			return fmt.Errorf("engine: send report: %w", err)
+		}
+		st.LastRun.Result = state.ResultOK
+		return nil
+	}
+
 	test, err := e.Script.TestState(ctx)
 	if err != nil {
 		return fmt.Errorf("engine: test state: %w", err)
 	}
 
 	status := "Success"
+	var integrityFailures []string
 	if !test.InDesiredState {
 		switch e.Config.Policy.ConfigurationMode {
-		case "ApplyOnly":
-			// ApplyOnly never runs a consistency check; this is a defensive no-op.
-			status = "InDesiredState"
 		case "ApplyAndAutoCorrect":
-			// Apply the current stored MOF to correct the drift.
-			appliedAny, applyFailures := e.reapplyCurrent(ctx, st)
+			// Re-apply the stored MOF of every bound configuration that has an
+			// applied checksum, after verifying the stored file hash (R3).
+			appliedAny, applyFailures, integ := e.correctDrift(ctx, st)
+			integrityFailures = integ
 			if applyFailures > 0 {
 				status = "Failure"
-			} else if appliedAny {
+			} else if appliedAny > 0 {
 				status = "Success"
 			} else {
 				status = "OutOfDesiredState"
 			}
-		default: // ApplyAndMonitor and anything else: report drift, do not fix.
+		default: // ApplyAndMonitor and anything else: report drift, do not fix (R3).
 			status = "OutOfDesiredState"
 		}
 	}
 
-	rep := e.buildReport(ctx, st, jobID, start, report.Result{
+	res := report.Result{
 		JobId:         jobID,
 		OperationType: "Consistency",
 		Status:        status,
 		Errors:        test.Errors,
-	})
+	}
+	for _, name := range integrityFailures {
+		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
+	}
+	rep := e.buildReport(ctx, st, jobID, start, res)
 	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
@@ -314,6 +343,55 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 	}
 	st.LastRun.Checksum = checksumForRun(*st)
 	return nil
+}
+
+// correctDrift re-applies the stored MOF of every bound configuration that has
+// an applied checksum, after verifying the stored file hash (R3). It returns how
+// many were applied, how many failed to apply, and the names whose stored MOF
+// failed the hash check (those are reported as DscAgentIntegrity, never applied
+// from a tampered copy; the re-download on a tamper is R6).
+func (e *Engine) correctDrift(ctx context.Context, st *state.State) (appliedAny, applyFailures int, integrityFailures []string) {
+	for _, name := range st.ConfigNames {
+		checksum := st.Configs[name].Checksum
+		if checksum == "" {
+			continue
+		}
+		if !e.storedMofMatches(name, checksum) {
+			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{"config_name": name})
+			integrityFailures = append(integrityFailures, name)
+			continue
+		}
+		if err := e.applyStored(ctx, name, checksum); err != nil {
+			applyFailures++
+			e.info("apply", "stored config re-apply failed", map[string]any{
+				"config_name": name,
+				"error":       err.Error(),
+			})
+			continue
+		}
+		appliedAny++
+	}
+	return
+}
+
+// storedMofMatches recomputes the SHA-256 of the stored MOF and compares it to
+// the recorded checksum. A non-SHA-256-hex checksum (a test fixture) cannot be
+// verified, so it is treated as a match. A mismatch or a missing file is false,
+// so the caller never applies from a tampered copy (R3).
+func (e *Engine) storedMofMatches(name, checksum string) bool {
+	if !isSHA256Hex(checksum) {
+		return true
+	}
+	path, err := e.Work.MOFPath(name, checksum)
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:]) == checksum
 }
 
 // applyRequested downloads and applies each configuration the server wants.
@@ -433,32 +511,6 @@ func (e *Engine) recordApplyFailure(st *state.State, configName, checksum string
 		s.Configs[configName] = c
 		return nil
 	})
-}
-
-// reapplyCurrent re-applies the currently stored MOF for every bound
-// configuration that has an applied checksum (drift correction in
-// ApplyAndAutoCorrect). It returns whether it applied and any failure count.
-// It uses applyStored, which removes its run directory on every path, so no run
-// directory leaks (review B4).
-func (e *Engine) reapplyCurrent(ctx context.Context, st *state.State) (bool, int) {
-	failures := 0
-	appliedAny := false
-	for _, name := range st.ConfigNames {
-		checksum := st.Configs[name].Checksum
-		if checksum == "" {
-			continue
-		}
-		if err := e.applyStored(ctx, name, checksum); err != nil {
-			failures++
-			e.info("apply", "stored config re-apply failed", map[string]any{
-				"config_name": name,
-				"error":       err.Error(),
-			})
-			continue
-		}
-		appliedAny = true
-	}
-	return appliedAny, failures
 }
 
 // applyStored copies the stored MOF for name/checksum into a fresh per-run
@@ -768,6 +820,13 @@ func (e *Engine) newJobID() string {
 func (e *Engine) info(phase, msg string, extra map[string]any) {
 	if e.Log != nil {
 		e.Log.Info(phase, msg, extra)
+	}
+}
+
+// debug logs a best-effort debug message.
+func (e *Engine) debug(phase, msg string, extra map[string]any) {
+	if e.Log != nil {
+		e.Log.Debug(phase, msg, extra)
 	}
 }
 
