@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // Level is a log severity, ordered from least to most severe.
@@ -177,6 +178,31 @@ func sanitize(s string) string {
 		b.WriteRune(r)
 	}
 	return b.String()
+}
+
+// Escape sanitises untrusted text (server/script/file output) before it is
+// logged or stored. It removes control bytes (anything < 0x20), caps the result
+// at 512 bytes without splitting a UTF-8 rune, and guarantees valid UTF-8. This
+// is the single entry point for any string that comes from the network or from a
+// script (brief §/rule 8).
+func Escape(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	out := b.String()
+	if len(out) > 512 {
+		out = out[:512]
+		// Trim back to the last valid UTF-8 rune boundary.
+		for len(out) > 0 && !utf8.ValidString(out) {
+			out = out[:len(out)-1]
+		}
+	}
+	return out
 }
 
 // eventID maps a component/message to a fixed Application event-log ID. The

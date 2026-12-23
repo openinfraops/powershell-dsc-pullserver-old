@@ -19,14 +19,21 @@ func (a *App) runStatus(args []string) int {
 	if st.AgentID != "" {
 		fmt.Fprintf(a.Stdout, "agent_id: %s\n", st.AgentID)
 	}
-	if st.AppliedChecksum != "" {
-		fmt.Fprintf(a.Stdout, "applied_checksum: %s\n", st.AppliedChecksum)
+	for _, name := range st.ConfigNames {
+		fmt.Fprintf(a.Stdout, "config: %s -> %s\n", name, checksumOrEmpty(st.Configs[name].Checksum))
 	}
 	if st.ConfigHash != "" {
 		fmt.Fprintf(a.Stdout, "config_hash: %s\n", st.ConfigHash)
 	}
 	fmt.Fprintf(a.Stdout, "last_run: %s\n", formatLastRun(st.LastRun))
 	return 0
+}
+
+func checksumOrEmpty(s string) string {
+	if s == "" {
+		return "(not applied)"
+	}
+	return s
 }
 
 func formatLastRun(r state.RunInfo) string {

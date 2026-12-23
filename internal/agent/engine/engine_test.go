@@ -19,10 +19,13 @@ import (
 
 type fakePuller struct {
 	action       *ActionResponse
+	actionQueue  []*ActionResponse
 	actionErr    error
 	mof          []byte
 	mofChecksum  string
+	mofByConfig  map[string]string // config name -> checksum (per-config downloads)
 	contentErr   error
+	contentCalls int
 	moduleZip    []byte
 	moduleErr    error
 	report       *report.WireReport
@@ -35,11 +38,22 @@ func (f *fakePuller) GetDscAction(ctx context.Context, agentID string, statuses 
 	if f.actionErr != nil {
 		return nil, f.actionErr
 	}
+	if len(f.actionQueue) > 0 {
+		next := f.actionQueue[0]
+		f.actionQueue = f.actionQueue[1:]
+		return next, nil
+	}
 	return f.action, nil
 }
 func (f *fakePuller) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, string, error) {
+	f.contentCalls++
 	if f.contentErr != nil {
 		return nil, "", f.contentErr
+	}
+	if f.mofByConfig != nil {
+		if cs, ok := f.mofByConfig[configName]; ok {
+			return f.mof, cs, nil
+		}
 	}
 	if f.mofChecksum == "" {
 		f.mofChecksum = "abcdef"
@@ -61,6 +75,8 @@ type fakeScripter struct {
 	applyErr      error
 	applyResult   ApplyResult
 	applyCalled   bool
+	applyCount    int
+	applyErrs     []error // per apply-call error; nil entries succeed
 	lastRunDir    string
 	runMofPresent bool
 	testResult    TestResult
@@ -71,10 +87,15 @@ type fakeScripter struct {
 
 func (f *fakeScripter) Apply(ctx context.Context, runDir string) (ApplyResult, error) {
 	f.applyCalled = true
+	f.applyCount++
+	idx := f.applyCount - 1
 	f.lastRunDir = runDir
 	f.runMofPresent = mofInDir(runDir)
 	if f.applyErr != nil {
 		return ApplyResult{}, f.applyErr
+	}
+	if idx < len(f.applyErrs) && f.applyErrs[idx] != nil {
+		return ApplyResult{}, f.applyErrs[idx]
 	}
 	if f.applyResult.Status == "" {
 		f.applyResult.Status = "Success"
@@ -133,6 +154,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	var st state.State
 	st.Enrolled = true
 	st.ConfigNames = []string{"web"}
+	st.Configs = map[string]state.ConfigState{}
 	stState := &fakeState{st: st}
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
@@ -140,7 +162,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	if err != nil {
 		t.Fatalf("paths.New: %v", err)
 	}
-	e := New("agent-1", cfg, []string{"web"}, layout, pull, script, &fakeModules{}, stState, nil)
+	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, stState, nil)
 	e.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	e.NewJobID = func() string { return testJobID }
 	return e, script, stState
@@ -162,7 +184,7 @@ func TestRunNotEnrolled(t *testing.T) {
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
 	layout, _ := paths.New(t.TempDir(), "localhost")
-	e := New("agent-1", cfg, nil, layout, pull, script, &fakeModules{}, st, nil)
+	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, st, nil)
 	if err := e.Run(context.Background()); !errors.Is(err, ErrNotEnrolled) {
 		t.Fatalf("Run = %v, want ErrNotEnrolled", err)
 	}
@@ -186,9 +208,9 @@ func TestRunAppliesAndReports(t *testing.T) {
 	if stState.st.LastRun.Result != state.ResultOK {
 		t.Fatalf("last run result = %q", stState.st.LastRun.Result)
 	}
-	// F8: the applied checksum is recorded.
-	if stState.st.AppliedChecksum != "abcdef" {
-		t.Fatalf("applied checksum = %q, want abcdef", stState.st.AppliedChecksum)
+	// F8: the applied per-config checksum is recorded.
+	if stState.st.Configs["web"].Checksum != "abcdef" {
+		t.Fatalf("applied checksum = %q, want abcdef", stState.st.Configs["web"].Checksum)
 	}
 	// The report carries the DscAgent marker.
 	if !reportHasKey(pull.report.AdditionalData, "DscAgent") {
@@ -244,8 +266,8 @@ func TestRunApplyScriptErrorRecordsFailed(t *testing.T) {
 	if stState.st.LastRun.Result != state.ResultFailed {
 		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
 	}
-	if stState.st.AppliedChecksum != "" {
-		t.Fatalf("applied checksum advanced to %q on a failed apply", stState.st.AppliedChecksum)
+	if stState.st.Configs["web"].Checksum != "" {
+		t.Fatalf("applied checksum advanced to %q on a failed apply", stState.st.Configs["web"].Checksum)
 	}
 }
 
@@ -265,7 +287,7 @@ func TestRunApplyFailureStatusNotReportedSuccess(t *testing.T) {
 	if pull.report == nil || pull.report.Status != "Failure" {
 		t.Fatalf("report must be Failure, got %+v", pull.report)
 	}
-	if stState.st.AppliedChecksum != "" {
+	if stState.st.Configs["web"].Checksum != "" {
 		t.Fatalf("applied checksum advanced on a failed apply")
 	}
 }
@@ -282,8 +304,8 @@ func TestRunDownloadErrorDoesNotReachWorkDir(t *testing.T) {
 	if stState.st.LastRun.Result != state.ResultFailed {
 		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
 	}
-	if stState.st.AppliedChecksum != "" {
-		t.Fatalf("applied checksum advanced to %q on a failed download", stState.st.AppliedChecksum)
+	if stState.st.Configs["web"].Checksum != "" {
+		t.Fatalf("applied checksum advanced to %q on a failed download", stState.st.Configs["web"].Checksum)
 	}
 }
 
@@ -393,7 +415,7 @@ func TestRunConsistencyAutoCorrectApplies(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}, mof: []byte("// mof")}
 	e, script, stState := newTestEngine(t, pull)
 	e.Config.Policy.ConfigurationMode = "ApplyAndAutoCorrect"
-	stState.st.AppliedChecksum = "abcdef"
+	stState.st.Configs["web"] = state.ConfigState{Checksum: "abcdef"}
 	// The drift-correction path re-applies the currently stored MOF; place it on
 	// disk so the copy step succeeds.
 	dir, err := e.Work.VersionDir("web", "abcdef")

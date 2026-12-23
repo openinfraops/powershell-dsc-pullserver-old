@@ -9,10 +9,10 @@ import (
 // pruneConfigVersions keeps at most MofRetention version directories for a
 // configuration and deletes the older ones, so a node does not accumulate every
 // version it has ever pulled (brief §7.4 retention). The currently-applied
-// checksum is always retained, and the kept set is the most-recently-written
+// checksum (applied) is always retained, and the kept set is the most-recently-written
 // versions. It is a best-effort cleanup: a deletion failure is logged and never
 // aborts the run.
-func (e *Engine) pruneConfigVersions(configName string) {
+func (e *Engine) pruneConfigVersions(configName, applied string) {
 	keep := e.Config.MofRetention
 	if keep < 1 {
 		keep = 1
@@ -24,12 +24,6 @@ func (e *Engine) pruneConfigVersions(configName string) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return
-	}
-
-	// The applied checksum is never pruned.
-	applied := ""
-	if st, err := e.State.Load(); err == nil {
-		applied = st.AppliedChecksum
 	}
 
 	// Order by modification time, newest first, so the newest versions are kept.

@@ -25,7 +25,7 @@ func TestCheckStoredMofIntegrityOKWhenMatches(t *testing.T) {
 	if _, err := writeMOFFilePath(t, e, "web", checksum, mof); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
-	stState.st.AppliedChecksum = checksum
+	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum}
 	if !e.checkStoredMofIntegrity(&stState.st) {
 		t.Fatalf("integrity check must pass for a matching stored MOF")
 	}
@@ -46,7 +46,7 @@ func TestCheckStoredMofIntegrityFailsOnTamper(t *testing.T) {
 	if _, err := writeMOFFilePath(t, e, "web", checksum, []byte("// tampered")); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
-	stState.st.AppliedChecksum = checksum
+	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum}
 	if e.checkStoredMofIntegrity(&stState.st) {
 		t.Fatalf("integrity check must fail when the stored MOF does not match")
 	}
@@ -56,7 +56,7 @@ func TestCheckStoredMofIntegritySkipsNonHashChecksum(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, _, stState := newTestEngine(t, pull)
 	// A non-hash checksum (test fixture) is not an integrity concern.
-	stState.st.AppliedChecksum = "abcdef"
+	stState.st.Configs["web"] = state.ConfigState{Checksum: "abcdef"}
 	if !e.checkStoredMofIntegrity(&stState.st) {
 		t.Fatalf("integrity check must be a no-op for a non-hash checksum")
 	}
@@ -93,7 +93,7 @@ func TestIntegrityMismatchMarksRunFailed(t *testing.T) {
 	if _, err := writeMOFFilePath(t, e, "web", checksum, []byte("// tampered")); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
-	stState.st.AppliedChecksum = checksum
+	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum}
 
 	if err := e.Run(context.Background()); err != nil {
 		// The refresh may or may not surface an error depending on GetDscAction;

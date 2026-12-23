@@ -8,45 +8,45 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
-// checkStoredMofIntegrity re-hashes the currently-applied stored MOF and compares
-// it against the recorded applied checksum (brief §7.4 integrity). A mismatch
-// means the stored copy was altered after it was applied: it logs Event ID 1700
-// (eventID maps an "integrity" message) and reports the run as failed, so the
-// node is never trusted to be in the desired state from a tampered copy. When
-// there is nothing applied yet it is a no-op (not an integrity failure).
+// checkStoredMofIntegrity re-hashes the currently-applied stored MOF for each
+// bound configuration and compares it against the recorded per-config checksum
+// (brief §7.4 integrity). A mismatch means a stored copy was altered after it was
+// applied: it logs Event ID 1700 (eventID maps an "integrity" message) and
+// reports the run as failed, so the node is never trusted to be in the desired
+// state from a tampered copy. When nothing is applied yet it is a no-op.
 //
 // The signature half of the integrity check (a signature over the checksum made
 // with the agent's non-exportable key) is gated on the Windows-store certificate
 // (review S1) and is not performed here; see doc/agent/VERIFY.md.
 func (e *Engine) checkStoredMofIntegrity(st *state.State) bool {
-	if st.AppliedChecksum == "" || len(e.ConfigNames) == 0 {
-		return true
+	ok := true
+	for _, name := range st.ConfigNames {
+		checksum := st.Configs[name].Checksum
+		// Only a canonical lowercase SHA-256 hex checksum (what the engine stores
+		// for a verified MOF) is checked; a missing or non-hash value (e.g. a
+		// test fixture) is not an integrity concern.
+		if checksum == "" || !isSHA256Hex(checksum) {
+			continue
+		}
+		mofPath, err := e.Work.MOFPath(name, checksum)
+		if err != nil {
+			continue
+		}
+		data, err := os.ReadFile(mofPath)
+		if err != nil {
+			// No stored MOF yet (nothing applied): not an integrity failure.
+			continue
+		}
+		sum := sha256.Sum256(data)
+		if hex.EncodeToString(sum[:]) != checksum {
+			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{
+				"config_name": name,
+				"checksum":    checksum,
+			})
+			ok = false
+		}
 	}
-	// Only a canonical lowercase SHA-256 hex checksum (what the engine stores for
-	// a downloaded MOF) is checked; a missing or non-hash value (e.g. a test
-	// fixture) is not an integrity concern.
-	if !isSHA256Hex(st.AppliedChecksum) {
-		return true
-	}
-	configName := e.ConfigNames[0]
-	mofPath, err := e.Work.MOFPath(configName, st.AppliedChecksum)
-	if err != nil {
-		return true
-	}
-	data, err := os.ReadFile(mofPath)
-	if err != nil {
-		// No stored MOF yet (nothing applied): not an integrity failure.
-		return true
-	}
-	sum := sha256.Sum256(data)
-	if hex.EncodeToString(sum[:]) != st.AppliedChecksum {
-		e.warn("integrity", "stored MOF integrity mismatch", map[string]any{
-			"config_name": configName,
-			"checksum":    st.AppliedChecksum,
-		})
-		return false
-	}
-	return true
+	return ok
 }
 
 // isSHA256Hex reports whether s is a 64-character lowercase hex string (the

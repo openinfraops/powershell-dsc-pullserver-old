@@ -2,8 +2,11 @@ package state
 
 import (
 	"errors"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestDefault(t *testing.T) {
@@ -13,6 +16,12 @@ func TestDefault(t *testing.T) {
 	}
 	if st.Enrolment != "pending" {
 		t.Fatalf("Enrolment = %q, want pending", st.Enrolment)
+	}
+	if st.Configs == nil {
+		t.Fatalf("Configs must be a non-nil map")
+	}
+	if len(st.Configs) != 0 {
+		t.Fatalf("Configs = %v, want empty", st.Configs)
 	}
 }
 
@@ -34,8 +43,10 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	want.Enrolled = true
 	want.Enrolment = "enrolled"
 	want.AgentID = "550e8400-e29b-41d4-a716-446655440000"
-	want.AppliedChecksum = "abc123"
-	want.LastRun = RunInfo{Type: RunTypeRefresh, Result: ResultOK, Checksum: "abc123"}
+	want.ConfigNames = []string{"app", "web"}
+	want.Configs["app"] = ConfigState{Checksum: "checksum-a", AppliedAt: time.Now()}
+	want.Configs["web"] = ConfigState{Checksum: "checksum-b", AppliedAt: time.Now()}
+	want.LastRun = RunInfo{Type: RunTypeRefresh, Result: ResultOK, Checksum: "checksum-a"}
 	if err := s.Save(want); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -43,11 +54,72 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if !got.Enrolled || got.AgentID != want.AgentID || got.AppliedChecksum != "abc123" {
+	if !got.Enrolled || got.AgentID != want.AgentID {
 		t.Fatalf("roundtrip mismatch: %+v", got)
+	}
+	if len(got.ConfigNames) != 2 || got.ConfigNames[0] != "app" || got.ConfigNames[1] != "web" {
+		t.Fatalf("config names mismatch: %v", got.ConfigNames)
+	}
+	if got.Configs["app"].Checksum != "checksum-a" || got.Configs["web"].Checksum != "checksum-b" {
+		t.Fatalf("per-config checksums mismatch: %+v", got.Configs)
 	}
 	if got.LastRun.Type != RunTypeRefresh || got.LastRun.Result != ResultOK {
 		t.Fatalf("last run mismatch: %+v", got.LastRun)
+	}
+}
+
+func TestAppliedChecksumOf(t *testing.T) {
+	st := Default()
+	st.ConfigNames = []string{"app"}
+	st.Configs["app"] = ConfigState{Checksum: "the-app-checksum"}
+	if got := st.AppliedChecksumOf("app"); got != "the-app-checksum" {
+		t.Fatalf("AppliedChecksumOf(app) = %q", got)
+	}
+	if got := st.AppliedChecksumOf("missing"); got != "" {
+		t.Fatalf("AppliedChecksumOf(missing) = %q, want empty", got)
+	}
+}
+
+func TestLoadV1MigratesToV2(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	// Write a schema-1 state that carries the old node-wide applied_checksum.
+	v1 := `{"schema_version":1,"enrolled":true,"enrolment":"enrolled","agent_id":"id-1","applied_checksum":"old-checksum","config_names":["app"]}`
+	if err := os.WriteFile(path, []byte(v1), 0o600); err != nil {
+		t.Fatalf("write v1: %v", err)
+	}
+	s := NewStore(path)
+	st, err := s.Load()
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if st.SchemaVersion != 2 {
+		t.Fatalf("SchemaVersion = %d, want 2", st.SchemaVersion)
+	}
+	if st.Configs == nil {
+		t.Fatalf("Configs must be non-nil after migration")
+	}
+	if len(st.Configs) != 0 {
+		t.Fatalf("Configs = %v, want empty after migration", st.Configs)
+	}
+	// The migrated value is written back.
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read back: %v", err)
+	}
+	if !strings.Contains(string(raw), `"schema_version": 2`) {
+		t.Fatalf("migrated state not written back: %s", string(raw))
+	}
+}
+
+func TestLoadNewerSchemaFails(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	v3 := `{"schema_version":3,"enrolled":true}`
+	if err := os.WriteFile(path, []byte(v3), 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	s := NewStore(path)
+	if _, err := s.Load(); err == nil {
+		t.Fatalf("Load of a newer schema must return an error")
 	}
 }
 

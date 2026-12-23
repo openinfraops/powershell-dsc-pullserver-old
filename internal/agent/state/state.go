@@ -16,7 +16,7 @@ import (
 )
 
 // SchemaVersion is the current on-disk state schema.
-const SchemaVersion = 1 // +1 for each incompatible change
+const SchemaVersion = 2 // +1 for each incompatible change
 
 // RunType identifies what a run did.
 const (
@@ -42,6 +42,26 @@ type RunInfo struct {
 	ErrorCode string    `json:"error_code"`
 }
 
+// ConfigState records the per-configuration state the agent tracks for one
+// bound configuration (R1). It is the replacement for the single, node-wide
+// applied-checksum field: a node can be bound to several configurations and must
+// track one checksum (and one failure) per configuration.
+type ConfigState struct {
+	// Checksum is the lowercase hex SHA-256 of the last successfully applied MOF
+	// for this configuration. Empty when it was never successfully applied.
+	Checksum string `json:"checksum"`
+	// AppliedAt is when the checksum was last recorded as applied.
+	AppliedAt time.Time `json:"applied_at"`
+	// LastFailedChecksum is the checksum of the last MOF that failed to apply,
+	// when one is recorded.
+	LastFailedChecksum string `json:"last_failed_checksum,omitempty"`
+	// LastError is the escaped, capped error for the last failed apply.
+	LastError string `json:"last_error,omitempty"`
+	// Signature is the base64 PKCS1v15 SHA-256 signature over the canonical
+	// signed MOF string (brief §7.4, R9). Stored when a signer is available.
+	Signature string `json:"signature,omitempty"`
+}
+
 // State is the persisted agent state.
 type State struct {
 	SchemaVersion   int    `json:"schema_version"`
@@ -49,11 +69,15 @@ type State struct {
 	Enrolment       string `json:"enrolment"` // pending|enrolled|expired
 	AgentID         string `json:"agent_id"`
 	ConfigHash      string `json:"config_hash"`
-	AppliedChecksum string `json:"applied_checksum"`
 	IndicatesReboot bool   `json:"indicates_reboot"`
-	// ConfigNames are the configurations the node is bound to. Populated at
-	// enrolment and refreshed at each pull; drives the GetDscAction ClientStatus.
+	// ConfigNames are the configurations the node is bound to, in the order the
+	// pull server reported them. Populated/refreshed at each pull; drives the
+	// GetDscAction ClientStatus (R1).
 	ConfigNames []string `json:"config_names"`
+	// Configs holds one checksum/state per bound configuration (R1), keyed by
+	// configuration name. It replaces the old single node-wide applied-checksum
+	// field.
+	Configs map[string]ConfigState `json:"configs"`
 	// LCMPrevious holds the LCM settings captured before the agent neutralised
 	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it after a
 	// restart or crash (WP8). It is only written at enrolment; it survives a
@@ -77,7 +101,7 @@ func NewStore(path string) *Store { return &Store{path: path} }
 
 // Default returns a fresh, valid State.
 func Default() State {
-	return State{SchemaVersion: SchemaVersion, Enrolment: "pending"}
+	return State{SchemaVersion: SchemaVersion, Enrolment: "pending", Configs: map[string]ConfigState{}}
 }
 
 // BoundConfigs returns the bound configuration names, or an empty slice. It is a
@@ -87,6 +111,12 @@ func (s State) BoundConfigs() []string {
 		return nil
 	}
 	return s.ConfigNames
+}
+
+// AppliedChecksumOf returns the applied checksum for a single configuration name,
+// or "" when that configuration is not bound or was never applied.
+func (s State) AppliedChecksumOf(name string) string {
+	return s.Configs[name].Checksum
 }
 
 // Load reads the state file, returning Default() when it does not exist yet.
@@ -146,7 +176,37 @@ func (s *Store) load() (State, error) {
 	if st.SchemaVersion == 0 {
 		st.SchemaVersion = SchemaVersion
 	}
+	// Migrate an older schema to the current one. There is no installed base for
+	// the pre-2 schema, so schema 1 is read and its node-wide applied_checksum is
+	// dropped: the per-config Configs map starts empty and the next cycle
+	// re-pulls and re-applies (a one-time re-pull is acceptable and intended).
+	if st.SchemaVersion < SchemaVersion {
+		if err := s.migrate(&st); err != nil {
+			return State{}, err
+		}
+	}
+	if st.SchemaVersion > SchemaVersion {
+		return State{}, fmt.Errorf("state: written by a newer agent (schema %d, want <= %d)", st.SchemaVersion, SchemaVersion)
+	}
 	return st, nil
+}
+
+// migrate upgrades st (already decoded) from an older schema to the current one,
+// writing the migrated value back atomically.
+func (s *Store) migrate(st *State) error {
+	if st.SchemaVersion < 2 {
+		// 1 -> 2: the node-wide applied_checksum is replaced by a per-config
+		// Configs map. The old field is simply dropped (json ignores unknown
+		// fields on read, so it is already gone); set the map to empty so the
+		// next cycle re-pulls and re-applies.
+		st.Configs = map[string]ConfigState{}
+	}
+	st.SchemaVersion = SchemaVersion
+	data, err := json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return fmt.Errorf("state: migrate marshal: %w", err)
+	}
+	return s.write(data)
 }
 
 func (s *Store) write(data []byte) error {

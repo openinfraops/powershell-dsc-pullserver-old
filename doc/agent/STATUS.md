@@ -79,3 +79,10 @@ means it is a placeholder. Nothing is marked done on a stub.
 - MSI packaging, signed releases, `agent-v*` release workflow (later releases; unsigned pre-release is documented).
 - `diagnose` D2 (proxy sources), D6 (DSC event log), D7 disk-space/clock-skew sub-checks (Windows-registry/event-log/`GetDiskFreeSpaceEx`).
 
+## Round 2 (R1–R14, review findings on `11312dd`)
+
+| Task | Status | What was done | Tests added | What remains |
+|---|---|---|---|---|
+| R1 — bound names + one checksum per configuration (B1, B2) | done | `state` schema bumped to 2: `AppliedChecksum` removed, a `Configs map[string]ConfigState` added (checksum, applied_at, last_failed_checksum, last_error). Schema-1 loads are migrated (read, drop the old field, empty `Configs`, write back); schema>2 is refused. `State.AppliedChecksumOf(name)` added. `engine.Engine` no longer carries `ConfigNames`; it reads `st.ConfigNames` each run. `runRefresh` builds the `ClientStatus` from per-config checksums (empty non-nil slice when nothing bound, so the body is `{"ClientStatus":[]}`), validates every returned name with `names.ConfigName` (an invalid name changes nothing), learns/refreshes the bound set and prunes dropped configs, then applies only the requested ones. `applyOne` records the per-config checksum on success and `LastFailedChecksum`/`LastError` (escaped) on any post-download failure. `reapplyCurrent` uses `applyStored` (removes its run dir on every path — no defer in the loop, B4). `RunInfo.Checksum` is the single-config checksum, else "". `logx.Escape` added for the escaped error. | `state`: `TestLoadV1MigratesToV2`, `TestLoadNewerSchemaFails`, `TestAppliedChecksumOf`, round-trip + non-nil `Configs`. `engine`: `TestFirstCycleLearnsNamesFromServer`, `TestSecondCycleSendsPerConfigChecksums`, `TestSecondCycleNoDownloadWhenServerSaysOK`, `TestServerChangesOneConfig`, `TestFailureOfOneConfigKeepsOther`, `TestServerDropsAConfig`, `TestInvalidConfigNameFromServerChangesNothing`, `TestReapplyCurrentRemovesEveryRunDir`. `dscpm`: `TestEmptyClientStatusSerialisesAsEmptyArray`. | None. |
+
+

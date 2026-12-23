@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // writeVersion creates a version directory configs\<name>\<checksum> with the
@@ -38,7 +40,7 @@ func versionDirs(t *testing.T, cfgDir string) []string {
 
 func TestPruneConfigVersionsKeepsAppliedAndNewest(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
-	e, _, stState := newTestEngine(t, pull)
+	e, _, _ := newTestEngine(t, pull)
 	e.Config.MofRetention = 3
 
 	cfgDir, err := e.Work.ConfigDir("web")
@@ -52,9 +54,8 @@ func TestPruneConfigVersionsKeepsAppliedAndNewest(t *testing.T) {
 	writeVersion(t, cfgDir, "mid", base.Add(2*time.Hour))
 	writeVersion(t, cfgDir, "new", base.Add(3*time.Hour))
 	writeVersion(t, cfgDir, "keep-me", base.Add(4*time.Hour))
-	stState.st.AppliedChecksum = "keep-me"
 
-	e.pruneConfigVersions("web")
+	e.pruneConfigVersions("web", "keep-me")
 
 	remaining := versionDirs(t, cfgDir)
 	if len(remaining) != 3 {
@@ -84,7 +85,7 @@ func TestPruneConfigVersionsKeepsAppliedAndNewest(t *testing.T) {
 
 func TestPruneConfigVersionsNeverRemovesApplied(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
-	e, _, stState := newTestEngine(t, pull)
+	e, _, _ := newTestEngine(t, pull)
 	// retention=1 but the applied checksum is the oldest: it must still survive.
 	e.Config.MofRetention = 1
 
@@ -93,9 +94,8 @@ func TestPruneConfigVersionsNeverRemovesApplied(t *testing.T) {
 	writeVersion(t, cfgDir, "applied-old", base)
 	writeVersion(t, cfgDir, "temp", base.Add(time.Hour))
 	writeVersion(t, cfgDir, "temp2", base.Add(2*time.Hour))
-	stState.st.AppliedChecksum = "applied-old"
 
-	e.pruneConfigVersions("web")
+	e.pruneConfigVersions("web", "applied-old")
 
 	remaining := versionDirs(t, cfgDir)
 	if len(remaining) != 1 {
@@ -116,13 +116,13 @@ func TestApplyTriggersRetention(t *testing.T) {
 	writeVersion(t, cfgDir, "midv", base.Add(time.Hour))
 	// The apply downloads a fresh version (checksum abcdef) and should leave
 	// only the applied version + one other.
-	stState.st.AppliedChecksum = "oldv" // will be superseded by abcdef on apply
+	stState.st.Configs["web"] = state.ConfigState{Checksum: "oldv"} // will be superseded by abcdef on apply
 
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if stState.st.AppliedChecksum != "abcdef" {
-		t.Fatalf("applied checksum = %q", stState.st.AppliedChecksum)
+	if stState.st.Configs["web"].Checksum != "abcdef" {
+		t.Fatalf("applied checksum = %q", stState.st.Configs["web"].Checksum)
 	}
 	remaining := versionDirs(t, cfgDir)
 	if len(remaining) > 2 {

@@ -23,6 +23,24 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 )
 
+// TestEmptyClientStatusSerialisesAsEmptyArray is the R1 regression: when the
+// agent has no bound configurations the GetDscAction body must serialise as
+// {"ClientStatus":[]} (an empty array), never null, so the server learns the
+// node's bound names on the first cycle.
+func TestEmptyClientStatusSerialisesAsEmptyArray(t *testing.T) {
+	req := GetDscActionRequest{ClientStatus: []ClientStatus{}}
+	body, err := json.Marshal(req)
+	if err != nil {
+		t.Fatalf("marshal: %v", err)
+	}
+	if !strings.Contains(string(body), `"ClientStatus":[]`) {
+		t.Fatalf("body = %s, want ClientStatus to serialise as an empty array", body)
+	}
+	if strings.Contains(string(body), `"ClientStatus":null`) {
+		t.Fatalf("body = %s, ClientStatus must not be null", body)
+	}
+}
+
 const (
 	// testAgentID is a valid GUID used by the tests (the LCM AgentId is a GUID).
 	testAgentID = "11111111-1111-1111-1111-111111111111"

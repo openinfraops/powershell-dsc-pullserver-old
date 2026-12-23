@@ -12,6 +12,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
@@ -108,9 +109,6 @@ type StateStore interface {
 type Engine struct {
 	AgentID string
 	Config  config.Config
-	// ConfigNames are the configurations the node is bound to (from the pull
-	// server at registration). Used to build the GetDscAction ClientStatus list.
-	ConfigNames []string
 	// Work is the on-disk layout (brief §7.4). It is the single source of the
 	// tmp/configs/run/modules paths.
 	Work    *paths.Layout
@@ -143,21 +141,22 @@ type RebootHandler interface {
 	TriggerReboot(ctx context.Context) error
 }
 
-// New returns an Engine bound to agentID with the given dependencies.
-func New(agentID string, cfg config.Config, configNames []string, work *paths.Layout, pull Puller, script Scripter, mods ModuleInstaller, st StateStore, log *logx.Logger) *Engine {
+// New returns an Engine bound to agentID with the given dependencies. The bound
+// configuration names are read from the StateStore at each run (R1); they are
+// not a constructor parameter.
+func New(agentID string, cfg config.Config, work *paths.Layout, pull Puller, script Scripter, mods ModuleInstaller, st StateStore, log *logx.Logger) *Engine {
 	return &Engine{
-		AgentID:     agentID,
-		Config:      cfg,
-		ConfigNames: configNames,
-		Work:        work,
-		Guard:       paths.NoopGuard(),
-		Pull:        pull,
-		Script:      script,
-		Modules:     mods,
-		State:       st,
-		Log:         log,
-		Now:         time.Now,
-		NewJobID:    newGUID,
+		AgentID:  agentID,
+		Config:   cfg,
+		Work:     work,
+		Guard:    paths.NoopGuard(),
+		Pull:     pull,
+		Script:   script,
+		Modules:  mods,
+		State:    st,
+		Log:      log,
+		Now:      time.Now,
+		NewJobID: newGUID,
 	}
 }
 
@@ -191,7 +190,7 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 	jobID := e.newJobID()
 	st.LastRun.Type = runType
 	st.LastRun.Start = start
-	st.LastRun.Checksum = st.AppliedChecksum
+	st.LastRun.Checksum = checksumForRun(st)
 	st.LastRun.Result = state.ResultOK
 	st.LastRun.ErrorCode = ""
 
@@ -222,6 +221,27 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		return errors.New("engine: nil action response")
 	}
 
+	// Validate the names the server wants to talk about before touching any state
+	// (R1): an invalid name means the server (or a MITM) is not trustworthy, so
+	// nothing is changed and nothing is downloaded.
+	if err := validateActionNames(action); err != nil {
+		return err
+	}
+	if len(action.Details) > 0 {
+		// Learn/refresh the bound names and drop any Configs entry no longer bound
+		// (R1). Files are not deleted here; retention (R5) handles cleanup.
+		updateBoundConfigs(st, action.Details)
+		if err := e.State.Update(func(s *state.State) error {
+			updateBoundConfigs(s, action.Details)
+			return nil
+		}); err != nil {
+			return fmt.Errorf("engine: update bound configs: %w", err)
+		}
+	} else {
+		// No configuration details: keep the current state and report a heartbeat.
+		e.warn("pull", "server returned no configuration details", nil)
+	}
+
 	appliedAny, applyFailures := e.applyRequested(ctx, st, action)
 
 	// Report the run (always report, even when nothing was applied, so the server
@@ -236,7 +256,7 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	if e.shouldReboot(rep) {
 		st.LastRun.Result = state.ResultReboot
 	}
-	st.LastRun.Checksum = st.AppliedChecksum
+	st.LastRun.Checksum = checksumForRun(*st)
 
 	// A failed apply is a failed run (F3). The report was already sent so the
 	// server sees a Failure; the error propagates so the run is not "validated".
@@ -291,7 +311,7 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 	} else {
 		st.LastRun.Result = state.ResultOK
 	}
-	st.LastRun.Checksum = st.AppliedChecksum
+	st.LastRun.Checksum = checksumForRun(*st)
 	return nil
 }
 
@@ -318,7 +338,9 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 }
 
 // applyOne downloads, verifies, installs modules for and applies one
-// configuration. On success it records the applied checksum in state (F8).
+// configuration. On success it records the per-config applied checksum in state
+// (R1, F8). On failure at any step after the download it records the failed
+// checksum and an escaped error, leaving the applied Checksum untouched.
 func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) error {
 	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
 	if err != nil {
@@ -326,11 +348,13 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	}
 	// The checksum was verified by the adapter (fail closed); store the MOF.
 	if _, err := e.writeMof(configName, checksum, mof); err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return err
 	}
 	// Install any modules the MOF requires (F9). A module failure keeps the
 	// previous applied configuration and reports; it does not apply.
 	if err := e.installModules(ctx, configName, mof); err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return err
 	}
 
@@ -339,70 +363,111 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	// by the layout so no server text reaches the command line (S7).
 	runDir, err := e.Work.RunDir(e.newJobID())
 	if err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return err
 	}
 	if err := e.Guard.Ensure(runDir); err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return err
 	}
 	if _, err := e.copyMofToRunDir(configName, checksum, runDir); err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return err
 	}
 	defer e.removeRunDir(runDir)
 
 	res, err := e.Script.Apply(ctx, runDir)
 	if err != nil {
+		e.recordApplyFailure(st, configName, checksum, err)
 		return fmt.Errorf("apply config %q: %w", configName, err)
 	}
 	// F3: a non-success apply result is a failure, never a silent success.
 	if !isApplySuccess(res.Status) {
-		return fmt.Errorf("apply config %q: status %q", configName, nonEmpty(res.Status, "unknown"))
+		failErr := fmt.Errorf("status %q", nonEmpty(res.Status, "unknown"))
+		e.recordApplyFailure(st, configName, checksum, failErr)
+		return fmt.Errorf("apply config %q: %w", configName, failErr)
 	}
 
-	// F8: only a successful apply advances the applied checksum.
+	// F8: only a successful apply advances the per-config checksum, clears the
+	// recorded failure and stamps the time (R1).
+	now := e.Now()
 	if err := e.State.Update(func(s *state.State) error {
-		s.AppliedChecksum = checksum
+		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("record applied checksum: %w", err)
 	}
-	// Reflect it in the in-memory copy used for the report/statuses.
-	st.AppliedChecksum = checksum
+	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
-	e.pruneConfigVersions(configName)
+	e.pruneConfigVersions(configName, checksum)
 	return nil
 }
 
-// reapplyCurrent re-applies the current stored MOF (drift correction in
+// recordApplyFailure records a per-config failure after a download: the failed
+// checksum and an escaped error (rule 8). It leaves the applied Checksum
+// untouched so a failed apply never silently "succeeds" (R1, F8).
+func (e *Engine) recordApplyFailure(st *state.State, configName, checksum string, cause error) {
+	cs := st.Configs[configName]
+	cs.LastFailedChecksum = checksum
+	cs.LastError = logx.Escape(cause.Error())
+	st.Configs[configName] = cs
+	_ = e.State.Update(func(s *state.State) error {
+		c := s.Configs[configName]
+		c.LastFailedChecksum = checksum
+		c.LastError = logx.Escape(cause.Error())
+		s.Configs[configName] = c
+		return nil
+	})
+}
+
+// reapplyCurrent re-applies the currently stored MOF for every bound
+// configuration that has an applied checksum (drift correction in
 // ApplyAndAutoCorrect). It returns whether it applied and any failure count.
+// It uses applyStored, which removes its run directory on every path, so no run
+// directory leaks (review B4).
 func (e *Engine) reapplyCurrent(ctx context.Context, st *state.State) (bool, int) {
-	if st.AppliedChecksum == "" || len(e.ConfigNames) == 0 {
-		return false, 0
-	}
 	failures := 0
 	appliedAny := false
-	for _, name := range e.ConfigNames {
-		runDir, err := e.Work.RunDir(e.newJobID())
-		if err != nil {
-			failures++
+	for _, name := range st.ConfigNames {
+		checksum := st.Configs[name].Checksum
+		if checksum == "" {
 			continue
 		}
-		if err := e.Guard.Ensure(runDir); err != nil {
+		if err := e.applyStored(ctx, name, checksum); err != nil {
 			failures++
-			continue
-		}
-		if _, err := e.copyMofToRunDir(name, st.AppliedChecksum, runDir); err != nil {
-			failures++
-			continue
-		}
-		defer e.removeRunDir(runDir)
-		res, err := e.Script.Apply(ctx, runDir)
-		if err != nil || !isApplySuccess(res.Status) {
-			failures++
+			e.info("apply", "stored config re-apply failed", map[string]any{
+				"config_name": name,
+				"error":       err.Error(),
+			})
 			continue
 		}
 		appliedAny = true
 	}
 	return appliedAny, failures
+}
+
+// applyStored copies the stored MOF for name/checksum into a fresh per-run
+// directory, applies it and removes that directory on every path (review B4).
+func (e *Engine) applyStored(ctx context.Context, name, checksum string) error {
+	runDir, err := e.Work.RunDir(e.newJobID())
+	if err != nil {
+		return err
+	}
+	if err := e.Guard.Ensure(runDir); err != nil {
+		return err
+	}
+	defer e.removeRunDir(runDir)
+	if _, err := e.copyMofToRunDir(name, checksum, runDir); err != nil {
+		return err
+	}
+	res, err := e.Script.Apply(ctx, runDir)
+	if err != nil {
+		return fmt.Errorf("apply stored config %q: %w", name, err)
+	}
+	if !isApplySuccess(res.Status) {
+		return fmt.Errorf("apply stored config %q: status %q", name, nonEmpty(res.Status, "unknown"))
+	}
+	return nil
 }
 
 // shouldApply reports whether a detail requires an apply.
@@ -460,7 +525,7 @@ func (e *Engine) buildReport(ctx context.Context, st *state.State, jobID string,
 			return nil
 		})
 	}
-	return report.Map(res, "", st.AppliedChecksum, start, e.Now())
+	return report.Map(res, "", checksumForRun(*st), start, e.Now())
 }
 
 // deliverReport sends the report to the server.
@@ -469,22 +534,62 @@ func (e *Engine) deliverReport(ctx context.Context, agentID string, rep report.W
 	return e.Pull.SendReport(ctx, agentID, rep)
 }
 
-// currentStatuses builds the ClientStatus list from the applied config names and
-// their checksums. Without a per-config checksum we report the applied checksum
-// for each bound configuration so the server can decide whether to re-apply.
+// currentStatuses builds the ClientStatus list from the bound configuration
+// names and their per-config checksums (R1). When no configuration is bound it
+// returns an empty, non-nil slice so the body serialises as {"ClientStatus":[]}
+// and never as null (that is how the agent learns its bound names).
 func (e *Engine) currentStatuses(st state.State) []ClientStatus {
-	if len(e.ConfigNames) == 0 {
-		return nil
-	}
-	out := make([]ClientStatus, 0, len(e.ConfigNames))
-	for _, name := range e.ConfigNames {
+	out := make([]ClientStatus, 0, len(st.ConfigNames))
+	for _, name := range st.ConfigNames {
 		out = append(out, ClientStatus{
-			Checksum:          st.AppliedChecksum,
+			Checksum:          st.Configs[name].Checksum,
 			ChecksumAlgorithm: "SHA-256",
 			ConfigurationName: name,
 		})
 	}
 	return out
+}
+
+// validateActionNames rejects a GetDscAction response whose configuration names
+// are not valid identifiers. An invalid name means the server (or a MITM) is not
+// trustworthy: the caller changes nothing and downloads nothing (R1).
+func validateActionNames(action *ActionResponse) error {
+	for _, d := range action.Details {
+		if err := names.ConfigName(d.ConfigurationName); err != nil {
+			return fmt.Errorf("engine: server returned an invalid configuration name %q", d.ConfigurationName)
+		}
+	}
+	return nil
+}
+
+// updateBoundConfigs sets the state's bound names to the response order (deduped)
+// and drops any Configs key no longer bound. It never deletes files (retention
+// does that, R5).
+func updateBoundConfigs(st *state.State, details []ActionDetail) {
+	names := make([]string, 0, len(details))
+	seen := map[string]bool{}
+	for _, d := range details {
+		if seen[d.ConfigurationName] {
+			continue
+		}
+		seen[d.ConfigurationName] = true
+		names = append(names, d.ConfigurationName)
+	}
+	st.ConfigNames = names
+	for name := range st.Configs {
+		if !seen[name] {
+			delete(st.Configs, name)
+		}
+	}
+}
+
+// checksumForRun returns the checksum to record for a run: the applied checksum
+// of the only bound configuration when exactly one is bound, otherwise "" (R1).
+func checksumForRun(st state.State) string {
+	if len(st.ConfigNames) != 1 {
+		return ""
+	}
+	return st.Configs[st.ConfigNames[0]].Checksum
 }
 
 // shouldReboot decides whether a run must reboot. It only reboots when the run

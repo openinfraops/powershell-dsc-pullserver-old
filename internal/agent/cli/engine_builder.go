@@ -150,7 +150,6 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	eng := engine.New(
 		st.AgentID,
 		cfg,
-		st.BoundConfigs(),
 		work,
 		engine.NewPuller(client),
 		engine.NewScripter(runner),
