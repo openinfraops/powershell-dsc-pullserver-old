@@ -244,3 +244,17 @@ func (s *Store) Signer() (tls.Certificate, crypto.Signer, error) {
 func base64Std(b []byte) string {
 	return base64.StdEncoding.EncodeToString(b)
 }
+
+// Remove deletes the on-disk certificate and private key (the agent's identity).
+// It is used by `dsc-agent uninstall --remove-cert`. It is best-effort: a
+// missing file is not an error, so removing an already-removed identity is a
+// no-op. On Windows the certificate is a store entry (S1); removing the store
+// entry is gated on the spike and recorded as a VERIFY item.
+func (s *Store) Remove() error {
+	for _, p := range []string{s.certPath(), s.keyPath()} {
+		if err := os.Remove(p); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("certstore: remove %s: %w", p, err)
+		}
+	}
+	return nil
+}

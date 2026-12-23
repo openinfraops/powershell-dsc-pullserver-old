@@ -195,6 +195,14 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 	st.LastRun.Result = state.ResultOK
 	st.LastRun.ErrorCode = ""
 
+	// At every cycle re-hash the currently-applied stored MOF (brief §7.4). A
+	// mismatch raises Event ID 1700 and is surfaced below as a failed run, so a
+	// tampered local copy is never trusted for the desired state.
+	if !e.checkStoredMofIntegrity(&st) {
+		st.LastRun.Result = state.ResultFailed
+		st.LastRun.ErrorCode = "mof_integrity_failure"
+	}
+
 	if runType == state.RunTypeConsistency {
 		err = e.runConsistency(ctx, &st, jobID, start)
 	} else {
@@ -359,6 +367,8 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	}
 	// Reflect it in the in-memory copy used for the report/statuses.
 	st.AppliedChecksum = checksum
+	// Retention: keep only the last MofRetention versions (brief §7.4).
+	e.pruneConfigVersions(configName)
 	return nil
 }
 
@@ -603,6 +613,13 @@ func (e *Engine) newJobID() string {
 func (e *Engine) info(phase, msg string, extra map[string]any) {
 	if e.Log != nil {
 		e.Log.Info(phase, msg, extra)
+	}
+}
+
+// warn logs a best-effort warning (warnings/errors also reach the event log).
+func (e *Engine) warn(phase, msg string, extra map[string]any) {
+	if e.Log != nil {
+		e.Log.Warn(phase, msg, extra)
 	}
 }
 

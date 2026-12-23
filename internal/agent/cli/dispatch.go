@@ -28,6 +28,8 @@ func (a *App) Run(args []string) int {
 		return a.runDiagnose(rest)
 	case "lcm":
 		return a.runLcm(rest)
+	case "logs":
+		return a.runLogs(rest)
 	case "install":
 		return a.runInstall(rest)
 	case "uninstall":
@@ -50,8 +52,9 @@ func (a *App) usage() {
 		"status",
 		"diagnose",
 		"lcm show|neutralise|restore",
+		"logs --tail <n>",
 		"install [--purge]",
-		"uninstall [--purge]",
+		"uninstall [--purge] [--keep-lcm-neutral] [--remove-cert]",
 		"run",
 	} {
 		fmt.Fprintln(a.Stderr, "  "+c)

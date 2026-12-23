@@ -179,27 +179,40 @@ func sanitize(s string) string {
 	return b.String()
 }
 
-// eventID maps a component/message to a fixed Application event-log ID.
+// eventID maps a component/message to a fixed Application event-log ID. The
+// mapping is by message content (the component alone is not specific enough);
+// the canonical table is documented in doc/agent/README.md.
 func eventID(component, msg string) uint32 {
+	m := strings.ToLower(msg)
 	switch {
-	case strings.HasPrefix(msg, "service started"):
+	case strings.HasPrefix(m, "service started"):
 		return 1000
-	case strings.HasPrefix(msg, "service stopped"):
+	case strings.HasPrefix(m, "service stopped"):
 		return 1001
-	case strings.Contains(msg, "enrolment success"):
+	case strings.Contains(m, "enrolment success"):
 		return 1100
-	case strings.Contains(msg, "enrolment"):
+	case strings.Contains(m, "enrolment"):
 		return 1101
-	case strings.Contains(msg, "applied"):
-		return 1200
-	case strings.Contains(msg, "apply failed"):
+	case strings.Contains(m, "apply failed"):
 		return 1201
-	case strings.Contains(msg, "drift"):
+	case strings.Contains(m, "applied"):
+		return 1200
+	case strings.Contains(m, "drift"):
 		return 1202
-	case strings.Contains(msg, "reboot"):
+	case strings.Contains(m, "reboot performed"), strings.Contains(m, "triggering reboot"):
+		return 1301
+	case strings.Contains(m, "reboot"):
 		return 1300
-	case strings.Contains(msg, "no longer"):
+	case strings.Contains(m, "no longer neutral"):
 		return 1400
+	case strings.Contains(m, "certificate problem"):
+		return 1501
+	case strings.Contains(m, "certificate rotated"), strings.Contains(m, "cert rotated"):
+		return 1500
+	case strings.Contains(m, "server unreachable"), strings.Contains(m, "unreachable"):
+		return 1600
+	case strings.Contains(m, "integrity"):
+		return 1700
 	default:
 		return 1500
 	}
