@@ -140,6 +140,16 @@ func (f *agentsFlow) buildAgentListQuery() (string, []interface{}, bool) {
 	if f.r.URL.Query().Get("reboot_loop") == "true" {
 		q += " AND reboot_loop = 1"
 	}
+	// Deployment-status filter (2.0.0-rc3): ?config_apply_state=applied|pending|
+	// failed|unknown, and ?config_apply_state=not_applied matches everything that
+	// is not currently applied.
+	switch f.r.URL.Query().Get("config_apply_state") {
+	case "applied", "pending", "failed", "unknown":
+		q += " AND config_apply_state = ?"
+		args = append(args, f.r.URL.Query().Get("config_apply_state"))
+	case "not_applied":
+		q += " AND config_apply_state <> 'applied'"
+	}
 	for _, rawTag := range f.r.URL.Query()["tag"] {
 		tagKey, tagValue, found := strings.Cut(rawTag, ":")
 		if !found || tagKey == "" || tagValue == "" {

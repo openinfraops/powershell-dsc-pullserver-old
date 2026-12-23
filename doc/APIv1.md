@@ -90,10 +90,12 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 - Query params supported:
 	- `count=1`: return only the total count.
 	- `stats` (ex: `/api/v1/agents?stats`): return agent counts by status buckets:
-		- `compliant` (`state` in `success|ok`)
+		- `compliant` (`config_apply_state=applied` **and** `state` in `success|ok`)
 		- `failed` (`state=failure`)
 		- `pending_enroll` (`state=waiting_for_registration`)
-		- `pending_apply` (`state=pending_apply`)
+		- `pending_apply` (`state=pending_apply`, legacy — no longer used for compliance)
+		- `pending_config` (`config_apply_state=pending`, the deployment status)
+	- `config_apply_state=<applied|pending|failed|unknown>`: filter by the deployment status (2.0.0-rc3). `config_apply_state=not_applied` matches everything except `applied`.
 	- `node_name=<name>`: filter by exact node name.
 	- `has_error_last_report=true|false`: filter by last report error status.
 	- `reboot_pending=true|false`: filter by whether the node currently has a reboot pending.
@@ -108,7 +110,10 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 	- `reboot_requested_by` (string, optional): identifier of the resource that requested the reboot, in the form `<ModuleName|SourceInfo>:<ResourceId>`.
 	- `reboot_loop` (boolean): whether the node has requested a reboot on N consecutive reports (default 3) over at least M minutes (default 60), i.e. it is stuck in a reboot loop.
 	- `reboot_request_count` (integer): number of consecutive reports with the reboot flag set.
-- The `stats` response additionally includes `reboot_pending` (nodes currently pending a reboot) and `reboot_loop` (nodes flagged in a reboot loop) counters.
+- Response objects include the deployment status (2.0.0-rc3), kept separate from `state`:
+	- `config_apply_state` (string): `applied` | `pending` | `failed` | `unknown` — whether the node runs the current target configuration (see `doc/dscpull/rollout.md`).
+	- `config_apply_checked_at` (string, optional): timestamp (UTC) of the last `config_apply_state` transition.
+- The `stats` response additionally includes `reboot_pending` (nodes currently pending a reboot), `reboot_loop` (nodes flagged in a reboot loop) and `pending_config` (nodes whose deployment status is `pending`) counters.
 
 ### POST `/api/v1/agents/preenroll`
 - **Admin only.** Pre-enroll an agent before its first registration, giving it a temporary `TEMP-*` id and optionally applying initial tags (e.g. `environment`) that the first configuration compile needs.

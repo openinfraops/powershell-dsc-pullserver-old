@@ -214,6 +214,25 @@ test database that ran those builds.
 **Drift events.** Open drift events are now resolved when a resource is observed
 compliant, whatever configuration checksum they were recorded under.
 
+**Deployment status is separate from the last report result (2.0.0-rc3).** The
+new migration `0003_v2_0_0_config_apply_state` adds two columns to `agents`:
+`config_apply_state` (`applied` / `pending` / `failed` / `unknown`) and
+`config_apply_checked_at`. They record whether the node runs the **current
+target** configuration, independently of `state`, which keeps holding only the
+last report result. The dashboard "Compliant" tile now counts nodes whose
+`config_apply_state` is `applied` **and** whose last report was a `Success`;
+nodes that are simply `pending` are shown under "Update pending" instead.
+
+**Expected observable change right after an upgrade:** a node that was held back
+by a closed gate or quarantine (or simply never served/applied the latest target)
+kept reporting its old MOF with `Success`, and before this change the dashboard
+counted it as compliant. After upgrading, such a node is correctly reported as
+`pending` / "Update pending", so the "Compliant" count may **drop** for nodes that
+are in fact pending. That is the intended fix (see `doc/dscpull/rollout.md`, the
+"Deployment status vs. last report result" section). The deployment status is
+recorded whether or not the global rollout switch is on, and a startup backfill
+fills the column from the stored `applied_config_checksum`.
+
 **Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
 or later. To upgrade from an older version, first upgrade to the most recent
 v1.16.x release, then to 2.0.0. `go-dsc-pull migrate` (and the server at start-up)

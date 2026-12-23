@@ -25,7 +25,10 @@ $(document).ready(function() {
         let ok = (stats && typeof stats.compliant !== 'undefined') ? stats.compliant : 0;
         let err = (stats && typeof stats.failed !== 'undefined') ? stats.failed : 0;
         let pendingEnroll = (stats && typeof stats.pending_enroll !== 'undefined') ? stats.pending_enroll : 0;
-        let pendingApply = (stats && typeof stats.pending_apply !== 'undefined') ? stats.pending_apply : 0;
+        // rc3: "update pending" is the new deployment status (a target exists but
+        // the node has not applied it). The legacy pending_apply counter is no
+        // longer the source of truth for compliance.
+        let pendingConfig = (stats && typeof stats.pending_config !== 'undefined') ? stats.pending_config : 0;
 
         // "At-risk certificates" badge (expired + expiring within 30 days)
         let certsExpired = (stats && typeof stats.certs_expired !== 'undefined') ? stats.certs_expired : 0;
@@ -45,9 +48,9 @@ $(document).ready(function() {
         const chart = new Chart(ctx, {
             type: 'pie',
             data: {
-                labels: ['Compliant', 'Failed', 'Pending Enroll', 'Pending Apply'],
+                labels: ['Compliant', 'Failed', 'Pending Enroll', 'Update pending'],
                 datasets: [{
-                    data: [ok, err, pendingEnroll, pendingApply],
+                    data: [ok, err, pendingEnroll, pendingConfig],
                     backgroundColor: ['#28a745', '#dc3545', '#6c757d', '#ffc107'],
                 }]
             },
@@ -65,7 +68,7 @@ $(document).ready(function() {
             let showErr = $('#legend-err').hasClass('active');
             let showPendingEnroll = $('#legend-pending-enroll').hasClass('active');
             let showPendingApply = $('#legend-pending-apply').hasClass('active');
-            let newData = [showOk ? ok : 0, showErr ? err : 0, showPendingEnroll ? pendingEnroll : 0, showPendingApply ? pendingApply : 0];
+            let newData = [showOk ? ok : 0, showErr ? err : 0, showPendingEnroll ? pendingEnroll : 0, showPendingApply ? pendingConfig : 0];
             chart.data.datasets[0].data = newData;
             chart.update();
         }

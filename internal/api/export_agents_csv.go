@@ -71,7 +71,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 // (deleted=true for the trash, node_name, has_error_last_report, stale,
 // cert_at_risk and tag=key:value) so the exported dataset matches the Nodes page.
 func buildAgentsCSVQuery(r *http.Request) (string, []interface{}, error) {
-	q := `SELECT node_name, agent_id, lcm_version, registration_type, state, registered_at, last_communication, certificate_notafter, needs_recompile, deleted_at, deleted_by FROM agents WHERE 1=1`
+	q := `SELECT node_name, agent_id, lcm_version, registration_type, state, config_apply_state, config_apply_checked_at, registered_at, last_communication, certificate_notafter, needs_recompile, deleted_at, deleted_by FROM agents WHERE 1=1`
 	args := []interface{}{}
 
 	if nodeName := strings.TrimSpace(r.URL.Query().Get("node_name")); nodeName != "" {
@@ -106,6 +106,17 @@ func buildAgentsCSVQuery(r *http.Request) (string, []interface{}, error) {
 		}
 	}
 
+	// Deployment-status filter (2.0.0-rc3): ?config_apply_state=applied|pending|
+	// failed|unknown, and ?config_apply_state=not_applied matches everything that
+	// is not currently applied. Mirrors the Nodes page filter.
+	switch r.URL.Query().Get("config_apply_state") {
+	case "applied", "pending", "failed", "unknown":
+		q += " AND config_apply_state = ?"
+		args = append(args, r.URL.Query().Get("config_apply_state"))
+	case "not_applied":
+		q += " AND config_apply_state <> 'applied'"
+	}
+
 	// "At-risk certificates" filter: expired or expiring within X days.
 	if r.URL.Query().Get("cert_at_risk") == "true" {
 		days, _ := strconv.Atoi(r.URL.Query().Get("cert_expiring_days"))
@@ -135,6 +146,8 @@ func writeAgentsCSVHeader(cw *csv.Writer) {
 		"lcm_version",
 		"registration_type",
 		"state",
+		"config_apply_state",
+		"config_apply_checked_at",
 		"registered_at",
 		"last_communication",
 		"certificate_notafter",
@@ -149,9 +162,9 @@ func writeAgentsCSVHeader(cw *csv.Writer) {
 func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows) {
 	for rows.Next() {
 		var nodeName, agentID string
-		var lcmVersion, registrationType, state, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
+		var lcmVersion, registrationType, state, configApplyState, configApplyCheckedAt, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
 		var needsRecompile bool
-		if err := rows.Scan(&nodeName, &agentID, &lcmVersion, &registrationType, &state, &registeredAt, &lastComm, &certNotAfter, &needsRecompile, &deletedAt, &deletedBy); err != nil {
+		if err := rows.Scan(&nodeName, &agentID, &lcmVersion, &registrationType, &state, &configApplyState, &configApplyCheckedAt, &registeredAt, &lastComm, &certNotAfter, &needsRecompile, &deletedAt, &deletedBy); err != nil {
 			slog.Error(fmt.Sprintf("[CSV][AGENTS] row skipped, scan error: %v", err))
 			continue
 		}
@@ -161,6 +174,8 @@ func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows) {
 			neutralCSVFormula(deref(lcmVersion)),
 			neutralCSVFormula(deref(registrationType)),
 			neutralCSVFormula(deref(state)),
+			neutralCSVFormula(deref(configApplyState)),
+			neutralCSVFormula(deref(configApplyCheckedAt)),
 			neutralCSVFormula(deref(registeredAt)),
 			neutralCSVFormula(deref(lastComm)),
 			neutralCSVFormula(deref(certNotAfter)),

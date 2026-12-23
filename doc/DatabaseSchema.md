@@ -82,6 +82,8 @@ DSC nodes (agents). Also stores the node certificate used for client-cert authen
 | deleted_at                | TIMESTAMP | Soft-delete timestamp (nullable)      |
 | deleted_by                | TEXT    | Who soft-deleted the agent (nullable)    |
 | state                     | TEXT    | `success`/`failure`/`pending_apply`/...  |
+| config_apply_state        | TEXT    | **v2.0.0-rc3.** Deployment status of the node relative to the **current target** configuration: `applied` | `pending` | `failed` | `unknown`. Kept **separate** from `state` (the last report result). `pending` covers a target that exists but has not been reported applied — not served, served but not applied, still on the previous version, or held by a closed gate / quarantine. |
+| config_apply_checked_at   | TIMESTAMP | **v2.0.0-rc3.** Timestamp (UTC) of the last `config_apply_state` transition (shown as "pending since"). Nullable. |
 | effective_group_id        | INTEGER | Cached deployment ring id (nullable). Resolved from the membership rules (or a forced assignment); lets the pull path read the ring as a single column instead of re-evaluating rules. `NULL` = no real ring (orphan or quarantine). |
 | quarantined               | INTEGER | **R3.** `1` = the node has **no tag** and must not be served a configuration (built-in Quarantine ring, id `-1`). Set at registration for a tagless node and by the monitor; cleared once an admin adds a tag that matches a rule or forces the node into a ring. `0` = not quarantined. |
 | maintenance               | INTEGER | **v2.0.0.** `1` = node is in a maintenance window: it keeps what it has, is never given an update, and is excluded from the gate's validated/missing counts. |

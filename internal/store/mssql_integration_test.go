@@ -28,7 +28,9 @@ package store
 // UPDATE are both dialect-neutral now).
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -962,4 +964,65 @@ func TestMSSQL_QuarantineScan(t *testing.T) {
 	if _, q, err := resolveAgentGroupCached(db, "q-0"); err != nil || !q {
 		t.Fatalf("resolveAgentGroupCached(q-0 quarantined) err=%v q=%v, want err=nil q=true", err, q)
 	}
+}
+
+// TestMSSQL_BackfillConfigApplyState verifies the startup backfill on a real SQL
+// Server (spec §1.4 test 10): applied when applied_config_checksum equals the
+// current target, pending when a configuration is linked and the checksum
+// differs/is empty, unknown when none is linked — and that running it twice
+// changes nothing (idempotent).
+func TestMSSQL_BackfillConfigApplyState(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	sum := sha256.Sum256([]byte("v1-mof"))
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, ?, ?)`, "cfg", "test", []byte("v1-mof")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	// a1: config linked + applied checksum matches -> applied.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum) VALUES ('a1','n1','Success',?)`, ck); err != nil {
+		t.Fatalf("seed a1: %v", err)
+	}
+	// a2: config linked + no applied checksum -> pending.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state) VALUES ('a2','n2','Success')`); err != nil {
+		t.Fatalf("seed a2: %v", err)
+	}
+	// a3: no config -> unknown.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state) VALUES ('a3','n3','Success')`); err != nil {
+		t.Fatalf("seed a3: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a1','cfg'),('a2','cfg')`); err != nil {
+		t.Fatalf("link configs: %v", err)
+	}
+
+	assertApply := func(id, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow(`SELECT config_apply_state FROM agents WHERE agent_id = ?`, id).Scan(&got); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		if got != want {
+			t.Fatalf("%s config_apply_state = %q, want %q", id, got, want)
+		}
+	}
+
+	if err := BackfillConfigApplyState(db, "mssql"); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	assertApply("a1", ConfigApplyStateApplied)
+	assertApply("a2", ConfigApplyStatePending)
+	assertApply("a3", ConfigApplyStateUnknown)
+
+	// Idempotent: a second run changes nothing.
+	if err := BackfillConfigApplyState(db, "mssql"); err != nil {
+		t.Fatalf("second backfill: %v", err)
+	}
+	assertApply("a1", ConfigApplyStateApplied)
+	assertApply("a2", ConfigApplyStatePending)
+	assertApply("a3", ConfigApplyStateUnknown)
 }

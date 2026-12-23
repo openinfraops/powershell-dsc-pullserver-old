@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -106,5 +107,136 @@ func TestListAgentsDataTable_ConfigApplyStateFilter(t *testing.T) {
 	}
 	if out.Data[0].ConfigApplyState == nil || *out.Data[0].ConfigApplyState != store.ConfigApplyStateApplied {
 		t.Fatalf("config_apply_state not populated in the row")
+	}
+}
+
+// TestMarkConfigurationAgentsPendingApply_SetsApplyState verifies spec §1.4
+// tests 6 and 12: publishing/reverting a configuration puts the linked nodes in
+// BOTH state='pending_apply' (legacy, preserved for backward compatibility) and
+// config_apply_state='pending' (the rc3 deployment status), while pre-enrolled
+// nodes (waiting_for_registration) are left untouched.
+func TestMarkConfigurationAgentsPendingApply_SetsApplyState(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	oldConfig := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+	t.Cleanup(func() { config.Current = oldConfig })
+
+	testutil.MustExec(t, database, `CREATE TABLE agent_configurations (
+		agent_id TEXT, configuration_name TEXT, PRIMARY KEY (agent_id, configuration_name))`)
+	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES ('a-enrolled','n1','Success')`)
+	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES ('a-pre','n2','waiting_for_registration')`)
+	testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a-enrolled','cfg')`)
+	testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a-pre','cfg')`)
+
+	markConfigurationAgentsPendingApply(database, "cfg")
+
+	var st, cas string
+	if err := database.QueryRow(`SELECT state, config_apply_state FROM agents WHERE agent_id='a-enrolled'`).Scan(&st, &cas); err != nil {
+		t.Fatalf("read a-enrolled: %v", err)
+	}
+	if st != "pending_apply" || cas != store.ConfigApplyStatePending {
+		t.Fatalf("enrolled node state=%q config_apply_state=%q, want pending_apply/pending", st, cas)
+	}
+	if err := database.QueryRow(`SELECT state, config_apply_state FROM agents WHERE agent_id='a-pre'`).Scan(&st, &cas); err != nil {
+		t.Fatalf("read a-pre: %v", err)
+	}
+	if st != "waiting_for_registration" || cas != store.ConfigApplyStateUnknown {
+		t.Fatalf("pre-enrolled node must stay untouched: state=%q config_apply_state=%q", st, cas)
+	}
+}
+
+// TestListAgentsDataTable_ConfigApplyStateSort verifies the DataTable sort by
+// the new column (DataTable column index 5 -> ORDER BY config_apply_state).
+func TestListAgentsDataTable_ConfigApplyStateSort(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	for _, tc := range []struct{ id, applyState string }{
+		{"a-failed", store.ConfigApplyStateFailed},
+		{"a-applied", store.ConfigApplyStateApplied},
+		{"a-pending", store.ConfigApplyStatePending},
+	} {
+		if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, state, config_apply_state) VALUES (?, ?, 'success', ?)`, tc.id, tc.id, tc.applyState); err != nil {
+			t.Fatalf("seed %s: %v", tc.id, err)
+		}
+	}
+
+	oldShared := store.Shared()
+	oldAppConfig := config.Current
+	defer func() {
+		store.SetShared(oldShared)
+		config.Current = oldAppConfig
+	}()
+	store.SetShared(database)
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "sqlite"}}
+
+	// order[0][column]=5 is the Deployment column; order asc => applied, then
+	// failed, then pending (lexicographic string sort).
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents?draw=1&order[0][column]=5&order[0][dir]=asc", nil)
+	rec := httptest.NewRecorder()
+	ListAgentsDataTableHandler(database)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("sort status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var out agentDTResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if len(out.Data) != 3 {
+		t.Fatalf("sort returned %d rows, want 3", len(out.Data))
+	}
+	if *out.Data[0].ConfigApplyState != store.ConfigApplyStateApplied {
+		t.Fatalf("asc sort first row = %q, want applied", *out.Data[0].ConfigApplyState)
+	}
+}
+
+// TestExportAgentsCSV_ConfigApplyState verifies the CSV export carries the
+// config_apply_state column and respects the ?config_apply_state filter.
+func TestExportAgentsCSV_ConfigApplyState(t *testing.T) {
+	database := testutil.SetupAgentsDB(t)
+	testutil.InjectShared(t, database, false)
+	config.Current.Database.Driver = "sqlite"
+	token := testutil.SeedAPIToken(t, database, "admin")
+
+	for _, tc := range []struct{ id, applyState string }{
+		{"a-applied", store.ConfigApplyStateApplied},
+		{"a-pending", store.ConfigApplyStatePending},
+	} {
+		if _, err := database.Exec(`INSERT INTO agents (agent_id, node_name, state, config_apply_state) VALUES (?, ?, 'success', ?)`, tc.id, tc.id, tc.applyState); err != nil {
+			t.Fatalf("seed %s: %v", tc.id, err)
+		}
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/agents/export?config_apply_state=applied", nil)
+	req.Header.Set("Authorization", "Token "+token)
+	rec := httptest.NewRecorder()
+	ExportAgentsCSVHandler(database)(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("csv status = %d (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	body := strings.TrimPrefix(rec.Body.String(), "\xEF\xBB\xBF")
+	lines := strings.Split(strings.TrimRight(body, "\r\n"), "\n")
+	if len(lines) < 2 {
+		t.Fatalf("expected header + 1 row, got %d lines", len(lines))
+	}
+	header := strings.Split(lines[0], ",")
+	colIdx := -1
+	for i, h := range header {
+		if h == "config_apply_state" {
+			colIdx = i
+			break
+		}
+	}
+	if colIdx == -1 {
+		t.Fatalf("CSV header %v has no config_apply_state column", header)
+	}
+	if !strings.Contains(lines[1], "a-applied") {
+		t.Fatalf("filtered CSV should contain only the applied node, got: %s", lines[1])
+	}
+	if strings.Contains(lines[1], "a-pending") {
+		t.Fatalf("filtered CSV leaked a pending node: %s", lines[1])
+	}
+	cols := strings.Split(lines[1], ",")
+	if cols[colIdx] != store.ConfigApplyStateApplied {
+		t.Fatalf("config_apply_state column = %q, want %q", cols[colIdx], store.ConfigApplyStateApplied)
 	}
 }

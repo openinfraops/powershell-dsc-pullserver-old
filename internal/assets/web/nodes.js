@@ -172,6 +172,29 @@ $(document).ready(function() {
         return badge;
     }
 
+    function configApplyStateRender(data, type, row) {
+        var s = (row.config_apply_state || '').toLowerCase();
+        // rc3: the deployment status of the node relative to the current target.
+        // "Update pending" is the label for config_apply_state == pending (a
+        // target exists but the node has not yet reported it applied).
+        var tooltips = {
+            applied: 'The node runs the current target configuration and its last report is OK.',
+            pending: 'A target configuration exists but the node has not yet applied it (not served, or still on the previous version, or held by a closed gate / quarantine).',
+            failed: 'The last report for the target configuration ended in error.',
+            unknown: 'No configuration is linked, or the node has never reported a checksum (e.g. not enrolled yet).'
+        };
+        if (!s) {
+            return '<span class="badge bg-light text-dark" style="min-width:80px;">—</span>';
+        }
+        var map = {
+            applied:  '<span class="badge bg-success" style="min-width:90px;" title="' + tooltips.applied + '">Applied</span>',
+            pending:  '<span class="badge bg-warning text-dark" style="min-width:120px;" title="' + tooltips.pending + '">Update pending</span>',
+            failed:   '<span class="badge bg-danger" style="min-width:80px;" title="' + tooltips.failed + '">Failed</span>',
+            unknown:  '<span class="badge bg-secondary" style="min-width:90px;" title="' + tooltips.unknown + '">Unknown</span>'
+        };
+        return map[s] || ('<span class="badge bg-info" style="min-width:80px;">' + esc(row.config_apply_state) + '</span>');
+    }
+
     function detailRender(data, type, row) {
         const isAdmin = window.currentUser && window.currentUser.role === 'admin';
         if (row.deleted_at) {
@@ -274,7 +297,11 @@ $(document).ready(function() {
                 data: 'certificate_thumbprint', title: 'Thumbprint',
                 render: function(data) { return data ? esc(data) : ''; }
             },
-            { data: 'has_error_last_report', title: 'Status', className: 'text-center', render: statusRender },
+            { data: 'has_error_last_report', title: 'Last report', className: 'text-center', render: statusRender },
+            {
+                data: 'config_apply_state', title: 'Deployment', className: 'text-center',
+                render: configApplyStateRender
+            },
             {
                 data: 'group_name', title: 'Group', orderable: false, className: 'text-center',
                 render: function(data) {

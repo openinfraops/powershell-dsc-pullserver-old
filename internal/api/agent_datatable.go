@@ -130,9 +130,9 @@ func (f *agentsDataTableFlow) parseParams() {
 		f.orderCol = "state"
 	case 5:
 		f.orderCol = "config_apply_state"
-	case 6:
-		f.orderCol = "certificate_notafter"
 	case 7:
+		f.orderCol = "certificate_notafter"
+	case 8:
 		f.orderCol = "agent_id"
 	}
 	f.orderDir = "asc"

@@ -131,6 +131,42 @@ Set with `PUT /api/v1/rollout/groups/{id}/policy`.
 
 A node counts as **validated** when the checksum of the configuration it reports as applied equals the **current checksum of its own configuration**, and its latest report is a success. Nodes in the trash or in *maintenance* are excluded from the count (numerator and denominator), so a ring never waits for a node that is deliberately frozen or gone. A node that stops reporting is **not skipped**: it keeps the ring blocked and is listed by name in the gate's `missing_nodes`.
 
+### Deployment status vs. last report result (2.0.0-rc3)
+
+`agents.state` carries only the **last report result** (`Success` / `Failure` and the
+lifecycle values). It does **not** say whether the node runs the current target
+configuration. Since 2.0.0-rc3 a second, independent column carries that:
+
+- `agents.config_apply_state` — `applied` | `pending` | `failed` | `unknown`.
+  - `applied`: the last report that carried MOF metadata reported the **target**
+    checksum and was a `Success`.
+  - `pending`: a target exists but the node has not yet reported it applied —
+    not served, served-but-not-applied, still on the previous version, **or held
+    behind a closed gate / quarantine**. This is the key point: a node held back
+    by a gate keeps reporting with its **old** MOF, and a `Success` for that old
+    MOF does **not** move the node to `applied` (it stays `pending`).
+  - `failed`: the last report for the **target** checksum was a `Failure`.
+  - `unknown`: no configuration is linked, or the node never reported a checksum
+    (e.g. not enrolled yet).
+- `agents.config_apply_checked_at` — timestamp of the last transition (shown as
+  "pending since").
+
+The "Deployment" column in the node list and the node detail page display this
+status. The dashboard "Compliant" tile counts nodes whose `config_apply_state`
+is `applied` **and** whose last report is `Success`; nodes that are simply
+`pending` are counted under "Update pending" instead. After an upgrade a node
+that is in fact still `pending` (its latest target was never served/applied) may
+therefore move out of "Compliant" — that is the intended, correct behaviour.
+
+`config_apply_state` is recorded whether or not the global rollout switch is on,
+and is derived in Go (no SHA-256 in SQL); migration `0003` adds the columns and a
+startup backfill fills them from the stored `applied_config_checksum`.
+
+Prior to 2.0.0-rc3 a held-back node's `pending_apply` state was overwritten by
+its first `Success` report, so the dashboard counted it as OK although the latest
+target was never applied. That bug is fixed by this change; `state` is still
+written for backward compatibility, but compliance no longer depends on it.
+
 ## 5. Dependencies
 
 A ring can depend on one or more upstream rings (`POST /api/v1/rollout/groups/{id}/dependencies`, body `{"depends_on_group_id": N}`). The graph must be acyclic (cycles and self-dependencies are refused) and only real rings can take part (not Orphaned or Quarantine).
