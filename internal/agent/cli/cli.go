@@ -45,6 +45,11 @@ type App struct {
 	RemoveFile func(string) error
 	// Executable returns the absolute path to the running dsc-agent binary.
 	Executable func() (string, error)
+
+	// LogProblem records a non-fatal logging problem (e.g. a log directory that
+	// cannot be written), so `dsc-agent status` can report it (brief §7.5). It is
+	// set by the run loop when it falls back to the event log.
+	LogProblem string
 }
 
 // NewApp returns an App wired to the real environment.

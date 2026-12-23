@@ -26,6 +26,9 @@ func (a *App) runStatus(args []string) int {
 		fmt.Fprintf(a.Stdout, "config_hash: %s\n", st.ConfigHash)
 	}
 	fmt.Fprintf(a.Stdout, "last_run: %s\n", formatLastRun(st.LastRun))
+	if a.LogProblem != "" {
+		fmt.Fprintf(a.Stdout, "log_warning: %s\n", a.LogProblem)
+	}
 	return 0
 }
 

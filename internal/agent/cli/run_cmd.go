@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"fmt"
+	"io"
 	"path/filepath"
 	"sync"
 	"time"
@@ -153,11 +154,20 @@ func (a *App) newLogger() (*logx.Logger, func(), error) {
 		cfg = c
 	}
 	logDir := filepath.Join(filepath.Dir(a.ConfigPath), "logs")
-	w, err := logx.NewRotatingWriter(filepath.Join(logDir, "agent.log"), int64(cfg.LogMaxMB)*1024*1024, cfg.LogFiles)
+	var w io.Writer
+	var closeFn func()
+	rw, err := logx.NewRotatingWriter(filepath.Join(logDir, "agent.log"), int64(cfg.LogMaxMB)*1024*1024, cfg.LogFiles)
 	if err != nil {
-		return nil, nil, err
+		// Logging must never stop the service (brief §7.5): fall back to the event
+		// log with a no-op file writer and record the problem for `status`.
+		a.LogProblem = "log directory unusable: " + err.Error()
+		w = io.Discard
+		closeFn = func() {}
+	} else {
+		w = rw
+		closeFn = func() { _ = rw.Close() }
 	}
 	sink, _ := logx.NewEventSink(installer.EventSource) // best-effort
 	l := logx.New(w, logx.ParseLevel(cfg.LogLevel), sink)
-	return l, func() { _ = w.Close() }, nil
+	return l, closeFn, nil
 }

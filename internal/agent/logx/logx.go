@@ -71,6 +71,10 @@ type Logger struct {
 	mu    sync.Mutex
 	runID string
 	jobID string
+	// unreachableEmitted rate-limits the "server unreachable" (1600) event: it is
+	// sent on the first occurrence and on state changes only, not on each retry
+	// (brief §7.5). It resets when a different event fires (a state change).
+	unreachableEmitted bool
 }
 
 // New returns a Logger writing to w at the given minimum level.
@@ -136,23 +140,58 @@ func (l *Logger) Log(level Level, component, msg string, fields Fields) {
 	if l.w != nil {
 		_, _ = l.w.Write(line) // best effort; rotation must never kill the service
 	}
+	// Decide under the lock whether to emit an event: warn/error only, and the
+	// 1600 "unreachable" event is rate-limited (first occurrence + state changes,
+	// brief §7.5) so a retry loop does not flood the event log.
+	evID := uint32(0)
+	emit := false
+	if l.event != nil && level >= LevelWarn {
+		evID = eventID(component, msg)
+		emit = l.shouldEmit(evID)
+	}
 	l.mu.Unlock()
 
-	if l.event != nil && level >= LevelWarn {
-		l.event.Log(eventID(component, msg), level, sanitize(msg))
+	if emit {
+		l.event.Log(evID, level, sanitize(msg))
 	}
 }
 
-// sensitiveKeys are field names whose value is a secret and must be redacted.
-var sensitiveKeys = map[string]bool{
-	"key": true, "secret": true, "token": true, "password": true,
-	"credential": true, "authorization": true, "proxy_password": true,
-	"proxy_credential": true, "pkey": true, "private_key": true,
+// shouldEmit reports whether the event with the given id must be sent to the
+// event sink. It rate-limits the 1600 "server unreachable" event to the first
+// occurrence and to state changes (a different event implies the state changed),
+// and resets the limiter on any other event.
+func (l *Logger) shouldEmit(id uint32) bool {
+	if id == 1600 {
+		if l.unreachableEmitted {
+			return false
+		}
+		l.unreachableEmitted = true
+		return true
+	}
+	l.unreachableEmitted = false
+	return true
+}
+
+// sensitiveTokens are substrings that identify a field whose value is a secret
+// and must be redacted. Matching is substring-based (case-insensitive) so keys
+// like "registration_key", "proxy_password", "private_key" or
+// "certificate_private_data" are all caught.
+var sensitiveTokens = []string{"key", "secret", "token", "password", "credential", "authorization", "pkey", "private", "proxy"}
+
+// isSensitiveKey reports whether a field key names a secret value.
+func isSensitiveKey(key string) bool {
+	k := strings.ToLower(key)
+	for _, t := range sensitiveTokens {
+		if strings.Contains(k, t) {
+			return true
+		}
+	}
+	return false
 }
 
 // redactValue replaces secret-looking values with "***", and sanitises strings.
 func redactValue(key string, v any) any {
-	if sensitiveKeys[strings.ToLower(key)] {
+	if isSensitiveKey(key) {
 		return "***"
 	}
 	switch val := v.(type) {
