@@ -15,6 +15,9 @@ machine.
 | V-006 | 2 | The `DscAgent` Application event-log source is registered and renders event messages (message file = dsc-agent.exe). | Lab: trigger an event and inspect the Application log with `eventvwr`. | |
 | V-007 | 2 | The restrictive ACL (SYSTEM + Administrators, non-inherited) is applied to config/state/log/work dirs and the effective ACL is verified. WP11 refines configs\ to Administrators read-only. | Lab: inspect effective DACL with `icacls`. | |
 | V-008 | 3 | The agent's interpretation of the proxy bypass `<local>` and `*` wildcards matches what the LCM/WinHTTP honours. | Lab: compare against `netsh winhttp show proxy` and an LCM pull through a local IIS. | |
+| V-009 | 4 | The MS-DSCPM client speaks an interoperable wire format against a real pull server: registration signature (`Authorization: Shared <sig>`), URL segment shapes (`Nodes(...)`, `Configurations(...)`, `Modules(...)`, `Reports(...)`), and the `x-ms-date` header format. | Lab: enrol a node and pull against the pull server; watch server logs for acceptance and cross-check `raw_json` reports. | |
+| V-010 | 4 | The `DSC-certificateRotation` response header (value `True`) is emitted/interpreted correctly so the agent starts a `CertificateRotation` of its own (§2.2.2.8 / §3.12). | Lab: force a rotation (`force_cert_rotation=1`) and confirm the agent posts `RotationInformation`. | |
+| V-011 | 4 | The `Content-Length`/`Checksum` response headers on `ConfigurationContent`/`ModuleContent` are validated by the agent (checksum match, size limit) before the MOF/zip is applied. | Lab: alter a checksum to confirm the agent refuses and does not apply a corrupt MOF. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.
