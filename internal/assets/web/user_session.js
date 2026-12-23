@@ -10,7 +10,7 @@ function clearLegacyBrowserAuthState() {
 
 // Displays the username and admin menu based on the /api/v1/my API (JWT via cookie)
 document.addEventListener('DOMContentLoaded', function() {
-    fetch('/api/v1/my', { credentials: 'same-origin' })
+    window.apiFetch('/api/v1/my', { credentials: 'same-origin' })
         .then(function(resp) {
             if (!resp.ok) throw new Error('not auth');
             return resp.json();
@@ -18,6 +18,11 @@ document.addEventListener('DOMContentLoaded', function() {
         .then(function(user) {
             // Stores the user globally
             window.currentUser = user;
+            // Records the console-session expiry so jwt_session.js can warn and
+            // renew before it happens.
+            if (window.setSessionTimes) {
+                window.setSessionTimes(user.session_expires_at, user.session_max_expires_at, user.session_idle_minutes);
+            }
             // Displays the email in the menu
             if (user && user.email) {
                 document.getElementById('userName').textContent = user.email;
@@ -35,8 +40,11 @@ document.addEventListener('DOMContentLoaded', function() {
             window.dispatchEvent(new Event('userReady'));
         })
         .catch(function() {
-            // If not authenticated, redirect to login
-            window.location.href = '/web/login';
+            // A mid-session 401 is handled by the session-expired modal (item 7);
+            // only redirect to login on a genuinely missing session (no cookie).
+            if (!window.__sessionExpiredModal) {
+                window.location.href = '/web/login';
+            }
         });
 });
 // Logout

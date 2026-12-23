@@ -111,6 +111,11 @@ The server is a single self-contained **Go** executable (no Go runtime required 
 
 7. **Web UI access:**
    - Open your browser and go to `https://your-server:443/web` (or the port specified).
+   - **The console session cookie is `Secure` unconditionally.** Behind a
+     plain-HTTP front (a hostname other than `localhost`) the browser drops it and
+     the login loops. Access the console over HTTPS, or keep it on `localhost`
+     for a local test. (This is a documented trade-off, not weakened to support
+     plain HTTP.)
 
 8. **PowerShell module:**
    - Import the module from `powershell/DSCPullServer/`.

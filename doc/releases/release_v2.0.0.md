@@ -189,6 +189,46 @@ changing them will need a new major version:
 - The gate reason for an empty-upstream block already names `empty_dependency`;
   the console now links it to the policy control in one click.
 
+### Console session: expiry and renewal (item 7)
+
+- **New renewal endpoint** `POST /api/v1/session/refresh` (cookie-authenticated,
+  CSRF-protected). It re-reads the user from the database (active flag, current
+  role), issues a new JWT and cookie, and keeps the **absolute session start**
+  (`auth_time` claim set at login). It refuses `401` when the absolute maximum is
+  exceeded or the user is inactive, refuses tokens issued from an
+  `Authorization` header (API clients keep their own token), and keeps SAML-issued
+  sessions through runtime revocation. `session.refresh` is audited only on
+  denial.
+- **Two config settings** (under `web_ui`): `session_idle_minutes` (default `60`)
+  and `session_max_hours` (default `12`). The token/cookie idle lifetime is the
+  former; the absolute maximum from session start is the latter.
+- **No sliding renewal** and no renewal on background traffic: the browser renews
+  only on **user activity** (click, key press, submit), throttled to once per
+  5 minutes and only once less than half the idle lifetime remains. A forgotten
+  tab is not kept alive for ever.
+- **Expiry is surfaced**: `/api/v1/my` and the login response now return
+  `session_expires_at`, `session_max_expires_at` and `session_idle_minutes` (the
+  cookie stays `HttpOnly`, so these are the only way the client sees expiry).
+- **One shared client wrapper** `jwt_session.js` (loaded on every page): a global
+  `apiFetch()` and the existing jQuery `ajaxError` hook detect `401` and show a
+  "Your session has expired" modal with a "Sign in again" button that goes to
+  `/web/login?next=<current relative path>`, instead of silent errors or abrupt
+  redirects. `next` is validated same-origin and under `/web` (no scheme, no
+  `//`, no backslash, no `..`) both server-side and client-side. `rollout.js`,
+  `deployment_rings.js`, `notifications.js` and `user_session.js` were converted
+  to the wrapper.
+- **Warning banner** "Your session expires in N min" with a "Stay signed in"
+  button appears 5 minutes before expiry, but only for a tab that has had user
+  activity.
+- **Cleanup**: the dead `saml_jwt.js` script and `saml_jwt.tmpl` template (URL/
+  `localStorage` token handling no longer produced by any handler) were removed.
+- **Observability**: authentication refusals are logged via `slog` with a reason
+  (`expired`, `invalid_signature`, `inactive_user`, `saml_revoked`, `missing`,
+  `max_exceeded`, `api_client_refused`, `cross_origin`) and counted in a new
+  `auth_rejections_total{reason}` metric; the web middleware's French
+  `fmt.Printf` was replaced and the log is rate-limited per reason so an expired
+  tab polling does not flood it. See `doc/webui/authentication.md`.
+
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,

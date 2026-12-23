@@ -19,6 +19,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 )
 
 // MetricsHandler returns the GET /metrics endpoint (Prometheus text format).
@@ -337,6 +338,22 @@ func writeHTTPMetrics(b *strings.Builder) {
 	writeSample(b, "dsc_http_responses_total", `code="403"`, float64(monitor.StatusCount(http.StatusForbidden)))
 }
 
+// writeAuthMetrics emits the auth_rejections_total counter, broken down by the
+// rejection reason (item 7). Every reason is emitted (0 when never seen) so the
+// metric is scrapeable and a Zabbix trigger can reference a stable label set.
+func writeAuthMetrics(b *strings.Builder) {
+	counts := auth.AuthRejectionCounts()
+	reasons := []string{
+		auth.AuthRejectMissing, auth.AuthRejectExpired, auth.AuthRejectInvalidSig,
+		auth.AuthRejectInactiveUser, auth.AuthRejectSamlRevoked, auth.AuthRejectMaxExceeded,
+		auth.AuthRejectAPITokenRefusal, auth.AuthRejectCrossOrigin,
+	}
+	writeMetricHeader(b, "auth_rejections_total", "Total authentication rejections by reason.", "counter")
+	for _, r := range reasons {
+		writeSample(b, "auth_rejections_total", "reason="+promEscape(r), float64(counts[r]))
+	}
+}
+
 // writeTLSMetrics emits the web TLS certificate expiry metrics, when a
 // certificate is configured.
 func writeTLSMetrics(b *strings.Builder) {
@@ -370,6 +387,9 @@ func renderMetrics(w http.ResponseWriter, dbConn *sql.DB) {
 
 	// HTTP response counters (401/403 are the security-relevant ones).
 	writeHTTPMetrics(&b)
+
+	// Authentication rejection counters by reason.
+	writeAuthMetrics(&b)
 
 	// TLS certificate expiry (web server certificate).
 	writeTLSMetrics(&b)

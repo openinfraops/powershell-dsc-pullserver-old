@@ -77,3 +77,11 @@ func normalizeHostPort(host string) string {
 	}
 	return h + ":" + port
 }
+
+// VerifySameOrigin is the exported form of verifySameOriginRequest. It is used by
+// the session-refresh handler as defense-in-depth (the request middleware already
+// enforces same-origin for cookie-authenticated state-changing requests), so the
+// refresh is protected even when exercised directly.
+func VerifySameOrigin(w http.ResponseWriter, r *http.Request) bool {
+	return verifySameOriginRequest(w, r)
+}

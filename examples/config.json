@@ -60,6 +60,8 @@
     "key_file": "dsc-dev.local.key",
     "metrics_token": "",
     "shared_secret": "{RECOMMANDED_SECRET_VALUE}",
+    "session_idle_minutes": 60,
+    "session_max_hours": 12,
     "port": 443,
     "read_header_timeout_seconds": 10,
     "read_timeout_seconds": 120,

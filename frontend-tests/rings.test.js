@@ -22,10 +22,13 @@ function setup(inputs) {
     const alerts = [];
     const calls = [];
     win.alert = (m) => alerts.push(m);
-    win.fetch = (url, opts) => {
+    // deployment_rings.js submits via the shared window.apiFetch wrapper (item 7),
+    // which this test stubs to capture the outgoing request.
+    win.apiFetch = (url, opts) => {
         calls.push({ url, opts });
         return Promise.resolve({ ok: true, json: () => Promise.resolve({}) });
     };
+    win.fetch = win.apiFetch;
 
     if (inputs) {
         win.document.getElementById('ring-group-name').value = inputs.name || '';

@@ -52,6 +52,7 @@ const (
 	classAdmin          routeClass = "admin"            // admin only (middleware wrapper)
 	classAdminInHandler routeClass = "admin-in-handler" // admin only (enforced inside the handler)
 	classSAMLSlot       routeClass = "saml-session"     // SAML-session authenticated (JWT/API tokens out of scope)
+	classCookieSession  routeClass = "cookie-session"   // browser JWT-cookie authenticated; refuses Authorization header
 )
 
 // matrixRows is a single row of testdata/route_access.csv.
@@ -91,7 +92,7 @@ func loadMatrixRows(t *testing.T) []matrixRow {
 			row.selfParam = strings.TrimSpace(parts[3])
 		}
 		switch row.class {
-		case classPublic, classPublicRedirect, classToken, classAuthFiltered, classSelfOrAdmin, classAdmin, classAdminInHandler, classSAMLSlot:
+		case classPublic, classPublicRedirect, classToken, classAuthFiltered, classSelfOrAdmin, classAdmin, classAdminInHandler, classSAMLSlot, classCookieSession:
 		default:
 			t.Fatalf("testdata/route_access.csv line %d: unknown class %q", i+1, row.class)
 		}
@@ -460,6 +461,14 @@ func TestRouteAccessMatrix(t *testing.T) {
 				// refused. The JWT/API-token credentials used by this matrix are
 				// out of scope for the handler (it returns 401 without a SAML
 				// session), so we assert only the no-auth rejection here.
+				expectRejected(t, name+" (noauth)", doRequest(mux, row, tk, "none"))
+			case classCookieSession:
+				// Authenticated by the browser JWT cookie only; this endpoint
+				// deliberately refuses an Authorization header (API clients keep
+				// their own token), so the JWT/API-token probes used elsewhere are
+				// out of scope. Assert only that an unauthenticated caller is
+				// refused; the cookie-authenticated path is covered by the refresh
+				// handler's own Go tests (TestSessionRefresh*).
 				expectRejected(t, name+" (noauth)", doRequest(mux, row, tk, "none"))
 			}
 		})

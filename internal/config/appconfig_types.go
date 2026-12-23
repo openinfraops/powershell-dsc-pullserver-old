@@ -88,6 +88,19 @@ type HTTPConfig struct {
 	// IP; otherwise these headers are ignored (anti-bypass of the rate limit via
 	// spoofing).
 	TrustedProxies []string `json:"trusted_proxies"`
+	// SessionIdleMinutes is the lifetime of each issued console session token
+	// (seconds are not used; it is granularity minutes). 0/absent -> the default
+	// 60 minutes. Renewal (POST /api/v1/session/refresh, only on user activity)
+	// issues a fresh token with a new idle window: an operator who keeps working
+	// is not signed out every 60 minutes, but a forgotten tab is not kept alive
+	// because renewal happens only on browser activity.
+	SessionIdleMinutes int `json:"session_idle_minutes"`
+	// SessionMaxHours is the absolute maximum a console session may last from
+	// its start (auth_time). 0/absent -> the default 12 hours. Once exceeded the
+	// refresh endpoint refuses (401) and the operator must sign in again. A role
+	// change therefore takes effect at the latest at the next renewal, or after
+	// `session_idle_minutes` without activity.
+	SessionMaxHours int `json:"session_max_hours"`
 	// UIPath optionally points to a directory that overrides the embedded web UI
 	// assets (templates/ and web/). Files found there take precedence over the
 	// compiled-in assets, for customization. Empty/absent => the embedded assets
@@ -217,6 +230,24 @@ func (h HTTPConfig) ClientCertValidationEnabled() bool {
 		return true
 	}
 	return *h.EnableClientCertValidation
+}
+
+// SessionIdleMinutesValue returns the effective console session idle lifetime in
+// minutes (default 60 when the key is absent or <= 0).
+func (h HTTPConfig) SessionIdleMinutesValue() int {
+	if h.SessionIdleMinutes <= 0 {
+		return 60
+	}
+	return h.SessionIdleMinutes
+}
+
+// SessionMaxHoursValue returns the effective absolute console session maximum in
+// hours (default 12 when the key is absent or <= 0).
+func (h HTTPConfig) SessionMaxHoursValue() int {
+	if h.SessionMaxHours <= 0 {
+		return 12
+	}
+	return h.SessionMaxHours
 }
 
 // Ptr returns a pointer to v. It is used to hold an optional bool (such as
