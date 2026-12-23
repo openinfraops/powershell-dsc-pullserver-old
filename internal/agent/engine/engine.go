@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
@@ -214,11 +215,25 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 	return e.noteRun(&st, start, err)
 }
 
+// serverRefused reports whether err is a pull-refusal from the server (a 4xx
+// on a DSC request). A quarantined, trashed, pending-reregistration or gated
+// node answers 401/403/404; the agent must treat a non-2xx as "no change, retry
+// next cycle" and never delete or rewrite local state (R4). It follows the wrap
+// chain, so a wrapped dscpm error is still recognised.
+func serverRefused(err error) bool {
+	code := dscpm.HTTPStatus(err)
+	return code >= 400 && code < 500
+}
+
 // runRefresh handles a pull cycle.
 func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, start time.Time) error {
 	statuses := e.currentStatuses(*st)
 	action, err := e.Pull.GetDscAction(ctx, e.AgentID, statuses)
 	if err != nil {
+		if serverRefused(err) {
+			e.warn("pull", "server refused pull", map[string]any{"http_status": dscpm.HTTPStatus(err)})
+			st.LastRun.ErrorCode = "server_refused"
+		}
 		return fmt.Errorf("engine: get dsc action: %w", err)
 	}
 	if action == nil {
@@ -246,7 +261,7 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		e.warn("pull", "server returned no configuration details", nil)
 	}
 
-	appliedAny, applyFailures, unknownStatuses := e.applyRequested(ctx, st, action)
+	appliedAny, applyFailures, refused, unknownStatuses := e.applyRequested(ctx, st, action)
 
 	// Report the run (always report, even when nothing was applied, so the server
 	// sees an InDesiredState/progress heartbeat).
@@ -266,6 +281,11 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	// server sees a Failure; the error propagates so the run is not "validated".
 	if applyFailures > 0 {
 		st.LastRun.Result = state.ResultFailed
+		if refused {
+			// The server refused the request (quarantine/gate/trash/pending). The
+			// agent retries at the next cycle and never fakes a local failure (R4).
+			st.LastRun.ErrorCode = "server_refused"
+		}
 		return fmt.Errorf("engine: %d configuration(s) failed to apply", applyFailures)
 	}
 	return nil
@@ -395,18 +415,22 @@ func (e *Engine) storedMofMatches(name, checksum string) bool {
 }
 
 // applyRequested downloads and applies each configuration the server wants.
-// It returns whether anything was applied, how many configurations failed, and
-// the distinct unknown action statuses seen (R2). An unknown status never
-// applies; it is logged once per value and surfaced as a report warning marker.
-func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (bool, int, []string) {
-	appliedAny := false
-	failures := 0
+// It returns whether anything was applied, how many configurations failed,
+// whether any failure was a server refusal (4xx, R4), and the distinct unknown
+// action statuses seen (R2). An unknown status never applies; it is logged once
+// per value and surfaced as a report warning marker.
+func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (appliedAny bool, failures int, refused bool, unknown []string) {
+	appliedAny = false
+	failures = 0
 	for _, d := range action.Details {
 		if !e.shouldApply(d) {
 			continue
 		}
 		if err := e.applyOne(ctx, st, d.ConfigurationName); err != nil {
 			failures++
+			if serverRefused(err) {
+				refused = true
+			}
 			e.info("apply", "configuration failed", map[string]any{
 				"config_name": d.ConfigurationName,
 				"error":       err.Error(),
@@ -415,7 +439,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		}
 		appliedAny = true
 	}
-	return appliedAny, failures, unknownStatusValues(action.Details)
+	return appliedAny, failures, refused, unknownStatusValues(action.Details)
 }
 
 // unknownStatusValues returns the distinct unknown status values in the response,
@@ -724,7 +748,11 @@ func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
 		if st.LastRun.Result == state.ResultOK || st.LastRun.Result == "" {
 			st.LastRun.Result = state.ResultFailed
 		}
-		st.LastRun.ErrorCode = "engine"
+		// Preserve a specific error code set by the run body (e.g. a
+		// server_refused pull from R4); only default to "engine" when none was set.
+		if st.LastRun.ErrorCode == "" {
+			st.LastRun.ErrorCode = "engine"
+		}
 	}
 	st.Runs = append(st.Runs, st.LastRun)
 	if len(st.Runs) > 50 {
