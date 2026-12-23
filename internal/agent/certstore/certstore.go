@@ -1,6 +1,20 @@
-// Package certstore creates/finds/rotates the agent certificate (RSA, both
-// EKUs, non-exportable legacy CSP key) and provides a crypto.Signer for mTLS.
-// Windows-only; the stub lives in _other.go (WP5).
+// Package certstore creates/finds the agent certificate (RSA) and provides a
+// crypto.Signer for mTLS.
+//
+// The identity the agent uses is the certificate that the LCM can also use to
+// decrypt credentials (brief section 5). On a production Windows node that is a
+// certificate in `LocalMachine\My` with a non-exportable legacy-CSP key and the
+// Document Encryption + Client Authentication EKUs, created by
+// `new-agent-certificate.ps1`.
+//
+// This package currently ships the PORTABLE software store (`Store`), which
+// generates an RSA key in Go and writes a PKCS#8 PEM key next to the config. It
+// is the dev/test identity and the fallback, NOT the production Windows store.
+// The Windows-store (LocalMachine\My) implementation and the CAPI-backed
+// crypto.Signer are deliberately NOT enabled here: the exact key provider,
+// non-exportable flag interpretation and EKU handling are gated on the Windows
+// spike (brief section 5, review S1) and cannot be validated without a Windows
+// node. See doc/agent/STATUS.md and VERIFY.md.
 package certstore
 
 import (
@@ -43,13 +57,11 @@ type Cert struct {
 	DER string
 }
 
-// Store creates, finds and rotates the agent certificate. The key and cert are
-// persisted next to the config. On a production Windows node the private key
-// should be non-exportable (legacy CSP / CNG container). VERIFY(WP5): confirm
-// the certificate is importable as a non-exportable key and that the LCM accepts
-// its EKUs (Client Auth + Server Auth). The portable build below uses a
-// software-generated PKCS#8 key so the identity is reproducible and testable
-// cross-platform; the CSP-backed key is a Windows-lab concern.
+// Store creates, finds and rotates the agent certificate. This is the portable,
+// software-key implementation used for development, tests and as a fallback. On
+// a production Windows node the identity MUST be the non-exportable
+// LocalMachine\My certificate (see the package comment and review S1); that
+// implementation is gated on the Windows spike and is not enabled here.
 type Store struct {
 	dir       string
 	hostname  string

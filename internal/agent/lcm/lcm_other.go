@@ -16,10 +16,10 @@ func (u *unsupported) Read(ctx context.Context) (Settings, error) {
 	return Settings{}, ErrUnsupported
 }
 
-func (u *unsupported) Neutralise(ctx context.Context) error {
+func (u *unsupported) Neutralise(ctx context.Context, certificateID string) error {
 	return ErrUnsupported
 }
 
-func (u *unsupported) Restore(ctx context.Context) error {
+func (u *unsupported) Restore(ctx context.Context, prev Settings) error {
 	return ErrUnsupported
 }

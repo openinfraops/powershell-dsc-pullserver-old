@@ -4,13 +4,16 @@
 package cli
 
 import (
+	"context"
 	"io"
 	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -27,6 +30,13 @@ type App struct {
 
 	// Enrolment returns a store bound to the current config directory.
 	Enrolment func() *enrolment.Store
+	// EnrolAttempt performs one registration attempt. When nil, the App builds a
+	// real enrolment flow from the config/certificate/LCM. It is injectable so
+	// tests can drive the enrolment state machine deterministically.
+	EnrolAttempt func(ctx context.Context, key []byte) (enrol.Result, error)
+	// LCM returns the LCM manager. When nil, lcm.NewManager is used. It is
+	// injectable so tests can simulate a neutralised or reverted LCM.
+	LCM func() lcm.Manager
 	// Env/SetEnv read/clear environment variables (used to clear DSC_AGENT_KEY).
 	Env    func(string) string
 	SetEnv func(string) error
@@ -70,4 +80,27 @@ func (a *App) stateStore() *state.Store {
 // statePath is the state file path next to the config (the agent data dir).
 func statePath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "state.json")
+}
+
+// lcmManager returns the configured LCM manager, or the platform default. It is
+// injectable so tests can simulate a neutralised or reverted LCM.
+func (a *App) lcmManager() lcm.Manager {
+	if a.LCM != nil {
+		return a.LCM()
+	}
+	return lcm.NewManager()
+}
+
+// attemptEnrol performs one registration attempt with key. When EnrolAttempt is
+// injected it is used unchanged; otherwise the App builds a real enrolment flow
+// from the config, certificate and LCM (so the id is the LCM's, WP4/§5).
+func (a *App) attemptEnrol(ctx context.Context, key []byte) (enrol.Result, error) {
+	if a.EnrolAttempt != nil {
+		return a.EnrolAttempt(ctx, key)
+	}
+	flow, err := a.newEnrolFlow()
+	if err != nil {
+		return enrol.Result{}, err
+	}
+	return flow.Register(ctx, key)
 }

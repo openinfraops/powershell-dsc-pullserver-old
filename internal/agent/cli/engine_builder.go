@@ -12,12 +12,14 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/reboot"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/version"
 )
 
 // certProvider adapts a certstore.Store (whose Signer returns a tls.Certificate)
@@ -32,30 +34,34 @@ func (c *certProvider) Provision() (tls.Certificate, error) {
 	return tlsCert, err
 }
 
-// newEngine builds the engine and all of its dependencies from the config file
-// and the agent data directory. It is the single place that assembles the
-// run-time object graph for `dsc-agent run`.
-func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
-	cfg, err := config.Load(a.ConfigPath)
+// certSource adapts a certstore.Store to the enrol.CertSource interface so the
+// registration payload can carry the node certificate identity (WP4).
+type certSource struct {
+	store *certstore.Store
+}
+
+func (c *certSource) CertInfo() (dscpm.CertInfo, error) {
+	cert, err := c.store.Ensure()
 	if err != nil {
-		return nil, fmt.Errorf("run: load config: %w", err)
+		return dscpm.CertInfo{}, err
 	}
+	return dscpm.CertInfo{
+		Thumbprint:   cert.Thumbprint,
+		Subject:      cert.Subject,
+		Issuer:       cert.Issuer,
+		NotBefore:    cert.NotBefore,
+		NotAfter:     cert.NotAfter,
+		PublicKey:    cert.PublicKey,
+		KeyAlgorithm: cert.KeyAlgorithm,
+	}, nil
+}
+
+// buildClient builds the netclient + dscpm client and the certificate store from
+// the config. It is shared by newEngine (the run loop) and newEnrolFlow (the
+// registration flow) so both use the exact same TLS/proxy/CA settings (F2).
+func (a *App) buildClient(cfg config.Config) (*dscpm.Client, *certstore.Store, error) {
 	dir := filepath.Dir(a.ConfigPath)
-	stStore := a.stateStore()
-	st, err := stStore.Load()
-	if err != nil {
-		return nil, fmt.Errorf("run: load state: %w", err)
-	}
-	if !st.Enrolled || st.AgentID == "" {
-		return nil, fmt.Errorf("run: agent is not enrolled (run `dsc-agent enroll`)")
-	}
-
-	// The agent certificate backs mTLS (WP5).
 	certs := certstore.NewStore(filepath.Join(dir, "certs"), hostname(), 2048, 365*24*time.Hour, 30)
-
-	// The executor for the embedded PowerShell scripts (WP6).
-	runner := psrun.New(15 * time.Minute)
-
 	hc, err := netclient.New(netclient.Options{
 		ServerURL:        cfg.ServerURL,
 		ProxyURL:         cfg.Proxy.URL,
@@ -68,18 +74,65 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		CertProvider:     &certProvider{store: certs},
 	})
 	if err != nil {
-		return nil, fmt.Errorf("run: build http client: %w", err)
+		return nil, nil, fmt.Errorf("run: build http client: %w", err)
 	}
-	client := dscpm.New(hc, cfg.ServerURL)
+	return dscpm.New(hc, cfg.ServerURL), certs, nil
+}
+
+// newEnrolFlow assembles an enrol.Flow from the config, certificate and LCM. It
+// is used by the enrolment attempt (enroll and the service retry). The agent id
+// comes from the LCM, never from this builder (WP4 / §5).
+func (a *App) newEnrolFlow() (*enrol.Flow, error) {
+	cfg, err := config.Load(a.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("enroll: load config: %w", err)
+	}
+	client, certs, err := a.buildClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &enrol.Flow{
+		Registrar: client,
+		LCM:       a.lcmManager(),
+		Certs:     &certSource{store: certs},
+		Hostname:  hostname,
+		AgentVers: version.Short(),
+	}, nil
+}
+
+// newEngine builds the engine and all of its dependencies from the config file
+// and the agent data directory. It is the single place that assembles the
+// run-time object graph for `dsc-agent run`.
+func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
+	cfg, err := config.Load(a.ConfigPath)
+	if err != nil {
+		return nil, fmt.Errorf("run: load config: %w", err)
+	}
+	stStore := a.stateStore()
+	st, err := stStore.Load()
+	if err != nil {
+		return nil, fmt.Errorf("run: load state: %w", err)
+	}
+	if !st.Enrolled || st.AgentID == "" {
+		return nil, fmt.Errorf("run: agent is not enrolled (run `dsc-agent enroll`)")
+	}
+
+	client, _, err := a.buildClient(cfg)
+	if err != nil {
+		return nil, err
+	}
+
+	// The executor for the embedded PowerShell scripts (WP6).
+	runner := psrun.New(15 * time.Minute)
 
 	// The on-disk layout (brief §7.4). The MOF target node name is the machine
 	// host name. VERIFY(T9): whether this server's MOFs need <computername>.mof or
 	// localhost.mof for Start-DscConfiguration -Path.
-	work, err := paths.New(filepath.Join(dir, "work"), hostname())
+	work, err := paths.New(filepath.Join(filepath.Dir(a.ConfigPath), "work"), hostname())
 	if err != nil {
 		return nil, fmt.Errorf("run: build work layout: %w", err)
 	}
-	modRoot := filepath.Join(dir, "modules")
+	modRoot := filepath.Join(filepath.Dir(a.ConfigPath), "modules")
 
 	eng := engine.New(
 		st.AgentID,

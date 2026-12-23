@@ -37,6 +37,16 @@ func newStatusError(op string, resp *http.Response) error {
 	return &errStatus{op: op, code: resp.StatusCode, body: string(body)}
 }
 
+// NewHTTPError builds a dscpm HTTP status error with the given status code and
+// a bounded body. It lets callers (and tests) construct an error whose
+// HTTPStatus is a specific code, for example to exercise retry/refusal paths.
+func NewHTTPError(op string, code int, body string) error {
+	if len(body) > 4096 {
+		body = body[:4096]
+	}
+	return &errStatus{op: op, code: code, body: body}
+}
+
 // isHTTPError reports whether err is a dscpm HTTP status error.
 func isHTTPError(err error) bool {
 	var se *errStatus
@@ -50,6 +60,14 @@ func statusCode(err error) int {
 		return se.code
 	}
 	return 0
+}
+
+// HTTPStatus returns the HTTP status code of a dscpm error, or 0 when err is not
+// an HTTP status error (for example a network or TLS failure). It is the
+// exported classifier used by the enrolment flow to decide whether a refused
+// registration should be retried (401/403) or backed off (429/503).
+func HTTPStatus(err error) int {
+	return statusCode(err)
 }
 
 // Register performs an initial node registration (§3.9). agentID is the id the

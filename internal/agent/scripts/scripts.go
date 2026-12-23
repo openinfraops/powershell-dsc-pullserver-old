@@ -48,6 +48,42 @@ var scripts = []Script{
 		Path:          "report",
 		PermittedArgs: []string{"-Json", "Json"},
 	},
+	{
+		Name:          "get-lcm-settings",
+		Filename:      "get-lcm-settings.ps1",
+		Path:          "get-lcm-settings",
+		PermittedArgs: []string{},
+	},
+	{
+		Name:     "set-lcm-agent-mode",
+		Filename: "set-lcm-agent-mode.ps1",
+		Path:     "set-lcm-agent-mode",
+		PermittedArgs: []string{
+			"-RefreshMode", "RefreshMode",
+			"-ConfigurationMode", "ConfigurationMode",
+			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
+			"-CertificateID", "CertificateID",
+		},
+	},
+	{
+		Name:     "restore-lcm-mode",
+		Filename: "restore-lcm-mode.ps1",
+		Path:     "restore-lcm-mode",
+		PermittedArgs: []string{
+			"-RefreshMode", "RefreshMode",
+			"-ConfigurationMode", "ConfigurationMode",
+			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
+			"-CertificateID", "CertificateID",
+			"-ConfigurationRepositoryWeb", "ConfigurationRepositoryWeb",
+			"-ReportServerWeb", "ReportServerWeb",
+		},
+	},
+	{
+		Name:          "new-agent-certificate",
+		Filename:      "new-agent-certificate.ps1",
+		Path:          "new-agent-certificate",
+		PermittedArgs: []string{},
+	},
 }
 
 // Load returns the contents of a script by its Path. It verifies the bytes
@@ -129,9 +165,13 @@ func All() []Script {
 // It is kept in sync with the actual .ps1 files; a mismatch causes Load to fail
 // (WP6). Regenerate with: Get-FileHash internal/agent/scripts/*.ps1 -Algorithm SHA256.
 var hashes = map[string]string{
-	"lcm.ps1":    "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
-	"apply.ps1":  "f5aef161bd67a5b6be69b3392a9216bf48dfc0fdd5a09ef2f0e6a15a482f8944",
-	"report.ps1": "9bd24bd1791ae5e72489c12d19043b8e95c20a62e6c1b2ed6ae0b17800f0a596",
+	"lcm.ps1":                   "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
+	"apply.ps1":                 "f5aef161bd67a5b6be69b3392a9216bf48dfc0fdd5a09ef2f0e6a15a482f8944",
+	"report.ps1":                "9bd24bd1791ae5e72489c12d19043b8e95c20a62e6c1b2ed6ae0b17800f0a596",
+	"get-lcm-settings.ps1":      "48781221cbd16bbeaeb82568e9dadc40ff3de1300629cf33b5895626de334b79",
+	"set-lcm-agent-mode.ps1":    "8039fb1bb5491444fbd35bddb56acfa1e94fdb26112e7e3380604a33c8e8909f",
+	"restore-lcm-mode.ps1":      "099b1c4ffe7194b0d9fe1b08642e7d2278cdc7acb22ac7ce4b8bfda3e3e5bf75",
+	"new-agent-certificate.ps1": "28627af1fb68cff95e00cd46b57f79f3fab921cbdb0d95fed7306970a2d37158",
 }
 
 // hashFor computes the lowercase hex SHA-256 of data (tests).

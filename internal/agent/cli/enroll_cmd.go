@@ -2,9 +2,13 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"io"
 	"strings"
+	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
 )
 
 // envAgentKey is the environment variable that may carry the registration key.
@@ -51,6 +55,30 @@ func (a *App) runEnroll(args []string) int {
 		a.errorf("enroll: %v", err)
 		return 1
 	}
+
+	// Attempt registration immediately (WP1). The key is stored as a pending
+	// DPAPI blob only if registration does not succeed yet; on success it is
+	// destroyed and the node is recorded as enrolled (§7.2).
+	ctx, cancelCtx := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancelCtx()
+	res, rerr := a.attemptEnrol(ctx, key)
+	if rerr == nil && res.Outcome == enrol.OutcomeEnrolled {
+		if err := cleanup(); err != nil {
+			a.errorf("enroll: warning: %v", err)
+		}
+		if err := a.enrolmentStore().Clear(); err != nil {
+			a.errorf("enroll: clear pending key: %v", err)
+			return 1
+		}
+		if err := a.completeEnrolment(ctx, res.AgentID); err != nil {
+			a.errorf("enroll: registered but LCM neutralise failed: %v", err)
+			return 1
+		}
+		fmt.Fprintln(a.Stdout, "enrolment successful")
+		return 0
+	}
+
+	// Not enrolled yet: keep the protected pending key for the service to retry.
 	if err := a.enrolmentStore().Set(key); err != nil {
 		a.errorf("enroll: %v", err)
 		return 1

@@ -33,14 +33,22 @@ means it is a placeholder. Nothing is marked done on a stub.
   `internal/dsc/module_download.go`); the MOF path always uses the canonical
   lowercase hex checksum.
 
+## Phase B (T6–T8)
+
+| Task | Status | What was done | Tests added | What remains |
+|---|---|---|---|---|
+| T6 — certstore (Windows store) | partial | Added the embedded `new-agent-certificate.ps1` creation script (non-exportable legacy-CSP key, Document Encryption + Client Auth EKUs, `LocalMachine\My`) and registered it with an integrity hash. Corrected the misleading package/`Store` doc comments (they claimed a non-exportable legacy-CSP key and a CSP-backed signer the code did not implement). | `scripts`: hash/load cover `new-agent-certificate`; a no-arg script rejects any switch argument. | The production Windows store — a certificate in `LocalMachine\My` with the non-exportable legacy-CSP key, and a CAPI-backed `crypto.Signer` — is gated on the Windows spike (review S1, brief §5 and stop point A). The software key is still the active identity, so the LCM cannot yet decrypt credentials with it. |
+| T7 — LCM neutralise/restore (F6) | done (logic) | `lcm` now runs embedded scripts via `psrun` (`-File`) instead of `-Command`/`fmt.Sprintf`. `Neutralise(certID)` is idempotent (`IsNeutral`); `Restore(prev)` re-applies a compiled meta-configuration; `NeutralMode`/`IsNeutral` are platform-neutral. Previous LCM settings are persisted in `state.json` (`LCMPrevious`) before neutralising. `dsc-agent lcm restore` reads them from state, re-applies, and clears them (works offline). The service no longer neutralises on every start or restores on every stop (F6). | `lcm`: `TestNeutralMode`, `TestIsNeutral` (table), `TestSettingsFromJSON` (PascalCase + snake_case). `lcm_windows_test.go`: read parse, idempotent neutralise, apply-neutral args, restore passes previous settings, read-failure is fail-closed. `cli`: `TestCompleteEnrolmentPersistsThenNeutralises`, `TestLcmRestoreAppliesPersistedSettings`, `TestLcmRestoreNoPrevious`. | The exact meta-configuration that is inert while `Start-DscConfiguration` still works, and restoring the pull/report repository managers, are spike-gated (VERIFY V-031, V-032). The scripts still write the meta-config to a temp dir (S2, Phase D). |
+| T8 — enrolment flow (F1) | done | New `enrol` package: `Flow.Register` builds the payload exactly as the LCM does (AgentId from the LCM, empty `ConfigurationNames`, certificate from the store) and classifies the outcome (enrolled/refused/pending/backoff/failed) from the server answer — never hard-coded success. `enroll` attempts registration immediately and only stores the key as a protected DPAPI blob when it does not succeed yet. The service retries while a pending key exists (exponential backoff + jitter), clears the key and records `enrolled` + the LCM AgentId on success, deletes the file and records `expired` on expiry, and never re-registers after success or expiry. The key is never written to config/state/logs/args. | `enrol`: success, node-name fallback, missing/invalid AgentId, refused/pending/backoff/network outcomes, assigned-id fallback, GUID validator. `cli`: already-enrolled, no pending key, expired clears+marks expired, success clears the key + persists previous LCM + neutralises, refusal keeps the key. `enrolment`: `SetClock` for expiry tests. | Real registrations against the server (`test/agent-e2e/`, T16) and the Windows specifics (LCM `AgentId` present, `LCMVersion` field name) are spike/lab-gated (VERIFY V-031). |
+
 ## Not yet addressed (later phases)
 
-- F1 registration/enrolment flow and the service retry loop (Phase B, T8).
 - F5 apply directory + `run\<jobId>` copy (Phase C, T9).
 - F3/F4 report built from real run data (Phase C, T13).
 - F7 one scheduler/one lock/modes (Phase C, T14).
 - F8 `AppliedChecksum` written after a successful apply (Phase C, T12).
 - F9 second half: module parse/download/install (Phase C, T10) and MOF integrity
   signature/retention (T11).
-- S1 Windows-store certificate, S2 scripts in protected dir, S5 reboot policy,
-  S6 proxy wildcard dot-boundary, S7 (covered by T1) (Phase D, T17-T19).
+- S1 Windows-store certificate (script ready; the store + CAPI signer are gated on
+  the spike), S2 scripts written to the protected directory, S5 reboot policy,
+  S6 proxy wildcard dot-boundary (Phase D, T17–T19).

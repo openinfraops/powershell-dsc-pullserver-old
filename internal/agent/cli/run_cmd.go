@@ -9,7 +9,6 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/sched"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/svc"
@@ -29,7 +28,9 @@ func (a *App) runServiceCommand(args []string) int {
 }
 
 // runService is the service loop. WP7 wires the engine cycle (pull, download,
-// apply, report) driven by the scheduler.
+// apply, report) driven by the scheduler. The LCM is NOT neutralised/restored
+// here (review F6): enrolment neutralises it once and persists the previous
+// settings; the service only observes at each cycle that it is still neutral.
 func (a *App) runService(ctx context.Context) error {
 	logger, closeLogger, err := a.newLogger()
 	if err != nil {
@@ -40,18 +41,12 @@ func (a *App) runService(ctx context.Context) error {
 
 	logger.Info("svc", "service started", nil)
 
-	// Neutralise the LCM so the agent is the sole actor (WP8). Restore it on
-	// shutdown. A neutralise failure is logged but not fatal: the agent can still
-	// run, it just races with the LCM which keeps pulling.
-	lcmMgr := lcm.NewManager()
-	if err := lcmMgr.Neutralise(ctx); err != nil {
-		logger.Warn("svc", "lcm neutralise failed", map[string]any{"error": err.Error()})
+	// Ensure enrolment before running any cycle (F1, §7.2). The service retries
+	// while a pending key exists; once enrolled it never registers again.
+	if err := a.waitEnrolled(ctx, logger); err != nil {
+		logger.Error("svc", "enrolment never completed", map[string]any{"error": err.Error()})
+		return err
 	}
-	defer func() {
-		if err := lcmMgr.Restore(context.Background()); err != nil {
-			logger.Warn("svc", "lcm restore failed", map[string]any{"error": err.Error()})
-		}
-	}()
 
 	// Build the run dependencies from the config and state file.
 	engine, err := a.newEngine(logger)
@@ -88,11 +83,36 @@ func (a *App) runService(ctx context.Context) error {
 		}, engine.Run)
 	}()
 
+	// Watch that the LCM is still neutralised and report (do not fight) if it is
+	// changed behind the agent (WP8).
+	stopCheck := make(chan struct{})
+	go a.runLcmNeutralCheck(ctx, logger, stopCheck)
+	defer close(stopCheck)
+
 	<-ctx.Done()
 	wg.Wait()
 	logger.Info("svc", "service stopped", nil)
 	return nil
 }
+
+// runLcmNeutralCheck periodically verifies the LCM stayed neutralised.
+func (a *App) runLcmNeutralCheck(ctx context.Context, logger *logx.Logger, stop <-chan struct{}) {
+	t := time.NewTicker(lcmNeutralCheckInterval)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-stop:
+			return
+		case <-t.C:
+			a.checkLcmNeutral(ctx, logger)
+		}
+	}
+}
+
+// lcmNeutralCheckInterval is how often the service re-checks the LCM neutrality.
+const lcmNeutralCheckInterval = 5 * time.Minute
 
 // refreshJitter spreads many agents away from a synchronized first tick.
 const refreshJitter = 90 * time.Second

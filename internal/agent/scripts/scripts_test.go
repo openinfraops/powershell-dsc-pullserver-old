@@ -41,11 +41,14 @@ func TestHashesMatchFiles(t *testing.T) {
 }
 
 func TestPermittedArgs(t *testing.T) {
-	// Ensure each script declares at least one allow-listed arg (psrun rejects
-	// scripts with no args if the caller passes any).
+	// A script that takes arguments must declare non-empty allow-listed args. A
+	// script that takes no arguments (e.g. get-lcm-settings, new-agent-certificate)
+	// legitimately has an empty allow-list.
 	for _, s := range All() {
-		if len(s.PermittedArgs) == 0 {
-			t.Fatalf("script %q has no permitted args", s.Name)
+		for _, a := range s.PermittedArgs {
+			if a == "" {
+				t.Fatalf("script %q has an empty permitted arg", s.Name)
+			}
 		}
 	}
 }

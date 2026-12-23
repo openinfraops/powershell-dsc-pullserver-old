@@ -72,6 +72,10 @@ func NewStore(path string, prot Protector, timeout time.Duration) *Store {
 	}
 }
 
+// SetClock overrides the time source used to compute expiry (tests only). The
+// production code never changes the clock.
+func (s *Store) SetClock(now func() time.Time) { s.now = now }
+
 // Set stores key as a protected blob.
 func (s *Store) Set(key []byte) error {
 	if len(key) == 0 {

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 )
 
 // SchemaVersion is the current on-disk state schema.
@@ -51,9 +53,14 @@ type State struct {
 	IndicatesReboot bool   `json:"indicates_reboot"`
 	// ConfigNames are the configurations the node is bound to. Populated at
 	// enrolment and refreshed at each pull; drives the GetDscAction ClientStatus.
-	ConfigNames []string  `json:"config_names"`
-	LastRun     RunInfo   `json:"last_run"`
-	Runs        []RunInfo `json:"runs"`
+	ConfigNames []string `json:"config_names"`
+	// LCMPrevious holds the LCM settings captured before the agent neutralised
+	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it after a
+	// restart or crash (WP8). It is only written at enrolment; it survives a
+	// process restart because it lives in the state file, not in memory.
+	LCMPrevious *lcm.Settings `json:"lcm_previous,omitempty"`
+	LastRun     RunInfo       `json:"last_run"`
+	Runs        []RunInfo     `json:"runs"`
 }
 
 // Store persists State to a single file.

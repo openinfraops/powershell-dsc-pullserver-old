@@ -4,125 +4,89 @@ package lcm
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
-	"os/exec"
-	"strings"
+	"time"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
 )
 
-// runFunc executes a PowerShell command and returns its stdout. It is injected so
-// the neutralise/restore logic is testable without real PowerShell.
-type runFunc func(ctx context.Context, ps string, script string) ([]byte, error)
+// scriptRunner runs an embedded, hash-verified PowerShell script. It is
+// satisfied by *psrun.Runner and injected so the Windows manager is testable.
+type scriptRunner interface {
+	Run(ctx context.Context, s psrun.Script) (psrun.Result, error)
+}
 
-// platformManager runs PowerShell to read and write LCM settings on Windows. The
-// LCM is neutralised by setting RefreshMode=Push (so it no longer pulls) and
-// ConfigurationMode=ApplyOnly, and the prior settings are captured for Restore.
+// platformManager reads and mutates the LCM on Windows by running the embedded
+// scripts. It never builds a PowerShell command string and never interpolates
+// values into script text (review F6): values are passed as allow-listed
+// arguments and the scripts write a compiled meta-configuration that is applied
+// with `Set-DscLocalConfigurationManager -Path`.
 type platformManager struct {
-	ps       string
-	run      runFunc
-	captured Settings
+	run scriptRunner
 }
 
 func newPlatformManager() Manager {
-	return &platformManager{ps: "powershell.exe", run: runPowerShell}
+	return &platformManager{run: psrun.New(lcmScriptTimeout)}
 }
 
-// runPowerShell executes ps -Command script and returns stdout.
-func runPowerShell(ctx context.Context, ps, script string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, ps,
-		"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script)
-	out, err := cmd.Output()
-	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok {
-			return out, fmt.Errorf("lcm: powershell exited %d: %s", ee.ExitCode(), strings.TrimSpace(string(ee.Stderr)))
-		}
-		return out, fmt.Errorf("lcm: run powershell: %w", err)
-	}
-	return out, nil
-}
+// lcmScriptTimeout bounds one LCM script invocation. A meta-configuration
+// compile + apply can be slow, so it is generous.
+const lcmScriptTimeout = 5 * time.Minute
 
-// readScript returns the PowerShell that reads LCM settings as JSON.
-const readScript = `
-$l = Get-DscLocalConfigurationManager
-[pscustomobject]@{
-  ConfigurationMode = [string]$l.ConfigurationMode
-  RefreshMode = [string]$l.RefreshMode
-  RefreshIntervalMinutes = [int]$l.RefreshFrequencyMins
-  ConsistencyIntervalMinutes = [int]$l.ConfigurationModeFrequencyMins
-  RebootNodeIfNeeded = [bool]$l.RebootNodeIfNeeded
-  ConfigurationRepositoryWeb = [string]$l.ConfigurationRepositoryWeb
-  ReportServerWeb = [string]$l.ReportServerWeb
-  StatusRetentionTimeInDays = [int]$l.StatusRetentionTimeInDays
-} | ConvertTo-Json -Compress
-`
-
-// lcmJSON is the wire shape PowerShell returns from Get-DscLocalConfigurationManager
-// (PascalCase field names). It is converted to Settings.
-type lcmJSON struct {
-	ConfigurationMode          string `json:"ConfigurationMode"`
-	RefreshMode                string `json:"RefreshMode"`
-	RefreshIntervalMinutes     int    `json:"RefreshIntervalMinutes"`
-	ConsistencyIntervalMinutes int    `json:"ConsistencyIntervalMinutes"`
-	RebootNodeIfNeeded         bool   `json:"RebootNodeIfNeeded"`
-	ConfigurationRepositoryWeb string `json:"ConfigurationRepositoryWeb"`
-	ReportServerWeb            string `json:"ReportServerWeb"`
-	StatusRetentionTimeInDays  int    `json:"StatusRetentionTimeInDays"`
-}
-
-// read runs the read script and parses the JSON.
+// normalize turns a psrun result's JSON object into Settings.
 func (m *platformManager) read(ctx context.Context) (Settings, error) {
-	out, err := m.run(ctx, m.ps, readScript)
+	res, err := m.run.Run(ctx, psrun.Script{Name: getLcmSettingsScript})
 	if err != nil {
-		return Settings{}, err
+		return Settings{}, fmt.Errorf("lcm: read settings: %w", err)
 	}
-	var raw lcmJSON
-	if err := json.Unmarshal(out, &raw); err != nil {
-		return Settings{}, fmt.Errorf("lcm: parse LCM settings: %w", err)
-	}
-	return Settings{
-		ConfigurationMode:          raw.ConfigurationMode,
-		RefreshMode:                raw.RefreshMode,
-		RefreshIntervalMinutes:     raw.RefreshIntervalMinutes,
-		ConsistencyIntervalMinutes: raw.ConsistencyIntervalMinutes,
-		RebootNodeIfNeeded:         raw.RebootNodeIfNeeded,
-		ConfigurationRepositoryWeb: raw.ConfigurationRepositoryWeb,
-		ReportServerWeb:            raw.ReportServerWeb,
-		StatusRetentionTimeInDays:  raw.StatusRetentionTimeInDays,
-	}, nil
+	return settingsFromJSON(res.Value), nil
 }
 
-// Read returns the current LCM settings.
+// Read returns the current LCM settings (WP6 Get-LcmSettings.ps1).
 func (m *platformManager) Read(ctx context.Context) (Settings, error) {
 	return m.read(ctx)
 }
 
-// Neutralise captures the current settings and disables the LCM's own pull/apply
-// by forcing RefreshMode=Push and ConfigurationMode=ApplyOnly.
-func (m *platformManager) Neutralise(ctx context.Context) error {
+// Neutralise makes the LCM inert for pulling/consistency (WP8). It is
+// idempotent: if the LCM is already neutral (or there is nothing to change) it
+// does not run PowerShell again.
+func (m *platformManager) Neutralise(ctx context.Context, certificateID string) error {
 	cur, err := m.read(ctx)
 	if err != nil {
-		return err
+		return fmt.Errorf("lcm: neutralise: read: %w", err)
 	}
-	m.captured = cur
-	const script = `
-Set-DscLocalConfigurationManager -RefreshMode Push -ConfigurationMode ApplyOnly -Force
-`
-	if _, err := m.run(ctx, m.ps, script); err != nil {
+	if IsNeutral(cur, certificateID) {
+		return nil
+	}
+	neutral := NeutralMode(certificateID)
+	if _, err := m.run.Run(ctx, psrun.Script{
+		Name: setLcmAgentModeScript,
+		Args: []string{
+			"-RefreshMode", neutral.RefreshMode,
+			"-ConfigurationMode", neutral.ConfigurationMode,
+			"-RebootNodeIfNeeded", fmt.Sprintf("%v", neutral.RebootNodeIfNeeded),
+			"-CertificateID", certificateID,
+		},
+	}); err != nil {
 		return fmt.Errorf("lcm: neutralise: %w", err)
 	}
 	return nil
 }
 
-// Restore reapplies the settings captured at Neutralise.
-func (m *platformManager) Restore(ctx context.Context) error {
-	if m.captured.ConfigurationMode == "" {
-		return nil
-	}
-	c := m.captured
-	script := fmt.Sprintf(`
-Set-DscLocalConfigurationManager -RefreshMode %s -ConfigurationMode %s -Force
-`, c.RefreshMode, c.ConfigurationMode)
-	if _, err := m.run(ctx, m.ps, script); err != nil {
+// Restore reapplies the settings captured before neutralising (from the state
+// file). It works even when the server is unreachable (§7.7).
+func (m *platformManager) Restore(ctx context.Context, prev Settings) error {
+	if _, err := m.run.Run(ctx, psrun.Script{
+		Name: restoreLcmModeScript,
+		Args: []string{
+			"-RefreshMode", prev.RefreshMode,
+			"-ConfigurationMode", prev.ConfigurationMode,
+			"-RebootNodeIfNeeded", fmt.Sprintf("%v", prev.RebootNodeIfNeeded),
+			"-CertificateID", prev.CertificateID,
+			"-ConfigurationRepositoryWeb", prev.ConfigurationRepositoryWeb,
+			"-ReportServerWeb", prev.ReportServerWeb,
+		},
+	}); err != nil {
 		return fmt.Errorf("lcm: restore: %w", err)
 	}
 	return nil
