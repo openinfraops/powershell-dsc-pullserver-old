@@ -96,6 +96,12 @@ func TestValidationTable(t *testing.T) {
 		{"bad action", func(c *Config) { c.Policy.ActionAfterReboot = "DoNothing" }, true},
 		{"zero max download", func(c *Config) { c.Policy.MaxDownloadMB = 0 }, true},
 		{"zero status retention", func(c *Config) { c.Policy.StatusRetentionDays = 0 }, true},
+		{"ca file missing", func(c *Config) { c.ServerCAFile = filepath.Join(t.TempDir(), "nope.pem") }, true},
+		{"ca file ok", func(c *Config) {
+			p := filepath.Join(t.TempDir(), "ca.pem")
+			os.WriteFile(p, []byte("x"), 0o600)
+			c.ServerCAFile = p
+		}, false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

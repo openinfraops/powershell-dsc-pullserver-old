@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
 )
 
 // CertProvider supplies node certificate identity for registration. It lets the
@@ -54,6 +56,9 @@ func statusCode(err error) int {
 // client generated (or was assigned on a prior attempt); registrationKey is the
 // shared key used to sign the request. It returns the server-assigned agent id.
 func (c *Client) Register(ctx context.Context, agentID string, req RegisterRequest, registrationKey []byte) (string, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return "", err
+	}
 	sig := newSigner(registrationKey)
 	body, err := json.Marshal(req)
 	if err != nil {

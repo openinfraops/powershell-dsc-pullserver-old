@@ -11,6 +11,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -19,10 +20,12 @@ import (
 type Puller interface {
 	// GetDscAction asks whether the node must apply a configuration.
 	GetDscAction(ctx context.Context, agentID string, statuses []ClientStatus) (*ActionResponse, error)
-	// ConfigurationContent downloads the MOF for a configuration.
-	ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, error)
-	// ModuleContent downloads a module zip.
-	ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, error)
+	// ConfigurationContent downloads the MOF for a configuration and returns the
+	// verified SHA-256 checksum alongside the bytes. A checksum failure is an
+	// error (fail closed): the caller must not use or store the download.
+	ConfigurationContent(ctx context.Context, agentID, configName string) (data []byte, checksum string, err error)
+	// ModuleContent downloads a module zip and returns the verified checksum.
+	ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) (data []byte, verifiedChecksum string, err error)
 	// SendReport posts a run report.
 	SendReport(ctx context.Context, agentID string, report Report) error
 }
@@ -101,8 +104,10 @@ type Engine struct {
 	// ConfigNames are the configurations the node is bound to (from the pull
 	// server at registration). Used to build the GetDscAction ClientStatus list.
 	ConfigNames []string
-	// WorkDir is where downloaded MOFs are written before apply.
-	WorkDir string
+	// Work is the on-disk layout (brief §7.4). It is the single source of the
+	// tmp/configs/run/modules paths.
+	Work    *paths.Layout
+	Guard   paths.Guard
 	Pull    Puller
 	Script  Scripter
 	Modules ModuleInstaller
@@ -127,12 +132,13 @@ type RebootHandler interface {
 }
 
 // New returns an Engine bound to agentID with the given dependencies.
-func New(agentID string, cfg config.Config, configNames []string, workDir string, pull Puller, script Scripter, mods ModuleInstaller, st StateStore, log *logx.Logger) *Engine {
+func New(agentID string, cfg config.Config, configNames []string, work *paths.Layout, pull Puller, script Scripter, mods ModuleInstaller, st StateStore, log *logx.Logger) *Engine {
 	return &Engine{
 		AgentID:     agentID,
 		Config:      cfg,
 		ConfigNames: configNames,
-		WorkDir:     workDir,
+		Work:        work,
+		Guard:       paths.NoopGuard(),
 		Pull:        pull,
 		Script:      script,
 		Modules:     mods,
@@ -254,11 +260,13 @@ func (e *Engine) applyConfigurations(ctx context.Context, st state.State, action
 		if !e.shouldApply(d) {
 			continue
 		}
-		mof, err := e.Pull.ConfigurationContent(ctx, e.AgentID, d.ConfigurationName)
+		mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, d.ConfigurationName)
 		if err != nil {
 			return applied, fmt.Errorf("engine: download config %q: %w", d.ConfigurationName, err)
 		}
-		mofPath, err := e.writeMof(d.ConfigurationName, mof)
+		// The checksum was verified by the adapter (fail closed); store the MOF
+		// under configs\<name>\<checksum>\ and apply that copy.
+		mofPath, err := e.writeMof(d.ConfigurationName, checksum, mof)
 		if err != nil {
 			return applied, err
 		}
@@ -317,9 +325,23 @@ func (e *Engine) buildReport(applied bool) Report {
 	}
 }
 
-// writeMof persists a downloaded MOF to the working directory.
-func (e *Engine) writeMof(configName string, mof []byte) (string, error) {
-	return writeMOFFile(e.WorkDir, configName, mof)
+// writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
+// path to the stored file. The write is atomic (temp file then rename) so a
+// partial or failed write never leaves a corrupt MOF in the configuration
+// directory (brief §7.4).
+func (e *Engine) writeMof(configName, checksum string, mof []byte) (string, error) {
+	dir, err := e.Work.VersionDir(configName, checksum)
+	if err != nil {
+		return "", err
+	}
+	if err := e.Guard.Ensure(dir); err != nil {
+		return "", err
+	}
+	path, err := e.Work.MOFPath(configName, checksum)
+	if err != nil {
+		return "", err
+	}
+	return writeMOFFile(path, mof)
 }
 
 // noteRun records the run result and error in state, then returns a non-nil

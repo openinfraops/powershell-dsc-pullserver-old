@@ -5,8 +5,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
+	"net/url"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
 )
 
 // headerRotation is the response header the server sets to solicit a
@@ -20,16 +22,13 @@ func HeaderCertificateRotation(h http.Header) bool {
 	return h.Get(headerRotation) == "True"
 }
 
-// ReadBody reads a bounded response body and returns it. It defers to the
-// netclient size limit; the caller is responsible for closing resp.Body.
-func ReadBody(resp *http.Response) ([]byte, error) {
-	return io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-}
-
 // GetDscAction asks the server whether the node must apply a configuration
 // (§3.10). statuses are the checksums of the configurations the node already
 // has. The response indicates whether to apply, reboot or do nothing.
 func (c *Client) GetDscAction(ctx context.Context, agentID string, statuses []ClientStatus) (*GetDscActionResponse, http.Header, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return nil, nil, err
+	}
 	req := GetDscActionRequest{ClientStatus: statuses}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -58,8 +57,16 @@ func (c *Client) GetDscAction(ctx context.Context, agentID string, statuses []Cl
 
 // ConfigurationContent downloads the MOF for a configuration (§3.5). It returns
 // the raw bytes plus the response headers (which carry the checksum and the
-// certificate-rotation hint).
+// certificate-rotation hint). The body is read bounded (no unbounded
+// ContentLength); the caller verifies the checksum with VerifyChecksum before
+// using the bytes.
 func (c *Client) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, http.Header, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return nil, nil, err
+	}
+	if err := names.ConfigName(configName); err != nil {
+		return nil, nil, err
+	}
 	u := c.configURL(nodesSegment(agentID), configSegment(configName))
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -73,20 +80,34 @@ func (c *Client) ConfigurationContent(ctx context.Context, agentID, configName s
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, newStatusError("configurationcontent", resp)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength))
+	data, err := c.hc.ReadBody(ctx, resp)
 	if err != nil {
-		return nil, resp.Header, fmt.Errorf("dscpm: configurationcontent: read: %w", err)
+		return nil, resp.Header, fmt.Errorf("dscpm: configurationcontent: read body: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, resp.Header, fmt.Errorf("dscpm: configurationcontent: empty body")
 	}
 	return data, resp.Header, nil
 }
 
 // ModuleContent downloads a module zip (§3.4). checksum is optional; when
-// non-empty it is passed as the Checksum query parameter so the server verifies
-// the stored blob before serving it.
+// non-empty it is passed (URL-escaped) as the Checksum query parameter so the
+// server verifies the stored blob before serving it.
 func (c *Client) ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, http.Header, error) {
+	if err := names.ModuleName(moduleName); err != nil {
+		return nil, nil, err
+	}
+	if err := names.ModuleVersion(moduleVersion); err != nil {
+		return nil, nil, err
+	}
+	if checksum != "" {
+		if err := names.Checksum(checksum); err != nil {
+			return nil, nil, err
+		}
+	}
 	u := c.moduleURL(modulesSegment(moduleName, moduleVersion))
 	if checksum != "" {
-		u += "?Checksum=" + checksum
+		u += "?Checksum=" + url.QueryEscape(checksum)
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -100,9 +121,12 @@ func (c *Client) ModuleContent(ctx context.Context, moduleName, moduleVersion, c
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, newStatusError("modulecontent", resp)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength))
+	data, err := c.hc.ReadBody(ctx, resp)
 	if err != nil {
-		return nil, resp.Header, fmt.Errorf("dscpm: modulecontent: read: %w", err)
+		return nil, resp.Header, fmt.Errorf("dscpm: modulecontent: read body: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, resp.Header, fmt.Errorf("dscpm: modulecontent: empty body")
 	}
 	return data, resp.Header, nil
 }
@@ -110,6 +134,9 @@ func (c *Client) ModuleContent(ctx context.Context, moduleName, moduleVersion, c
 // SendReport posts a report to the server (§3.11). It returns the response
 // headers (which may carry the certificate-rotation hint).
 func (c *Client) SendReport(ctx context.Context, agentID string, report Report) (http.Header, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return nil, err
+	}
 	body, err := json.Marshal(report)
 	if err != nil {
 		return nil, fmt.Errorf("dscpm: sendreport: marshal: %w", err)
@@ -135,6 +162,9 @@ func (c *Client) SendReport(ctx context.Context, agentID string, report Report) 
 // must have solicited the rotation (header on a prior response) and must have
 // client-certificate validation enabled.
 func (c *Client) CertificateRotation(ctx context.Context, agentID string, cert CertInfo) (http.Header, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return nil, err
+	}
 	req := RotationRequest{RotationInformation: RotationInfo{CertificateInformation: cert}}
 	body, err := json.Marshal(req)
 	if err != nil {
@@ -160,6 +190,12 @@ func (c *Client) CertificateRotation(ctx context.Context, agentID string, cert C
 // GetReports retrieves a previous report by job id (§3.11). It returns the raw
 // report JSON exactly as the server stored it.
 func (c *Client) GetReports(ctx context.Context, agentID, jobID string) ([]byte, http.Header, error) {
+	if err := names.AgentID(agentID); err != nil {
+		return nil, nil, err
+	}
+	if err := names.JobID(jobID); err != nil {
+		return nil, nil, err
+	}
 	u := c.reportsURL(nodesSegment(agentID), jobID)
 	httpReq, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
@@ -173,9 +209,12 @@ func (c *Client) GetReports(ctx context.Context, agentID, jobID string) ([]byte,
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, newStatusError("getreports", resp)
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, resp.ContentLength))
+	data, err := c.hc.ReadBody(ctx, resp)
 	if err != nil {
-		return nil, resp.Header, fmt.Errorf("dscpm: getreports: read: %w", err)
+		return nil, resp.Header, fmt.Errorf("dscpm: getreports: read body: %w", err)
+	}
+	if len(data) == 0 {
+		return nil, resp.Header, fmt.Errorf("dscpm: getreports: empty body")
 	}
 	return data, resp.Header, nil
 }

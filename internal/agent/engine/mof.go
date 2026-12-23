@@ -1,48 +1,46 @@
 package engine
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 )
 
-// writeMOFFile writes mof to workDir/<sanitized config name>.mof. The file name
-// is derived from the configuration name but sanitized so a config name cannot
-// become an unsafe path. It returns the absolute path.
-func writeMOFFile(workDir, configName string, mof []byte) (string, error) {
-	if err := os.MkdirAll(workDir, 0o700); err != nil {
-		return "", fmt.Errorf("engine: create work dir: %w", err)
+// writeMOFFile writes mof to path atomically: it writes to a temp file in the
+// same directory, fsyncs, then renames it over the destination. A failed or
+// interrupted write never leaves a half-written MOF at the destination (brief
+// §7.4). The path is fully determined by the caller (the on-disk layout in the
+// paths package), so no server-supplied name is interpolated here.
+func writeMOFFile(path string, mof []byte) (string, error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("engine: create dir: %w", err)
 	}
-	name := sanitizeName(configName)
-	path := filepath.Join(workDir, name+".mof")
-	if err := os.WriteFile(path, mof, 0o600); err != nil {
-		return "", fmt.Errorf("engine: write mof: %w", err)
+	tmp, err := os.CreateTemp(dir, ".mof-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("engine: create temp mof: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after a successful rename
+
+	if _, err := tmp.Write(mof); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("engine: write temp mof: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("engine: sync temp mof: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("engine: close temp mof: %w", err)
+	}
+	if err := os.Rename(tmpName, path); err != nil {
+		if rmErr := os.Remove(path); rmErr != nil && !os.IsNotExist(rmErr) {
+			return "", fmt.Errorf("engine: remove existing mof: %w", rmErr)
+		}
+		if err := os.Rename(tmpName, path); err != nil {
+			return "", fmt.Errorf("engine: rename mof: %w", err)
+		}
 	}
 	return path, nil
-}
-
-// sanitizeName makes a configuration name safe for use as a file name.
-func sanitizeName(s string) string {
-	s = strings.TrimSpace(s)
-	repl := strings.NewReplacer(
-		"\\", "_",
-		"/", "_",
-		":", "_",
-		"*", "_",
-		"?", "_",
-		"\"", "_",
-		"<", "_",
-		">", "_",
-		"|", "_",
-	)
-	s = repl.Replace(s)
-	if s == "" || s == "." || s == ".." {
-		// Fall back to a digest so an empty/invalid name never collides.
-		sum := sha256.Sum256([]byte(s))
-		return "config-" + hex.EncodeToString(sum[:8])
-	}
-	return s
 }

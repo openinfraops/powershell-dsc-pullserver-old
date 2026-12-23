@@ -20,6 +20,7 @@ const DefaultPath = `C:\ProgramData\DscAgent\config.json`
 // Config is the on-disk agent configuration.
 type Config struct {
 	ServerURL             string `json:"server_url"`
+	ServerCAFile          string `json:"server_ca_file"`
 	LogLevel              string `json:"log_level"`
 	LogMaxMB              int    `json:"log_max_mb"`
 	LogFiles              int    `json:"log_files"`
@@ -54,6 +55,7 @@ type Policy struct {
 func Default() Config {
 	return Config{
 		ServerURL:             "",
+		ServerCAFile:          "",
 		LogLevel:              "info",
 		LogMaxMB:              10,
 		LogFiles:              5,

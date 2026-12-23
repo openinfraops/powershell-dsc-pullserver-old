@@ -3,6 +3,7 @@ package config
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"strings"
 )
 
@@ -66,7 +67,27 @@ func (c Config) Validate() error {
 	if err := validateProxy(c.Proxy); err != nil {
 		return err
 	}
+	if err := validateCAFile(c.ServerCAFile); err != nil {
+		return err
+	}
 	return c.Policy.Validate()
+}
+
+// validateCAFile checks that, when a server CA file is configured, it exists and
+// is a readable file. An empty value means "use the system roots" and is not an
+// error; a configured but unreadable file is (task T4).
+func validateCAFile(path string) error {
+	if path == "" {
+		return nil
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("server_ca_file %q is not readable: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("server_ca_file %q is a directory, want a PEM file", path)
+	}
+	return nil
 }
 
 // validateServerURL requires an https URL with a host.

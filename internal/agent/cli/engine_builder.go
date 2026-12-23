@@ -15,6 +15,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/reboot"
 )
@@ -59,9 +60,9 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		ServerURL:        cfg.ServerURL,
 		ProxyURL:         cfg.Proxy.URL,
 		ProxyBypass:      cfg.Proxy.Bypass,
-		CAFile:           filepath.Join(dir, "ca.pem"),
+		CAFile:           cfg.ServerCAFile,
 		ConnectTimeout:   30 * time.Second,
-		ResponseTimeout:  60 * time.Second,
+		ResponseTimeout:  30 * time.Second,
 		MaxResponseBytes: int64(cfg.Policy.MaxDownloadMB) * 1024 * 1024,
 		UserAgent:        "dsc-agent",
 		CertProvider:     &certProvider{store: certs},
@@ -71,14 +72,20 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	}
 	client := dscpm.New(hc, cfg.ServerURL)
 
-	workDir := filepath.Join(dir, "work")
+	// The on-disk layout (brief §7.4). The MOF target node name is the machine
+	// host name. VERIFY(T9): whether this server's MOFs need <computername>.mof or
+	// localhost.mof for Start-DscConfiguration -Path.
+	work, err := paths.New(filepath.Join(dir, "work"), hostname())
+	if err != nil {
+		return nil, fmt.Errorf("run: build work layout: %w", err)
+	}
 	modRoot := filepath.Join(dir, "modules")
 
 	eng := engine.New(
 		st.AgentID,
 		cfg,
 		st.BoundConfigs(),
-		workDir,
+		work,
 		engine.NewPuller(client),
 		engine.NewScripter(runner),
 		modules.NewInstaller(modRoot, false),

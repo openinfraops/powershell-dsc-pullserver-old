@@ -37,6 +37,7 @@ type Options struct {
 	CAFile           string
 	ConnectTimeout   time.Duration
 	ResponseTimeout  time.Duration
+	BodyTimeout      time.Duration
 	MaxResponseBytes int64
 	UserAgent        string
 	CertProvider     ClientCertProvider
@@ -55,6 +56,9 @@ func (o *Options) withDefaults() {
 	}
 	if o.MaxResponseBytes == 0 {
 		o.MaxResponseBytes = 1 << 20 // 1 MiB default for JSON
+	}
+	if o.BodyTimeout == 0 {
+		o.BodyTimeout = o.bodyTimeout()
 	}
 	if o.Retry.MaxRetries == 0 {
 		o.Retry.MaxRetries = 5
@@ -93,10 +97,28 @@ func New(o Options) (*Client, error) {
 		}
 	}
 	return &Client{
-		hc:    &http.Client{Transport: tr, Timeout: o.ResponseTimeout},
+		hc:    &http.Client{Transport: tr},
 		opts:  o,
 		retry: newBackoff(o.Retry),
 	}, nil
+}
+
+// bodyTimeout returns the deadline for reading a response body. It spans the
+// whole body so a large module or MOF on a slow link is not killed by a short
+// header timeout. When unset it scales with the allowed size at a nominal
+// 1 MiB/s, floored at 60 seconds.
+func (o Options) bodyTimeout() time.Duration {
+	if o.BodyTimeout > 0 {
+		return o.BodyTimeout
+	}
+	// MaxResponseBytes is the maximum body we accept; budget that much read time
+	// at 1 MiB/s plus a floor so small bodies still get a generous window.
+	miB := o.MaxResponseBytes >> 20
+	d := time.Duration(miB) * time.Second
+	if d < 60*time.Second {
+		d = 60 * time.Second
+	}
+	return d
 }
 
 // Do performs a retried request, setting the User-Agent. The response body is
@@ -161,6 +183,10 @@ func buildTransport(o Options) (*http.Transport, error) {
 	dialer := &net.Dialer{Timeout: o.ConnectTimeout, KeepAlive: 30 * time.Second}
 	tr.DialContext = dialer.DialContext
 	tr.TLSHandshakeTimeout = o.ConnectTimeout
+	// The header timeout bounds the wait for the response headers only. The body
+	// read is bounded separately and scales with the allowed size (ReadBody), so a
+	// large module or MOF on a slow link is not killed by a short timeout.
+	tr.ResponseHeaderTimeout = o.ResponseTimeout
 	tr.MaxIdleConns = 10
 	tr.IdleConnTimeout = 90 * time.Second
 
@@ -194,13 +220,33 @@ func buildTransport(o Options) (*http.Transport, error) {
 	return tr, nil
 }
 
-// ReadBody reads a response body up to the size limit.
-func (c *Client) ReadBody(resp *http.Response) ([]byte, error) {
+// ReadBody reads a response body up to the size limit. It enforces a deadline
+// that scales with the allowed size (bodyTimeout) so a slow or stalled body is
+// cancelled rather than hanging a run, and it fails cleanly on an oversize or
+// missing body. On cancel it closes the response body to interrupt a blocked
+// read. The caller is still responsible for closing resp.Body.
+func (c *Client) ReadBody(ctx context.Context, resp *http.Response) ([]byte, error) {
 	limit := c.opts.MaxResponseBytes
 	if resp.ContentLength > limit {
+		resp.Body.Close()
 		return nil, ErrTooLarge
 	}
+	bodyCtx, cancel := context.WithTimeout(ctx, c.opts.BodyTimeout)
+	defer cancel()
+
+	// Close the response body when the deadline fires so a body that never
+	// finishes (or a discrete chunk that stalls) cannot hang the run.
+	readDone := make(chan struct{})
+	go func() {
+		select {
+		case <-bodyCtx.Done():
+			resp.Body.Close()
+		case <-readDone:
+		}
+	}()
+
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	close(readDone)
 	if err != nil {
 		return nil, err
 	}

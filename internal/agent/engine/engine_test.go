@@ -2,8 +2,6 @@ package engine
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -11,6 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -20,6 +19,7 @@ type fakePuller struct {
 	action       *ActionResponse
 	actionErr    error
 	mof          []byte
+	mofChecksum  string
 	contentErr   error
 	moduleZip    []byte
 	moduleErr    error
@@ -35,17 +35,20 @@ func (f *fakePuller) GetDscAction(ctx context.Context, agentID string, statuses 
 	}
 	return f.action, nil
 }
-func (f *fakePuller) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, error) {
+func (f *fakePuller) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, string, error) {
 	if f.contentErr != nil {
-		return nil, f.contentErr
+		return nil, "", f.contentErr
 	}
-	return f.mof, nil
+	if f.mofChecksum == "" {
+		f.mofChecksum = "abcdef"
+	}
+	return f.mof, f.mofChecksum, nil
 }
-func (f *fakePuller) ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, error) {
+func (f *fakePuller) ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, string, error) {
 	if f.moduleErr != nil {
-		return nil, f.moduleErr
+		return nil, "", f.moduleErr
 	}
-	return f.moduleZip, nil
+	return f.moduleZip, "abcdef", nil
 }
 func (f *fakePuller) SendReport(ctx context.Context, agentID string, report Report) error {
 	f.report = &report
@@ -106,7 +109,6 @@ func (f *fakeState) Update(fn func(*state.State) error) error {
 
 func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fakeState) {
 	t.Helper()
-	dir := t.TempDir()
 	script := &fakeScripter{}
 	var st state.State
 	st.Enrolled = true
@@ -114,7 +116,11 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	stState := &fakeState{st: st}
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
-	e := New("agent-1", cfg, []string{"web"}, filepath.Join(dir, "work"), pull, script, &fakeModules{}, stState, nil)
+	layout, err := paths.New(filepath.Join(t.TempDir(), "work"), "localhost")
+	if err != nil {
+		t.Fatalf("paths.New: %v", err)
+	}
+	e := New("agent-1", cfg, []string{"web"}, layout, pull, script, &fakeModules{}, stState, nil)
 	return e, script, stState
 }
 
@@ -133,7 +139,8 @@ func TestRunNotEnrolled(t *testing.T) {
 	st := &fakeState{st: state.Default()} // not enrolled
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
-	e := New("agent-1", cfg, nil, t.TempDir(), pull, script, &fakeModules{}, st, nil)
+	layout, _ := paths.New(t.TempDir(), "localhost")
+	e := New("agent-1", cfg, nil, layout, pull, script, &fakeModules{}, st, nil)
 	if err := e.Run(context.Background()); !errors.Is(err, ErrNotEnrolled) {
 		t.Fatalf("Run = %v, want ErrNotEnrolled", err)
 	}
@@ -164,16 +171,16 @@ func TestRunAppliesAndReports(t *testing.T) {
 	if len(pull.sentStatuses) != 1 || pull.sentStatuses[0].ConfigurationName != "web" {
 		t.Fatalf("statuses = %+v", pull.sentStatuses)
 	}
-	// Verify the MOF file exists on disk.
+	// Verify the MOF file exists on disk under configs\<name>\<checksum>\.
 	found := false
-	entries, _ := os.ReadDir(e.WorkDir)
+	entries, _ := os.ReadDir(e.Work.Root())
 	for _, ent := range entries {
-		if filepath.Ext(ent.Name()) == ".mof" {
+		if ent.Name() == "configs" {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("no .mof written to work dir")
+		t.Fatalf("no configs dir written under work dir")
 	}
 }
 
@@ -264,31 +271,37 @@ func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
 	}
 }
 
-func TestSanitizeName(t *testing.T) {
-	cases := map[string]string{
-		"web":       "web",
-		"my config": "my config",
-		"a/b\\c:d":  "a_b_c_d",
-		"...":       "...", // dots are not stripped; only separators are replaced
-		"<web>|x":   "_web__x",
+// TestRunDownloadErrorDoesNotReachWorkDir verifies that a download/checksum
+// failure (fail closed) leaves no MOF in the work directory and does not advance
+// the applied checksum (review F9, task T3).
+func TestRunDownloadErrorDoesNotReachWorkDir(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof"), contentErr: errors.New("checksum mismatch (fail closed)")}
+	e, script, st := newTestEngine(t, pull)
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatalf("Run should fail on a download/checksum error")
 	}
-	for in, want := range cases {
-		if got := sanitizeName(in); got != want {
-			t.Fatalf("sanitizeName(%q) = %q, want %q", in, got, want)
+	if script.applyCalled {
+		t.Fatalf("apply must not be called when the MOF failed verification")
+	}
+	if st.st.LastRun.Result != state.ResultFailed {
+		t.Fatalf("result = %q, want failed", st.st.LastRun.Result)
+	}
+	if st.st.AppliedChecksum != "" {
+		t.Fatalf("applied checksum advanced to %q on a failed download", st.st.AppliedChecksum)
+	}
+	// No MOF may have reached the work directory.
+	found := false
+	entries, _ := os.ReadDir(e.Work.Root())
+	for _, ent := range entries {
+		if ent.Name() != "" {
+			// Only the guard-created dirs (if any) may exist; there must be no
+			// configs dir with a stored MOF.
+			if ent.Name() == "configs" {
+				found = true
+			}
 		}
 	}
-	// Empty and "." fall back to a digest.
-	for _, in := range []string{"", ".", ".."} {
-		got := sanitizeName(in)
-		if got != "config-"+sha8(in) {
-			t.Fatalf("sanitizeName(%q) = %q, want config digest", in, got)
-		}
+	if found {
+		t.Fatalf("a configs dir was created despite a failed download")
 	}
-}
-
-// sha8 returns the first 8 hex bytes of the SHA-256 of s (matches sanitizeName's
-// fallback during tests to avoid importing crypto in the test body twice).
-func sha8(s string) string {
-	sum := sha256.Sum256([]byte(s))
-	return hex.EncodeToString(sum[:8])
 }

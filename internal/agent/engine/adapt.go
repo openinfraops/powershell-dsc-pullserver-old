@@ -39,14 +39,28 @@ func (p *pullAdapter) GetDscAction(ctx context.Context, agentID string, statuses
 	return out, nil
 }
 
-func (p *pullAdapter) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, error) {
-	data, _, err := p.c.ConfigurationContent(ctx, agentID, configName)
-	return data, err
+func (p *pullAdapter) ConfigurationContent(ctx context.Context, agentID, configName string) ([]byte, string, error) {
+	data, hdr, err := p.c.ConfigurationContent(ctx, agentID, configName)
+	if err != nil {
+		return nil, "", err
+	}
+	checksum, err := dscpm.VerifyChecksum(data, hdr)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, checksum, nil
 }
 
-func (p *pullAdapter) ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, error) {
-	data, _, err := p.c.ModuleContent(ctx, moduleName, moduleVersion, checksum)
-	return data, err
+func (p *pullAdapter) ModuleContent(ctx context.Context, moduleName, moduleVersion, checksum string) ([]byte, string, error) {
+	data, hdr, err := p.c.ModuleContent(ctx, moduleName, moduleVersion, checksum)
+	if err != nil {
+		return nil, "", err
+	}
+	verified, err := dscpm.VerifyChecksum(data, hdr)
+	if err != nil {
+		return nil, "", err
+	}
+	return data, verified, nil
 }
 
 func (p *pullAdapter) SendReport(ctx context.Context, agentID string, report Report) error {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/pem"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,9 +94,122 @@ func TestSizeLimit(t *testing.T) {
 		t.Fatalf("Do: %v", err)
 	}
 	defer resp.Body.Close()
-	if _, err := c.ReadBody(resp); err != ErrTooLarge {
+	if _, err := c.ReadBody(context.Background(), resp); err != ErrTooLarge {
 		t.Fatalf("ReadBody = %v, want ErrTooLarge", err)
 	}
+}
+
+// TestReadBodyChunked verifies a chunked response (ContentLength == -1) is read
+// in full, not silently truncated to zero bytes (review S4).
+func TestReadBodyChunked(t *testing.T) {
+	payload := strings.Repeat("chunked-", 100)
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.(http.Flusher).Flush() // force chunked encoding (no Content-Length)
+		io.WriteString(w, payload)
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, func(o *Options) { o.MaxResponseBytes = 1 << 20 })
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	resp, err := c.Do(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength != -1 {
+		t.Fatalf("ContentLength = %d, want -1 (chunked)", resp.ContentLength)
+	}
+	data, err := c.ReadBody(context.Background(), resp)
+	if err != nil {
+		t.Fatalf("ReadBody: %v", err)
+	}
+	if string(data) != payload {
+		t.Fatalf("body = %d bytes, want %d", len(data), len(payload))
+	}
+}
+
+// TestReadBodyOversizeBody verifies a body that grows beyond the limit is
+// rejected even when the header lies about the length.
+func TestReadBodyOversizeBody(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, strings.Repeat("y", 2048))
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, func(o *Options) { o.MaxResponseBytes = 1024 })
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	resp, err := c.Do(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+	if _, err := c.ReadBody(context.Background(), resp); err != ErrTooLarge {
+		t.Fatalf("ReadBody = %v, want ErrTooLarge", err)
+	}
+}
+
+// TestReadBodyLyingContentLength verifies a header that claims a length over the
+// limit is rejected immediately (fail closed) without reading the body.
+func TestReadBodyLyingContentLength(t *testing.T) {
+	claimed := int64(1 << 30) // 1 GiB claimed
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Length", "1073741824")
+		io.WriteString(w, "small")
+	}))
+	defer srv.Close()
+	c := newTestClient(t, srv, func(o *Options) { o.MaxResponseBytes = 1024 })
+	req, _ := http.NewRequest(http.MethodGet, srv.URL, nil)
+	resp, err := c.Do(context.Background(), req)
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.ContentLength != claimed {
+		t.Fatalf("ContentLength = %d, want %d", resp.ContentLength, claimed)
+	}
+	if _, err := c.ReadBody(context.Background(), resp); err != ErrTooLarge {
+		t.Fatalf("ReadBody = %v, want ErrTooLarge", err)
+	}
+}
+
+// TestReadBodyBodyTimeout verifies a body that stalls past the body deadline is
+// cancelled (the header arrives, but the body never finishes). It uses a fake
+// blocking body so the test is deterministic and does not hinge on a server
+// handler that would block Close().
+func TestReadBodyBodyTimeout(t *testing.T) {
+	c, err := New(Options{
+		MaxResponseBytes: 1 << 20,
+		BodyTimeout:      200 * time.Millisecond,
+	})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	body := &blockingBody{done: make(chan struct{})}
+	resp := &http.Response{Body: body, ContentLength: 0}
+	start := time.Now()
+	_, err = c.ReadBody(context.Background(), resp)
+	if err == nil {
+		t.Fatalf("ReadBody = nil, want a deadline error")
+	}
+	if time.Since(start) > time.Second {
+		t.Fatalf("ReadBody took too long: %v", time.Since(start))
+	}
+}
+
+// blockingBody is an io.ReadCloser whose Read blocks until Close is called (the
+// client cancels a stalled read by closing the body). Used to test the body
+// deadline without a real HTTP server.
+type blockingBody struct {
+	done     chan struct{}
+	closeOne sync.Once
+}
+
+func (b *blockingBody) Read(p []byte) (int, error) {
+	<-b.done // block until the deadline cancels the read
+	return 0, errors.New("body closed by deadline")
+}
+
+func (b *blockingBody) Close() error {
+	b.closeOne.Do(func() { close(b.done) })
+	return nil
 }
 
 func TestResponseTimeout(t *testing.T) {

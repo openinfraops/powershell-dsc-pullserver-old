@@ -6,6 +6,7 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"io"
@@ -18,7 +19,14 @@ import (
 	"testing"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
+)
+
+const (
+	// testAgentID is a valid GUID used by the tests (the LCM AgentId is a GUID).
+	testAgentID = "11111111-1111-1111-1111-111111111111"
+	testJobID   = "22222222-2222-2222-2222-222222222222"
 )
 
 // serverCA writes the httptest TLS server's certificate to a PEM file so the
@@ -94,11 +102,21 @@ func (ts *testServer) assertValidSignature(t *testing.T, body []byte, xmsDate, a
 // newClient builds a dscpm.Client pointed at ts.srv, trusting its CA.
 func (ts *testServer) newClient(t *testing.T) *Client {
 	t.Helper()
+	return ts.newClientOpts(t, nil)
+}
+
+// newClientOpts builds a dscpm.Client pointed at ts.srv with custom netclient
+// options (e.g. a smaller MaxResponseBytes).
+func (ts *testServer) newClientOpts(t *testing.T, mutate func(*netclient.Options)) *Client {
+	t.Helper()
 	opts := netclient.Options{
 		CAFile:          serverCA(t, ts.srv),
 		ConnectTimeout:  2 * time.Second,
 		ResponseTimeout: 3 * time.Second,
 		Retry:           netclient.RetryOptions{MaxRetries: 0},
+	}
+	if mutate != nil {
+		mutate(&opts)
 	}
 	hc, err := netclient.New(opts)
 	if err != nil {
@@ -110,12 +128,12 @@ func (ts *testServer) newClient(t *testing.T) *Client {
 func TestRegisterURLAndSignature(t *testing.T) {
 	key := "test-registration-key"
 	ts := newTestServer(t, key)
-	ts.handlers["PUT /PSDSCPullServer.svc/Nodes(AgentId='node-1')"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["PUT /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')"] = func(w http.ResponseWriter, r *http.Request) {
 		ts.assertValidSignature(t, mustBody(t, ts.gotBody), ts.gotXMS.Load().(string), ts.gotAuth.Load().(string))
-		json.NewEncoder(w).Encode(RegisterResponse{AgentId: "node-1"})
+		json.NewEncoder(w).Encode(RegisterResponse{AgentId: testAgentID})
 	}
 	c := ts.newClient(t)
-	got, err := c.Register(context.Background(), "node-1", RegisterRequest{
+	got, err := c.Register(context.Background(), testAgentID, RegisterRequest{
 		AgentInformation: AgentInfo{NodeName: "web-01", LCMVersion: "3.0.0"},
 		RegistrationInformation: RegistrationInfo{
 			RegistrationMessageType: "Initial",
@@ -125,21 +143,21 @@ func TestRegisterURLAndSignature(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Register: %v", err)
 	}
-	if got != "node-1" {
-		t.Fatalf("Register = %q, want node-1", got)
+	if got != testAgentID {
+		t.Fatalf("Register = %q, want %s", got, testAgentID)
 	}
-	if p := ts.gotPath.Load().(string); p != "/PSDSCPullServer.svc/Nodes(AgentId='node-1')" {
+	if p := ts.gotPath.Load().(string); p != "/PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')" {
 		t.Fatalf("path = %q", p)
 	}
 }
 
 func TestRegisterServerError(t *testing.T) {
 	ts := newTestServer(t, "key")
-	ts.handlers["PUT /PSDSCPullServer.svc/Nodes(AgentId='n')"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["PUT /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')"] = func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Unauthorized: invalid signature", http.StatusUnauthorized)
 	}
 	c := ts.newClient(t)
-	_, err := c.Register(context.Background(), "n", RegisterRequest{}, []byte("key"))
+	_, err := c.Register(context.Background(), testAgentID, RegisterRequest{}, []byte("key"))
 	if err == nil {
 		t.Fatalf("Register should fail on 401")
 	}
@@ -150,7 +168,7 @@ func TestRegisterServerError(t *testing.T) {
 
 func TestGetDscAction(t *testing.T) {
 	ts := newTestServer(t, "key")
-	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='n')/GetDscAction"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/GetDscAction"] = func(w http.ResponseWriter, r *http.Request) {
 		var req GetDscActionRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode GetDscAction body: %v", err)
@@ -165,7 +183,7 @@ func TestGetDscAction(t *testing.T) {
 		})
 	}
 	c := ts.newClient(t)
-	resp, hdr, err := c.GetDscAction(context.Background(), "n", []ClientStatus{
+	resp, hdr, err := c.GetDscAction(context.Background(), testAgentID, []ClientStatus{
 		{Checksum: "abc", ChecksumAlgorithm: "SHA-256", ConfigurationName: "web"},
 	})
 	if err != nil {
@@ -185,14 +203,14 @@ func TestGetDscAction(t *testing.T) {
 func TestConfigurationContent(t *testing.T) {
 	mof := []byte("// MOF content")
 	ts := newTestServer(t, "key")
-	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='n')/Configurations(ConfigurationName='web')/ConfigurationContent"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/Configurations(ConfigurationName='web')/ConfigurationContent"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Checksum", "ABCDEF")
 		w.Header().Set("ChecksumAlgorithm", "SHA-256")
 		w.Header().Set("DSC-certificateRotation", "True")
 		w.Write(mof)
 	}
 	c := ts.newClient(t)
-	data, hdr, err := c.ConfigurationContent(context.Background(), "n", "web")
+	data, hdr, err := c.ConfigurationContent(context.Background(), testAgentID, "web")
 	if err != nil {
 		t.Fatalf("ConfigurationContent: %v", err)
 	}
@@ -230,21 +248,41 @@ func TestModuleContent(t *testing.T) {
 	}
 }
 
+// TestModuleContentEscapesChecksum ensures the Checksum query parameter is
+// URL-escaped, so a checksum cannot inject a query separator or fragment (S4).
+func TestModuleContentEscapesChecksum(t *testing.T) {
+	zip := []byte("z")
+	ts := newTestServer(t, "key")
+	ts.handlers["GET /PSDSCPullServer.svc/Modules(ModuleName='m',ModuleVersion='1.0')/ModuleContent"] = func(w http.ResponseWriter, r *http.Request) {
+		if cs := r.URL.Query().Get("Checksum"); cs != "ab+/" {
+			t.Errorf("decoded Checksum = %q, want ab+/", cs)
+		}
+		w.Header().Set("Checksum", "ab+/")
+		w.Write(zip)
+	}
+	c := ts.newClient(t)
+	// "ab+/" is a valid base64 digest whose unescaped form would be decoded with a
+	// "+" turned into a space by query parsing; escaping keeps it intact.
+	if _, _, err := c.ModuleContent(context.Background(), "m", "1.0", "ab+/"); err != nil {
+		t.Fatalf("ModuleContent: %v", err)
+	}
+}
+
 func TestSendReport(t *testing.T) {
 	ts := newTestServer(t, "key")
-	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='n')/SendReport"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/SendReport"] = func(w http.ResponseWriter, r *http.Request) {
 		var rep Report
 		if err := json.NewDecoder(r.Body).Decode(&rep); err != nil {
 			t.Errorf("decode report: %v", err)
 		}
-		if rep.JobId != "job-1" {
+		if rep.JobId != testJobID {
 			t.Errorf("JobId = %q", rep.JobId)
 		}
 		w.Header().Set("ProtocolVersion", "2.0")
 		w.WriteHeader(http.StatusCreated)
 	}
 	c := ts.newClient(t)
-	hdr, err := c.SendReport(context.Background(), "n", Report{JobId: "job-1", ReportFormatVersion: "2.0"})
+	hdr, err := c.SendReport(context.Background(), testAgentID, Report{JobId: testJobID, ReportFormatVersion: "2.0"})
 	if err != nil {
 		t.Fatalf("SendReport: %v", err)
 	}
@@ -255,7 +293,7 @@ func TestSendReport(t *testing.T) {
 
 func TestCertificateRotation(t *testing.T) {
 	ts := newTestServer(t, "key")
-	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='n')/CertificateRotation"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["POST /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/CertificateRotation"] = func(w http.ResponseWriter, r *http.Request) {
 		var req RotationRequest
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 			t.Errorf("decode rotation: %v", err)
@@ -267,7 +305,7 @@ func TestCertificateRotation(t *testing.T) {
 		w.WriteHeader(http.StatusCreated)
 	}
 	c := ts.newClient(t)
-	hdr, err := c.CertificateRotation(context.Background(), "n", CertInfo{Thumbprint: "newthumb", Subject: "CN=web-01"})
+	hdr, err := c.CertificateRotation(context.Background(), testAgentID, CertInfo{Thumbprint: "newthumb", Subject: "CN=web-01"})
 	if err != nil {
 		t.Fatalf("CertificateRotation: %v", err)
 	}
@@ -277,29 +315,27 @@ func TestCertificateRotation(t *testing.T) {
 }
 
 func TestURLSegmentEscaping(t *testing.T) {
-	ts := &testServer{key: []byte("k")}
 	c := &Client{hc: nil, base: "https://host/PSDSCPullServer.svc"}
-	if got := c.registerURL(nodesSegment("a b")); got != "https://host/PSDSCPullServer.svc/Nodes(AgentId='a b')" {
+	if got := c.registerURL(nodesSegment(testAgentID)); got != "https://host/PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')" {
 		t.Fatalf("registerURL = %q", got)
 	}
-	if got := c.configURL(nodesSegment("n"), configSegment("my config")); got != "https://host/PSDSCPullServer.svc/Nodes(AgentId='n')/Configurations(ConfigurationName='my config')/ConfigurationContent" {
+	if got := c.configURL(nodesSegment(testAgentID), configSegment("web")); got != "https://host/PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/Configurations(ConfigurationName='web')/ConfigurationContent" {
 		t.Fatalf("configURL = %q", got)
 	}
 	if got := c.moduleURL(modulesSegment("m", "1.0")); got != "https://host/PSDSCPullServer.svc/Modules(ModuleName='m',ModuleVersion='1.0')/ModuleContent" {
 		t.Fatalf("moduleURL = %q", got)
 	}
-	_ = ts
 }
 
 func TestGetReports(t *testing.T) {
 	report := []byte(`{"JobId":"job-1","Status":"Success"}`)
 	ts := newTestServer(t, "key")
-	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='n')/Reports(JobId='job-1')"] = func(w http.ResponseWriter, r *http.Request) {
+	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/Reports(JobId='"+testJobID+"')"] = func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("ProtocolVersion", "2.0")
 		w.Write(report)
 	}
 	c := ts.newClient(t)
-	data, hdr, err := c.GetReports(context.Background(), "n", "job-1")
+	data, hdr, err := c.GetReports(context.Background(), testAgentID, testJobID)
 	if err != nil {
 		t.Fatalf("GetReports: %v", err)
 	}
@@ -309,6 +345,112 @@ func TestGetReports(t *testing.T) {
 	if hdr.Get("ProtocolVersion") != "2.0" {
 		t.Fatalf("ProtocolVersion = %q", hdr.Get("ProtocolVersion"))
 	}
+}
+
+// TestConfigurationContentChunked verifies a chunked MOF body (ContentLength -1)
+// is read in full, not silently truncated (S4).
+func TestConfigurationContentChunked(t *testing.T) {
+	mof := []byte("// a chunked MOF body\n" + strings.Repeat(";", 2048))
+	ts := newTestServer(t, "key")
+	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/Configurations(ConfigurationName='web')/ConfigurationContent"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Checksum", "DEADBEEF")
+		w.Header().Set("ChecksumAlgorithm", "SHA-256")
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush() // force chunked (no Content-Length)
+		w.Write(mof)
+	}
+	c := ts.newClient(t)
+	data, _, err := c.ConfigurationContent(context.Background(), testAgentID, "web")
+	if err != nil {
+		t.Fatalf("ConfigurationContent: %v", err)
+	}
+	if !bytes.Equal(data, mof) {
+		t.Fatalf("body = %d bytes, want %d", len(data), len(mof))
+	}
+}
+
+// TestConfigurationContentOversize verifies an over-limit MOF body is rejected.
+func TestConfigurationContentOversize(t *testing.T) {
+	ts := newTestServer(t, "key")
+	ts.handlers["GET /PSDSCPullServer.svc/Nodes(AgentId='"+testAgentID+"')/Configurations(ConfigurationName='web')/ConfigurationContent"] = func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(strings.Repeat("x", 4096)))
+	}
+	c := ts.newClientOpts(t, func(o *netclient.Options) { o.MaxResponseBytes = 1024 })
+	if _, _, err := c.ConfigurationContent(context.Background(), testAgentID, "web"); err == nil {
+		t.Fatalf("ConfigurationContent should fail on oversize body")
+	}
+}
+
+// TestRejectsHostileNames ensures a hostile configuration name/agent id never
+// reaches the wire (S3, S7, T1).
+func TestRejectsHostileNames(t *testing.T) {
+	ts := newTestServer(t, "key")
+	c := ts.newClient(t)
+	hostile := []string{"", "web'", "web;", "..", "CON", "a b", "web/../../etc", "with\u202e", strings.Repeat("a", 129)}
+	for _, name := range hostile {
+		if _, _, err := c.ConfigurationContent(context.Background(), testAgentID, name); err == nil {
+			t.Errorf("ConfigurationContent(config=%q) = nil, want validation error", name)
+		} else {
+			var nerr *names.Error
+			if !asNamesError(err, &nerr) {
+				t.Errorf("ConfigurationContent(config=%q): expected *names.Error, got %T", name, err)
+			}
+		}
+	}
+	for _, id := range []string{"node-1", "n", "a b", "web'", ""} {
+		if _, _, err := c.GetDscAction(context.Background(), id, nil); err == nil {
+			t.Errorf("GetDscAction(agent=%q) = nil, want validation error", id)
+		}
+	}
+}
+
+func TestVerifyChecksum(t *testing.T) {
+	data := []byte("hello world")
+	sum := sha256.Sum256(data)
+	hexLower := hex.EncodeToString(sum[:])
+
+	// Match: uppercase hex (what the server sends).
+	if got, err := VerifyChecksum(data, hdrWithChecksum(hexLower, "SHA-256")); err != nil {
+		t.Fatalf("VerifyChecksum(hex) = %v, want nil", err)
+	} else if got != hexLower {
+		t.Fatalf("VerifyChecksum = %q, want %q", got, hexLower)
+	}
+	// Case-insensitive.
+	if _, err := VerifyChecksum(data, hdrWithChecksum(strings.ToUpper(hexLower), "SHA-256")); err != nil {
+		t.Fatalf("VerifyChecksum(upper) = %v, want nil", err)
+	}
+	// base64 (legacy module row).
+	b64 := base64.StdEncoding.EncodeToString(sum[:])
+	if _, err := VerifyChecksum(data, hdrWithChecksum(b64, "SHA-256")); err != nil {
+		t.Fatalf("VerifyChecksum(base64) = %v, want nil", err)
+	}
+	// Mismatch fails closed.
+	if _, err := VerifyChecksum(data, hdrWithChecksum("DEADBEEF", "SHA-256")); err == nil {
+		t.Fatalf("VerifyChecksum(mismatch) = nil, want error")
+	}
+	// Missing header fails.
+	if _, err := VerifyChecksum(data, http.Header{}); err == nil {
+		t.Fatalf("VerifyChecksum(no headers) = nil, want error")
+	}
+	// Wrong algorithm fails.
+	if _, err := VerifyChecksum(data, hdrWithChecksum(hexLower, "SHA-512")); err == nil {
+		t.Fatalf("VerifyChecksum(wrong alg) = nil, want error")
+	}
+}
+
+func hdrWithChecksum(checksum, alg string) http.Header {
+	h := http.Header{}
+	h.Set("Checksum", checksum)
+	h.Set("ChecksumAlgorithm", alg)
+	return h
+}
+
+func asNamesError(err error, target **names.Error) bool {
+	if e, ok := err.(*names.Error); ok {
+		*target = e
+		return true
+	}
+	return false
 }
 
 // mustBody returns the recorded body as the raw bytes.
