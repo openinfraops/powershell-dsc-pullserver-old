@@ -115,7 +115,9 @@ func cleanup(opts Options, purge bool) error {
 	return nil
 }
 
-// ensureDirs creates and restricts the protected directories.
+// ensureDirs creates and restricts the protected directories, then verifies the
+// ACLs that were applied (read-back) so a failed/partial hardening is detected
+// rather than assumed (WP11).
 func ensureDirs(opts Options) error {
 	for _, d := range []string{opts.ProgramDir, opts.DataDir, opts.WorkDir, opts.LogDir} {
 		if d == "" {
@@ -126,6 +128,21 @@ func ensureDirs(opts Options) error {
 		}
 		if err := restrict.Dir(d); err != nil {
 			return fmt.Errorf("install: ACL %s: %w", d, err)
+		}
+		if err := restrict.VerifyDir(d); err != nil {
+			return fmt.Errorf("install: verify ACL %s: %w", d, err)
+		}
+	}
+	// The config file, when present, is hardened to SYSTEM + Administrators and
+	// verified too (WP11 refines configs to Administrators read-only).
+	if opts.ConfigPath != "" {
+		if _, err := os.Stat(opts.ConfigPath); err == nil {
+			if err := restrict.File(opts.ConfigPath); err != nil {
+				return fmt.Errorf("install: ACL %s: %w", opts.ConfigPath, err)
+			}
+			if err := restrict.VerifyFile(opts.ConfigPath); err != nil {
+				return fmt.Errorf("install: verify ACL %s: %w", opts.ConfigPath, err)
+			}
 		}
 	}
 	return nil

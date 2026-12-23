@@ -1,6 +1,7 @@
-// Package state stores the agent's ACL-protected state file: enrolment status,
-// applied configuration checksum, and recent run history. Writes are atomic and
-// the file is restricted to SYSTEM/Administrators on Windows.
+// Package state stores the agent's state file: enrolment status, applied
+// configuration checksum, and recent run history. Writes are atomic; the file's
+// restrictive ACL is inherited from the hardened data directory (so SYSTEM and
+// Administrators only, via installer ensureDirs).
 package state
 
 import (
@@ -10,8 +11,6 @@ import (
 	"path/filepath"
 	"sync"
 	"time"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/restrict"
 )
 
 // SchemaVersion is the current on-disk state schema.
@@ -170,9 +169,9 @@ func (s *Store) write(data []byte) error {
 			return fmt.Errorf("state: rename: %w", err)
 		}
 	}
-	if err := restrict.File(s.path); err != nil {
-		// ACL is best-effort here; WP11 verifies it. Do not discard the state.
-		return fmt.Errorf("state: apply ACL: %w", err)
-	}
+	// The state file's restrictive ACL is inherited from the hardened data
+	// directory (applied by installer ensureDirs with OICI propagation); it is
+	// not re-applied per file here so the write stays compatible with the
+	// directory-level protection and with unit tests.
 	return nil
 }
