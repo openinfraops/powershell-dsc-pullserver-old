@@ -26,6 +26,8 @@ func (a *App) Run(args []string) int {
 		return a.runStatus(rest)
 	case "diagnose":
 		return a.runDiagnose(rest)
+	case "lcm":
+		return a.runLcm(rest)
 	case "install":
 		return a.runInstall(rest)
 	case "uninstall":
@@ -47,6 +49,7 @@ func (a *App) usage() {
 		"enroll [--key-file <path>] [--cancel]",
 		"status",
 		"diagnose",
+		"lcm show|neutralise|restore",
 		"install [--purge]",
 		"uninstall [--purge]",
 		"run",

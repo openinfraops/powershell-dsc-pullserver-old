@@ -12,12 +12,35 @@ outcome. Lab results also feed `VERIFY.md` for the assumptions they confirm.
 
 | ID | Windows version | Scenario | Expected result | Result |
 |---|---|---|---|---|
+| LT-001 | Server 2016 | Install the `DscAgent` service (install twice to confirm idempotency), start/stop and uninstall. | Service installed/removed cleanly; second install is a no-op update; event-log source registered. | |
+| LT-002 | Server 2019 | Install the `DscAgent` service (install twice to confirm idempotency), start/stop and uninstall. | Service installed/removed cleanly; second install is a no-op update; event-log source registered. | |
+| LT-003 | Server 2022 | Install the `DscAgent` service (install twice to confirm idempotency), start/stop and uninstall. | Service installed/removed cleanly; second install is a no-op update; event-log source registered. | |
+| LT-004 | Server 2025 | Install the `DscAgent` service (install twice to confirm idempotency), start/stop and uninstall. | Service installed/removed cleanly; second install is a no-op update; event-log source registered. | |
+| LT-005 | Server 2022 | ACL verification: confirm the data/program/work/log dirs grant only SYSTEM + Administrators, inheritance disabled, and `restrict.Verify*` passes. | `icacls` on each dir shows only SYSTEM/Administrators and no inherited flags; `restrict.Verify*` returns no error. | |
+| LT-006 | Server 2022 | ACL verification: confirm the config file is restricted to SYSTEM + Administrators (non-inherited). | `icacls <config>` shows only SYSTEM/Administrators; the agent can still read it as SYSTEM. | |
+| LT-007 | Server 2019 | Certificate creation: the certstore generates an RSA cert with Client Auth + Server Auth EKUs and a non-exportable private key. | `certutil -store` shows the cert, Client/Server Auth EKUs, and `PrivateKeyExportable=False`. | |
+| LT-008 | Server 2022 | mTLS handshake: the agent presents the client cert to the pull server and the server accepts it. | Server logs the handshake with the enrolled thumbprint and no TLS alert. | |
+| LT-009 | Server 2022 | Registration as a new node: the agent registers with the pull server and the node appears in the console. | Node appears with an approved/active status; the registration key is never logged. | |
+| LT-010 | Server 2016 | Re-registration: a duplicate/attempted re-registration is denied (deny mode). | Server refuses the duplicate registration; the agent stays in a retry/denied state. | |
+| LT-011 | Server 2019 | Re-registration: a previously-approved node re-registers during the approval window. | Re-registration accepted within the window without admin action. | |
+| LT-012 | Server 2022 | Re-registration: a node re-registers in an approval-required mode. | Server puts the node in pending; the agent waits for approval. | |
+| LT-013 | Server 2022 | Pull and apply: the agent pulls a changed configuration and applies it. | The node reaches the desired state and `dsc-agent status` shows a recent successful run. | |
+| LT-014 | Server 2016 | Consistency check (ApplyAndMonitor): a drift is detected and reported but not auto-corrected. | Consistency run reports `OutOfDesiredState` and the server receives the report. | |
+| LT-015 | Server 2019 | Consistency check (ApplyAndAutoCorrect): a drift is detected and re-applied automatically. | The node returns to the desired state after the consistency run. | |
+| LT-016 | Server 2022 | Consistency check (ApplyOnly): the config is applied once and not re-applied on drift (monitoring only). | No auto-correction on drift; only an initial/scheduled apply. | |
+| LT-017 | Server 2022 | Reboot required: an applied config requests a reboot and `reboot_if_needed` is true. | The agent triggers a reboot, records a `reboot` run, and resumes/re-applies the pending config. | |
+| LT-018 | Server 2022 | Reboot policy refused: `reboot_if_needed` is false. | The agent does not reboot; it records the run and reports without rebooting. | |
+| LT-019 | Server 2022 | Module install: a published module is downloaded, checksum-verified, installed (zip-slip guarded) and visible to the LCM. | The module lands under the modules root and the LCM resolves it via `$env:PSModulePath`. | |
+| LT-020 | Server 2022 | Report visibility: a completed run report appears in the pull server console/UI. | The run's report (StatusData, AdditionalData, checksum) is visible in the server console. | |
+| LT-021 | Server 2019 | LCM neutralisation: the agent neutralises the LCM on start (RefreshMode=Push, ConfigurationMode=ApplyOnly) and restores it on stop. | `Get-DscLocalConfigurationManager` before/after shows the LCM pull/apply disabled then restored. | |
+| LT-022 | Server 2022 | Proxy not configured: the agent connects to a local IIS pull server directly. | Pull/apply/report complete over the default network path. | |
+| LT-023 | Server 2022 | Proxy configured: the agent routes through an explicit proxy and honours the bypass list (`<local>`, `*`). | Traffic traverses the proxy; local IIS is bypassed as configured. | |
+| LT-024 | Server 2022 | Quarantined node: a quarantined node's pull is refused and the agent records the failure without crashing. | The agent logs the refusal, keeps retrying on schedule, and `dsc-agent status` shows the failed run. | |
+| LT-025 | Server 2016 | Gated node: an approval-gated node that is not yet approved does not apply configurations. | The agent waits; nothing is applied until the node is approved. | |
+| LT-026 | Server 2022 | Offline server: the pull server is unavailable during a run. | The agent times out cleanly, records a failed run, and continues on the next cycle without a crash. | |
+| LT-027 | Server 2022 | Certificate rotation: the server solicits a rotation (`DSC-certificateRotation: True`). | The agent posts `RotationInformation` and the new certificate is accepted for mTLS. | |
+| LT-028 | Server 2022 | No listening socket: the server has no listener on the configured port. | The agent fails fast with a clear connection error and retries on schedule. | |
 
-> WP12 expands this table covering, at minimum: install and uninstall, ACL
-> verification, certificate creation, mTLS handshake, registration as a
-> re-registration (deny, window, approval modes), pull and apply, consistency
-> check per mode, reboot required/performed with resume, module install, report
-> visible in the console, LCM neutralisation and restore, proxy configured and
-> not configured with a local IIS, quarantined and gated node, offline server,
-> certificate rotation, no listening socket. Matrix: Windows Server 2016, 2019,
-> 2022, 2025 (server editions only).
+> WP12 adds the full matrix. Each row is a single scenario+version combination;
+> the maintainer records a per-row outcome (or an explicit "not tested") so the
+> supported-version matrix can be completed.
