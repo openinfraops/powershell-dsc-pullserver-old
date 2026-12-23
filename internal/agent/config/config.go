@@ -116,6 +116,46 @@ func Save(path string, cfg Config) error {
 	return atomicWrite(path, data)
 }
 
+// placeholderServerURL is the canonical example server the template ships with.
+// The operator edits it before enrolling; it is a real, valid https URL so the
+// default config passes validation (a leading install must be runnable).
+const placeholderServerURL = "https://dsc.contoso.local:8080"
+
+// DefaultTemplate returns the config `install` writes when none exists (brief
+// WP11: the configuration template). It is `Default()` plus a placeholder
+// server_url, because an empty server_url would not validate and the agent must
+// be installable before the operator supplies the real server.
+func DefaultTemplate() Config {
+	c := Default()
+	c.ServerURL = placeholderServerURL
+	return c
+}
+
+// DefaultTemplateJSON returns the indented JSON of DefaultTemplate.
+func DefaultTemplateJSON() ([]byte, error) {
+	return json.MarshalIndent(DefaultTemplate(), "", "  ")
+}
+
+// EnsureDefaultConfig writes the default configuration template to path if (and
+// only if) no config file exists there. It returns true when it wrote the file.
+// An existing config (even a partial or invalid one) is never overwritten, so
+// install is idempotent and never clobbers an operator's settings (V-037).
+func EnsureDefaultConfig(path string) (bool, error) {
+	if _, err := os.Stat(path); err == nil {
+		return false, nil
+	} else if !os.IsNotExist(err) {
+		return false, fmt.Errorf("stat config %s: %w", path, err)
+	}
+	data, err := DefaultTemplateJSON()
+	if err != nil {
+		return false, fmt.Errorf("marshal default config: %w", err)
+	}
+	if err := atomicWrite(path, data); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // FileSHA256 returns the lowercase hex SHA-256 of the file at path.
 func FileSHA256(path string) (string, error) {
 	data, err := os.ReadFile(path)

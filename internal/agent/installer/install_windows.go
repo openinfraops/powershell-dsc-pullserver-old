@@ -12,8 +12,6 @@ import (
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/eventlog"
 	"golang.org/x/sys/windows/svc/mgr"
-
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/restrict"
 )
 
 // resetPeriod is one day in seconds: the service failure counter resets if the
@@ -117,35 +115,10 @@ func cleanup(opts Options, purge bool) error {
 
 // ensureDirs creates and restricts the protected directories, then verifies the
 // ACLs that were applied (read-back) so a failed/partial hardening is detected
-// rather than assumed (WP11).
+// rather than assumed (WP11). The logic lives behind the AclHardener seam so it
+// is testable off Windows.
 func ensureDirs(opts Options) error {
-	for _, d := range []string{opts.ProgramDir, opts.DataDir, opts.WorkDir, opts.LogDir} {
-		if d == "" {
-			continue
-		}
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return fmt.Errorf("install: create %s: %w", d, err)
-		}
-		if err := restrict.Dir(d); err != nil {
-			return fmt.Errorf("install: ACL %s: %w", d, err)
-		}
-		if err := restrict.VerifyDir(d); err != nil {
-			return fmt.Errorf("install: verify ACL %s: %w", d, err)
-		}
-	}
-	// The config file, when present, is hardened to SYSTEM + Administrators and
-	// verified too (WP11 refines configs to Administrators read-only).
-	if opts.ConfigPath != "" {
-		if _, err := os.Stat(opts.ConfigPath); err == nil {
-			if err := restrict.File(opts.ConfigPath); err != nil {
-				return fmt.Errorf("install: ACL %s: %w", opts.ConfigPath, err)
-			}
-			if err := restrict.VerifyFile(opts.ConfigPath); err != nil {
-				return fmt.Errorf("install: verify ACL %s: %w", opts.ConfigPath, err)
-			}
-		}
-	}
-	return nil
+	return ensureDirsWithAcl(opts, realAcl{})
 }
 
 // serviceConfig builds the mgr service config.

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
@@ -18,6 +19,19 @@ func (a *App) runInstall(args []string) int {
 	if err != nil {
 		a.errorf("install: %v", err)
 		return 1
+	}
+	// Write the default configuration template only when none exists (brief
+	// WP11 / V-037); never overwrite an operator's config. The agent must be
+	// installable before the operator supplies the real server_url.
+	created, err := config.EnsureDefaultConfig(a.ConfigPath)
+	if err != nil {
+		a.errorf("install: write default config: %v", err)
+		return 1
+	}
+	if created {
+		fmt.Fprintf(a.Stdout, "wrote default config %s (edit server_url before enrolling)\n", a.ConfigPath)
+	} else {
+		fmt.Fprintf(a.Stdout, "config %s already exists\n", a.ConfigPath)
 	}
 	if err := installer.Install(a.installOptions(exe)); err != nil {
 		a.errorf("install: %v", err)
