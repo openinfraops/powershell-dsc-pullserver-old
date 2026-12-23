@@ -551,15 +551,30 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	e.markMofMetaApplied(configName, checksum, jobID)
 
 	// F8: only a successful apply advances the per-config checksum, clears the
-	// recorded failure and stamps the time (R1).
+	// recorded failure and stamps the time (R1). A signature over the applied
+	// checksum is recorded when a signer is available (brief §7.4, R9) so a
+	// substituted state file (a checksum swapped to match a tampered MOF) is
+	// detectable.
+	sig := ""
+	if e.Signer != nil {
+		s, err := e.Signer.Sign(checksum)
+		if err != nil {
+			e.warn("sign", "could not sign applied checksum", map[string]any{
+				"config_name": configName,
+				"error":       err.Error(),
+			})
+		} else {
+			sig = s
+		}
+	}
 	now := e.Now()
 	if err := e.State.Update(func(s *state.State) error {
-		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now}
+		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("record applied checksum: %w", err)
 	}
-	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now}
+	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
 	e.pruneConfigVersions(configName, checksum)
 	return nil

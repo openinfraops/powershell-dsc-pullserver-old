@@ -3,6 +3,8 @@ package cli
 import (
 	"context"
 	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -128,7 +130,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		return nil, fmt.Errorf("run: agent is not enrolled (run `dsc-agent enroll`)")
 	}
 
-	client, _, err := a.buildClient(cfg)
+	client, certs, err := a.buildClient(cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -157,10 +159,40 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		stStore,
 		logger,
 	)
+	// R9: sign the applied-configuration checksum with the agent certificate key
+	// (brief §7.4). It is the portable software key today; the Windows
+	// non-exportable LocalMachine\My key is spike-gated (review S1, V-036).
+	eng.Signer = buildMofSigner(certs)
 	eng.AgentVers = version.Short()
 	// Wire reboot detection/triggering (WP9).
 	eng.Reboot = &rebootHandler{logger: logger}
 	return eng, nil
+}
+
+// buildMofSigner adapts the certificate store to the engine's MofSigner using
+// the agent certificate key. It returns nil when the certificate/key cannot be
+// loaded, so the engine degrades to the hash-only integrity check.
+func buildMofSigner(certs *certstore.Store) engine.MofSigner {
+	if certs == nil {
+		return nil
+	}
+	_, key, err := certs.Signer()
+	if err != nil {
+		return nil
+	}
+	c, err := certs.Ensure()
+	if err != nil {
+		return nil
+	}
+	der, err := base64.StdEncoding.DecodeString(c.DER)
+	if err != nil {
+		return nil
+	}
+	xc, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil
+	}
+	return engine.NewMofSigner(key, xc)
 }
 
 // psModuleRoot is the PowerShell module path the LCM reads modules from. The

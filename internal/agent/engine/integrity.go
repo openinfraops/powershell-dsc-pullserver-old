@@ -26,15 +26,31 @@ func (e *Engine) checkStoredMofIntegrity(st *state.State) bool {
 }
 
 // storedIntegrityFailures returns the bound configuration names whose stored MOF
-// does not match its recorded checksum (a tampered or corrupted local copy).
-// Only a canonical lowercase SHA-256 hex checksum is checked; a missing or
-// non-hash value (e.g. a test fixture) is not an integrity concern.
+// does not match its recorded checksum (a tampered or corrupted local copy), or
+// whose recorded checksum no longer verifies against the stored signature (a
+// substituted state file, R9). Only a canonical lowercase SHA-256 hex checksum is
+// checked; a missing or non-hash value (e.g. a test fixture) is not an integrity
+// concern, and with no signer configured the signature half is skipped.
 func (e *Engine) storedIntegrityFailures(st *state.State) []string {
 	var failures []string
 	for _, name := range st.ConfigNames {
-		checksum := st.Configs[name].Checksum
+		cs := st.Configs[name]
+		checksum := cs.Checksum
 		if checksum == "" || !isSHA256Hex(checksum) {
 			continue
+		}
+		// R9: if the state records a signature over this checksum it must verify.
+		// A signature that does not verify means the state file was substituted:
+		// the checksum was swapped to match a tampered MOF.
+		if e.Signer != nil && cs.Signature != "" {
+			if !e.Signer.Verify(checksum, cs.Signature) {
+				e.warn("integrity", "stored MOF signature mismatch", map[string]any{
+					"config_name": name,
+					"checksum":    checksum,
+				})
+				failures = append(failures, name)
+				continue
+			}
 		}
 		mofPath, err := e.Work.MOFPath(name, checksum)
 		if err != nil {
