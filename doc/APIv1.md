@@ -359,6 +359,13 @@ are readable by **any authenticated user**; every mutating endpoint is
   members, excluded from the denominator — see [rollout.md](dscpull/rollout.md))
   and `not_enrolled_names` (the member names; **admin only**, empty for other
   roles, mirroring `missing_nodes`).
+- Each ring carries two counters that are kept in sync by the rollout monitor:
+  `progress` (live, `applied`/`validated`/`total`) and `gate.applied_members`,
+  `gate.validated_members`, `gate.total_members` (the materialized `group_gate`
+  row, mirrored from the same live numbers every refresh, so a detail page and
+  any export read the same counts as the list). `gate.percent` is the **gate's
+  own promotion value** (forced to `100` when a ring is open), distinct from the
+  ring's validation ratio `validated/total` in `progress`.
 
 ### GET `/api/v1/rollout/gates/{id}/events`
 - Readable by any authenticated user. Returns the gate event history for a ring,

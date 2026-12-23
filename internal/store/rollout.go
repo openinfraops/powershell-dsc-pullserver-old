@@ -2012,6 +2012,19 @@ func ensureGroupGateRefreshed(database *sql.DB, driver string, groupID int64, gr
 	g.GroupID = groupID
 	g.Version = version
 	g.ConfigRevision = revision
+	// Persist the live member counters so the materialized gate row, any export
+	// and the ring-detail page read the same numbers as the ring list (which uses
+	// computeGroupProgress). Previously these three columns were left at their
+	// default 0, so the detail page showed "0 applied / 0 validated / 0 total"
+	// and "Validated: N/A" even when the list showed e.g. 3/6. One extra
+	// aggregated query per refresh; the monitor already runs O(ring) per tick.
+	if progress, perr := computeGroupProgress(database, groupID); perr == nil {
+		g.AppliedMembers = progress.Applied
+		g.ValidatedMembers = progress.Validated
+		g.TotalMembers = progress.Total
+	} else {
+		logs.Warnf("[ROLLOUT] refresh group %d member counters: %v", groupID, perr)
+	}
 	if dec.State == GateStateOpen || dec.State == GateStateForcedOpen {
 		g.Percent = 100
 		g.BlockingReason = ""

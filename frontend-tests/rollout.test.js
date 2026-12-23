@@ -127,3 +127,40 @@ test('validatedCell omits the badge when there is no pre-enrolled node', () => {
     assert.equal(td.textContent, '3/5');
     assert.equal(td.querySelector('span.badge'), null);
 });
+
+// The ring-detail recap must read the LIVE progress (the same source as the ring
+// list), not the materialized gate counters which used to stay at 0 (item 4).
+function gateRecapBody() {
+    return '<span id="rd-state"></span><span id="rd-members"></span>' +
+        '<span id="rd-percent"></span><span id="rd-gate-percent"></span>' +
+        '<span id="rd-forced"></span><div id="rd-blocking"></div>';
+}
+
+function renderGate(g) {
+    const dom = createWindow({ body: gateRecapBody() });
+    const hook = loadScript(dom, 'rollout.js');
+    hook.renderGate(g);
+    return dom.window.document;
+}
+
+test('renderGate uses live progress for members and ring validation', () => {
+    // A ring whose list shows 3/6 must NOT show 0/0/0 or "N/A" on the detail.
+    const doc = renderGate({
+        gate: { state: 'closed', percent: 100, forced_by: '' },
+        progress: { applied: 3, validated: 3, total: 6 }
+    });
+    assert.equal(doc.getElementById('rd-members').textContent, '3 applied / 3 validated / 6 total');
+    // Ring validation (validated/total) is 50%, distinct from the gate's 100%%.
+    assert.equal(doc.getElementById('rd-percent').textContent, '50%');
+    assert.equal(doc.getElementById('rd-gate-percent').textContent, '100%');
+});
+
+test('renderGate shows N/A for an empty ring', () => {
+    const doc = renderGate({
+        gate: { state: 'closed', percent: 0, forced_by: '' },
+        progress: { applied: 0, validated: 0, total: 0 }
+    });
+    assert.equal(doc.getElementById('rd-members').textContent, '0 applied / 0 validated / 0 total');
+    assert.equal(doc.getElementById('rd-percent').textContent, 'N/A');
+    assert.equal(doc.getElementById('rd-gate-percent').textContent, '0%');
+});

@@ -968,6 +968,99 @@ func TestMSSQL_NonEnrolledExcludedFromProgress(t *testing.T) {
 	}
 }
 
+// TestMSSQL_RolloutGatePersistsCounters proves the item-4 fix on a real SQL
+// Server: ensureGroupGateRefreshed persists AppliedMembers / ValidatedMembers /
+// TotalMembers from the same live progress the ring list uses, so a detail page
+// reading the materialized group_gate row never shows 0/0/0 while the list shows
+// e.g. 3/6. It exercises the MERGE-style setGroupGateState write with several
+// agents (state + applied_config_checksum as NVARCHAR, effective_group_id as INT).
+func TestMSSQL_RolloutGatePersistsCounters(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	// deployment_groups.id is IDENTITY on SQL Server, so read the id back by name.
+	if _, err := db.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES ('counters-ring', '', 1)`); err != nil {
+		t.Fatalf("seed deployment_group: %v", err)
+	}
+	var gid int64
+	if err := db.QueryRow(`SELECT id FROM deployment_groups WHERE name = 'counters-ring'`).Scan(&gid); err != nil {
+		t.Fatalf("read deployment_group id: %v", err)
+	}
+
+	// Seed a configuration (mof_file holds the bytes the checksum is derived from).
+	mof := []byte("mof-content")
+	sum := sha256.Sum256(mof)
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, mof); err != nil {
+		t.Fatalf("seed configuration_model: %v", err)
+	}
+
+	// 6 enrolled members: 3 validated (applied + Success), 1 applied + Failure, 2
+	// not applied. Each is pinned to the ring via effective_group_id and linked to
+	// the 'cfg' configuration (the aggregated progress resolves the config name via
+	// agent_configurations before computing its checksum).
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("a%d", i)
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum, effective_group_id) VALUES (?, ?, 'Success', ?, ?)`, id, "NODE-"+id, ck, gid); err != nil {
+			t.Fatalf("seed validated agent %s: %v", id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id); err != nil {
+			t.Fatalf("link config for %s: %v", id, err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum, effective_group_id) VALUES ('a3', 'NODE-A3', 'Failure', ?, ?)`, ck, gid); err != nil {
+		t.Fatalf("seed failed agent: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a3', 'cfg')`); err != nil {
+		t.Fatalf("link config for a3: %v", err)
+	}
+	for _, id := range []string{"a4", "a5"} {
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, effective_group_id) VALUES (?, 'NODE-'+?, ?)`, id, strings.ToUpper(id), gid); err != nil {
+			t.Fatalf("seed pending agent %s: %v", id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id); err != nil {
+			t.Fatalf("link config for %s: %v", id, err)
+		}
+	}
+
+	if err := SaveRolloutPolicy(db, "mssql", RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100, FailureTolerancePct: 10}); err != nil {
+		t.Fatalf("SaveRolloutPolicy: %v", err)
+	}
+
+	// Live progress (the ring list source).
+	prog, err := ComputeGroupProgress(db, gid)
+	if err != nil {
+		t.Fatalf("ComputeGroupProgress: %v", err)
+	}
+	if prog.Total != 6 || prog.Applied != 4 || prog.Validated != 3 {
+		t.Fatalf("unexpected live progress: %+v (want total=6 applied=4 validated=3)", prog)
+	}
+
+	// Refresh the gate (as the monitor does) and read the materialized row.
+	v := currentGroupVersion(db, gid)
+	rev := currentConfigRevision(db)
+	if _, err := ensureGroupGateRefreshed(db, "mssql", gid, "counters-ring", v, rev); err != nil {
+		t.Fatalf("ensureGroupGateRefreshed: %v", err)
+	}
+	gate, err := GetGroupGate(db, gid)
+	if err != nil {
+		t.Fatalf("GetGroupGate: %v", err)
+	}
+	if gate.TotalMembers != prog.Total || gate.AppliedMembers != prog.Applied || gate.ValidatedMembers != prog.Validated {
+		t.Fatalf("gate counters %d/%d/%d must match live progress %d/%d/%d",
+			gate.AppliedMembers, gate.ValidatedMembers, gate.TotalMembers,
+			prog.Applied, prog.Validated, prog.Total)
+	}
+	if gate.TotalMembers != 6 || gate.AppliedMembers != 4 || gate.ValidatedMembers != 3 {
+		t.Fatalf("gate counters = %d/%d/%d, want applied=4 validated=3 total=6",
+			gate.AppliedMembers, gate.ValidatedMembers, gate.TotalMembers)
+	}
+}
+
 // TestMSSQL_QuarantineScan guards against scanning the agents.quarantined BIT
 // column into an int (which the go-mssqldb driver rejects: it returns BIT as a
 // Go bool). membershipCacheState is on the group-resolution hot path, so a

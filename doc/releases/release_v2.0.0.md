@@ -151,6 +151,22 @@ changing them will need a new major version:
   the next version. Serving rules are unchanged: a pre-enrolled node still
   receives nothing until it registers.
 
+### Progressive rollout — rc3 (ring detail counters)
+
+- **Ring detail no longer shows 0/0/0 or "N/A".** The ring detail page read the
+  materialized `group_gate` row, whose `applied_members`/`validated_members`/
+  `total_members` were never written (they stayed `0`), so a ring that the list
+  showed open at `3/6` rendered as `Members: 0 applied / 0 validated / 0 total`
+  and `Validated: N/A`. `ensureGroupGateRefreshed` now persists the three
+  counters from the same live progress the list uses (one extra aggregated query
+  per refresh), so the materialized row, any export and the audit history read
+  the same numbers as the list. The detail recap labels are renamed so the two
+  percentages cannot be confused: **"Members applied / validated / total"** and
+  **"Ring validation"** (`validated/total`, `N/A` when empty) versus **"Gate
+  promotion"** (the percent the gate itself uses, forced to 100 when open).
+
+### Database and storage (OPT1/OPT2/OPT3)
+
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,

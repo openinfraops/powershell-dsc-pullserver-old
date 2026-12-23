@@ -358,17 +358,25 @@
 
     function renderGate(g) {
         const gate = g.gate || {};
-        // Summary recap (state / members / completion %).
+        const prog = g.progress || {};
+        // Summary recap (state / members / ring validation / gate promotion).
         const stateEl = document.getElementById('rd-state');
         stateEl.replaceChildren();
         const stateWrap = document.createElement('span');
         stateWrap.appendChild(stateBadge(gate.state));
         stateEl.appendChild(stateWrap);
-        document.getElementById('rd-members').textContent = (gate.applied_members || 0) + ' applied / ' + (gate.validated_members || 0) + ' validated / ' + (gate.total_members || 0) + ' total';
-        // "Validated" is only meaningful when the ring actually has members:
-        // an empty ring (0/0/0) must not read as "100% validated".
+        // Members come from the live progress (same source as the ring list), so
+        // a detail page can never show 0/0/0 while the list shows e.g. 3/6.
+        document.getElementById('rd-members').textContent = (prog.applied || 0) + ' applied / ' + (prog.validated || 0) + ' validated / ' + (prog.total || 0) + ' total';
+        // "Ring validation" is the ring's own validated/total ratio (N/A when the
+        // ring has no member). It is NOT the gate's promotion percent.
+        const total = prog.total || 0;
         document.getElementById('rd-percent').textContent =
-            (gate.total_members || 0) === 0 ? 'N/A' : (gate.percent == null ? '-' : (gate.percent + '%'));
+            total === 0 ? 'N/A' : Math.round(((prog.validated || 0) / total) * 100) + '%';
+        // "Gate promotion" is the percent the gate itself uses to decide (forced
+        // to 100 when the ring is open) — distinct from ring validation.
+        document.getElementById('rd-gate-percent').textContent =
+            gate.percent == null ? '-' : (gate.percent + '%');
 
         // Pre-enrolled (non-enrolled) members are excluded from the progression
         // maths (item 5); surface them so an operator does not mistake a low ratio
@@ -714,5 +722,6 @@
         window.__test.groupDetailUrl = groupDetailUrl;
         window.__test.approvalButtonVisibility = approvalButtonVisibility;
         window.__test.validatedCell = validatedCell;
+        window.__test.renderGate = renderGate;
     }
 })();

@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
@@ -304,6 +305,96 @@ func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 	deps, err := store.ListGroupDependencies(database, g2)
 	if err != nil || len(deps) != 1 || deps[0] != g1 {
 		t.Fatalf("expected dependency on g1, got %v err=%v", deps, err)
+	}
+}
+
+// TestRolloutOverview_ProgressAndGateCountersAgree verifies the ring-detail
+// counter fix (item 4) end to end: after the monitor refreshes a ring, the
+// overview's `gate.*_members` (what the detail page reads) agree with the live
+// `progress` object (what the ring list reads). Before the fix the gate counters
+// stayed 0 while progress showed e.g. 3/6, so the detail page showed 0/0/0 and
+// "N/A".
+func TestRolloutOverview_ProgressAndGateCountersAgree(t *testing.T) {
+	database, userToken, _ := setupRolloutAPIDB(t)
+	if _, err := database.Exec(`UPDATE dsc_settings SET group_deployment_enabled = 1 WHERE id = 1`); err != nil {
+		t.Fatalf("enable rollout: %v", err)
+	}
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	mof := []byte("mof-content")
+	sum := sha256.Sum256(mof)
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	testutil.MustExec(t, database, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, mof)
+
+	// 6 enrolled members: 3 validated (applied + Success), 1 applied + Failure,
+	// 2 not applied.
+	seedRolloutAgent := func(id string, state string, applied bool) {
+		testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state) VALUES (?, ?, ?)`, id, "NODE-"+id, state)
+		testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id)
+		testutil.MustExec(t, database, `INSERT INTO agent_group_assignments (agent_id, group_id) VALUES (?, ?)`, id, gid)
+		if applied {
+			testutil.MustExec(t, database, `UPDATE agents SET applied_config_checksum = ? WHERE agent_id = ?`, ck, id)
+		}
+	}
+	for i := 0; i < 3; i++ {
+		seedRolloutAgent(fmt.Sprintf("a%d", i), "Success", true)
+	}
+	seedRolloutAgent("a3", "Failure", true)
+	seedRolloutAgent("a4", "", false)
+	seedRolloutAgent("a5", "", false)
+
+	if err := store.SaveRolloutPolicy(database, "sqlite", store.RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100, FailureTolerancePct: 10}); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	if _, err := store.RunRolloutMonitor(database, "sqlite"); err != nil {
+		t.Fatalf("RunRolloutMonitor: %v", err)
+	}
+
+	w := httptest.NewRecorder()
+	RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", userToken, ""))
+	if w.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Groups []struct {
+			ID int64 `json:"id"`
+			Gate struct {
+				AppliedMembers   int `json:"applied_members"`
+				ValidatedMembers int `json:"validated_members"`
+				TotalMembers     int `json:"total_members"`
+			} `json:"gate"`
+			Progress struct {
+				Applied   int `json:"applied"`
+				Validated int `json:"validated"`
+				Total     int `json:"total"`
+			} `json:"progress"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal: %v", err)
+	}
+	// The virtual Orphaned ring (id 0) is also listed for visibility, so select
+	// the real deployment ring by id.
+	var found bool
+	for _, gr := range resp.Groups {
+		if gr.ID == gid {
+			found = true
+			if gr.Gate.TotalMembers != 6 || gr.Gate.AppliedMembers != 4 || gr.Gate.ValidatedMembers != 3 {
+				t.Fatalf("gate counters = %d/%d/%d, want applied=4 validated=3 total=6",
+					gr.Gate.AppliedMembers, gr.Gate.ValidatedMembers, gr.Gate.TotalMembers)
+			}
+			if gr.Progress.Total != gr.Gate.TotalMembers || gr.Progress.Applied != gr.Gate.AppliedMembers || gr.Progress.Validated != gr.Gate.ValidatedMembers {
+				t.Fatalf("gate counters %d/%d/%d must match progress %d/%d/%d",
+					gr.Gate.AppliedMembers, gr.Gate.ValidatedMembers, gr.Gate.TotalMembers,
+					gr.Progress.Applied, gr.Progress.Validated, gr.Progress.Total)
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected ring %d in the overview, got %+v", gid, resp.Groups)
 	}
 }
 
