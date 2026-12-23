@@ -24,6 +24,8 @@ func (a *App) Run(args []string) int {
 		return a.runEnroll(rest)
 	case "status":
 		return a.runStatus(rest)
+	case "diagnose":
+		return a.runDiagnose(rest)
 	case "install":
 		return a.runInstall(rest)
 	case "uninstall":
@@ -44,6 +46,7 @@ func (a *App) usage() {
 		"config show|set <key> <value>|validate",
 		"enroll [--key-file <path>] [--cancel]",
 		"status",
+		"diagnose",
 		"install [--purge]",
 		"uninstall [--purge]",
 		"run",
