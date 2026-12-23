@@ -59,16 +59,24 @@ func TestScriptContentIsPowerShell(t *testing.T) {
 
 // TestNormalizeStableAcrossLineEndings ensures a script checked out with CRLF
 // (git core.autocrlf) and/or a UTF-8 BOM still hashes to the registered value,
-// so the integrity check is not tripped by the checkout's line endings.
+// so the integrity check is not tripped by the checkout's line endings. It builds
+// the simulated CRLF+BOM input from a normalized LF baseline so it is correct on
+// both the Linux job (LF checkout) and the Windows job (CRLF checkout).
 func TestNormalizeStableAcrossLineEndings(t *testing.T) {
 	raw, err := content.ReadFile("lcm.ps1")
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
+	// Baseline is always LF + no BOM regardless of the checkout's line endings.
+	lfBase := normalize(raw)
+	if hashFor(lfBase) != hashes["lcm.ps1"] {
+		t.Fatalf("LF baseline does not match the registered hash")
+	}
+
 	// Simulate a Windows checkout: CRLF line endings plus a UTF-8 BOM.
-	crlfData := bytes.ReplaceAll(raw, []byte("\n"), []byte("\r\n"))
+	crlfData := bytes.ReplaceAll(lfBase, []byte("\n"), []byte("\r\n"))
 	crlfData = append([]byte{0xEF, 0xBB, 0xBF}, crlfData...)
-	if hashFor(normalize(crlfData)) != hashFor(normalize(raw)) {
+	if hashFor(normalize(crlfData)) != hashFor(lfBase) {
 		t.Fatalf("normalised hash differs between LF and CRLF+BOM input")
 	}
 	if hashFor(normalize(crlfData)) != hashes["lcm.ps1"] {
