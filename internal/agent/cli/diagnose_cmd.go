@@ -2,8 +2,7 @@ package cli
 
 import (
 	"context"
-	"crypto/tls"
-	"crypto/x509"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -16,9 +15,9 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/reboot"
 )
 
-// runDiagnose runs the read-only diagnostics over the LCM, proxy, connectivity,
-// certificate, pending reboot and agent self-check (WP10). It always exits 0
-// unless the diagnostics themselves cannot be gathered.
+// runDiagnose runs the read-only D1-D7 diagnostics (brief WP10). It prints one
+// JSON document with checks { id, status, summary, details, duration_ms }. It
+// always exits 0 unless the diagnostics themselves cannot be gathered.
 func (a *App) runDiagnose(args []string) int {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -30,7 +29,7 @@ func (a *App) runDiagnose(args []string) int {
 	}
 	dir := filepath.Dir(a.ConfigPath)
 
-	// Outbound client for the connectivity probe.
+	// Outbound client for the connectivity/clock probes.
 	hc, err := netclient.New(netclient.Options{
 		ServerURL:        cfg.ServerURL,
 		ProxyURL:         cfg.Proxy.URL,
@@ -50,95 +49,31 @@ func (a *App) runDiagnose(args []string) int {
 	lcmMgr := lcm.NewManager()
 	detector := reboot.NewDetector()
 
-	// The standard probe set; the optional probes are provided here.
-	d := diag.Standard(
-		cfg.ServerURL,
-		hc,
-		diag.Probe(lcmProbe(lcmMgr)),
-		diag.Probe(certProbe(certs)),
-		diag.Probe(rebootProbe(detector)),
-	)
-	// Agent self-check: config validity and enrolment state.
-	d.Add("agent", agentSelfCheck(a, cfg))
-
-	fmt.Fprint(a.Stdout, d.Run(ctx).String())
-	return 0
-}
-
-// lcmProbe reads the LCM settings and reports configuration mode + reachability.
-func lcmProbe(m lcm.Manager) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		s, err := m.Read(ctx)
-		if err != nil {
-			return "", err
-		}
-		return fmt.Sprintf("mode=%s refresh=%s", s.ConfigurationMode, s.RefreshMode), nil
+	// Best-effort LCM read to cross-check the certificate thumbprint (D4).
+	var expectedThumbprint string
+	if s, err := lcmMgr.Read(ctx); err == nil {
+		expectedThumbprint = s.CertificateID
 	}
-}
 
-// certProbe verifies the agent certificate is present and not expired.
-func certProbe(s *certstore.Store) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		cert, _, err := s.Signer()
-		if err != nil {
-			return "", err
-		}
-		if len(cert.Certificate) == 0 {
-			return "", fmt.Errorf("no certificate")
-		}
-		leaf, err := parseLeaf(cert)
-		if err != nil {
-			return "", err
-		}
-		now := time.Now()
-		if now.Before(leaf.NotBefore) {
-			return "", fmt.Errorf("certificate not yet valid until %s", leaf.NotBefore)
-		}
-		if now.After(leaf.NotAfter) {
-			return "", fmt.Errorf("certificate expired at %s", leaf.NotAfter)
-		}
-		return fmt.Sprintf("valid until %s", leaf.NotAfter.UTC().Format(time.RFC3339)), nil
-	}
-}
+	d := diag.Standard(diag.Deps{
+		ServerURL:          cfg.ServerURL,
+		HTTP:               hc,
+		ReadLCM:            lcmMgr.Read,
+		GetCert:            certs.Signer,
+		ExpectedThumbprint: expectedThumbprint,
+		PendingReboot:      detector.Pending,
+		Readers:            diag.NewReaderSet(),
+		DataDir:            dir,
+		AgentProxy:         cfg.Proxy.URL,
+		Now:                time.Now,
+	})
 
-// parseLeaf extracts the leaf certificate from the presented chain.
-func parseLeaf(cert tls.Certificate) (*x509.Certificate, error) {
-	if len(cert.Certificate) == 0 {
-		return nil, fmt.Errorf("empty certificate chain")
-	}
-	der := cert.Certificate[0]
-	parsed, err := x509.ParseCertificate(der)
+	rep := d.Run(ctx)
+	data, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
-		return nil, fmt.Errorf("parse certificate: %w", err)
+		a.errorf("diagnose: marshal report: %v", err)
+		return 1
 	}
-	return parsed, nil
-}
-
-// rebootProbe reports whether a reboot is pending.
-func rebootProbe(d reboot.Detector) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		pending, err := d.Pending(ctx)
-		if err != nil {
-			return "", err
-		}
-		if pending {
-			return "pending", nil
-		}
-		return "none", nil
-	}
-}
-
-// agentSelfCheck validates config and reports enrolment state.
-func agentSelfCheck(a *App, cfg config.Config) func(context.Context) (string, error) {
-	return func(ctx context.Context) (string, error) {
-		st, err := a.stateStore().Load()
-		if err != nil {
-			return "", err
-		}
-		detail := fmt.Sprintf("enrolled=%v agent_id=%q", st.Enrolled, st.AgentID)
-		if cfg.ServerURL == "" {
-			return detail, fmt.Errorf("server_url is empty")
-		}
-		return detail, nil
-	}
+	fmt.Fprintln(a.Stdout, string(data))
+	return 0
 }

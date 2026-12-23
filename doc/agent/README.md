@@ -95,8 +95,10 @@ dsc-agent run                 # the service entrypoint (not run by hand)
 ```
 
 - `status` reads the state file (enrolment state, last run, run history).
-- `diagnose` runs read-only checks (config, connectivity, lcm, certificate,
-  pending reboot, agent self-check) and prints one verdict per check.
+- `diagnose` runs the read-only D1–D7 checks (LCM state, proxy sources,
+  connectivity, encryption certificate, pending reboot, DSC event log, agent
+  self-check) and prints one JSON document with `{ id, status ok|warn|fail|unknown,
+  summary, details, duration_ms }` per check.
 - `logs --tail N` prints the last N JSON log lines.
 - `lcm neutralise` records the previous LCM settings in the state file first;
   `lcm restore` re-applies them (works offline), and `uninstall` does the same
