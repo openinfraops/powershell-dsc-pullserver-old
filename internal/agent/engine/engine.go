@@ -130,6 +130,13 @@ type Engine struct {
 	// AgentVers is the agent version, placed in the DscAgent report marker.
 	AgentVers string
 
+	// Signer signs/verifies the applied-configuration checksum (brief §7.4, R8).
+	// It is optional: when nil the agent does not produce or verify a MOF
+	// signature (the integrity check degrades to the hash-only check). The
+	// production value is built from the agent's certificate key; the Windows
+	// non-exportable key is spike-gated (review S1).
+	Signer MofSigner
+
 	// Reboot handles pending/requested reboot detection and triggering (WP9). It
 	// is optional; when nil no reboot is performed.
 	Reboot RebootHandler
