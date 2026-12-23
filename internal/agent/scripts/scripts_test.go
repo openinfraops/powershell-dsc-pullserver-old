@@ -1,6 +1,7 @@
 package scripts
 
 import (
+	"bytes"
 	"strings"
 	"testing"
 )
@@ -25,7 +26,7 @@ func TestLoadUnknown(t *testing.T) {
 
 func TestHashesMatchFiles(t *testing.T) {
 	// Every registered script must have an entry in hashes whose value equals the
-	// computed SHA-256 of the embedded bytes.
+	// computed SHA-256 of the normalised embedded bytes (BOM stripped, LF).
 	for _, s := range All() {
 		data, err := content.ReadFile(s.Filename)
 		if err != nil {
@@ -33,7 +34,7 @@ func TestHashesMatchFiles(t *testing.T) {
 		}
 		if want, ok := hashes[s.Filename]; !ok {
 			t.Fatalf("%s has no registered hash", s.Filename)
-		} else if got := hashFor(data); got != want {
+		} else if got := hashFor(normalize(data)); got != want {
 			t.Fatalf("%s hash = %s, want %s (regenerate the hashes map)", s.Filename, got, want)
 		}
 	}
@@ -53,5 +54,24 @@ func TestScriptContentIsPowerShell(t *testing.T) {
 	data, _ := Load("lcm")
 	if !strings.HasPrefix(strings.TrimSpace(string(data)), "#") {
 		t.Fatalf("lcm.ps1 does not start with a comment")
+	}
+}
+
+// TestNormalizeStableAcrossLineEndings ensures a script checked out with CRLF
+// (git core.autocrlf) and/or a UTF-8 BOM still hashes to the registered value,
+// so the integrity check is not tripped by the checkout's line endings.
+func TestNormalizeStableAcrossLineEndings(t *testing.T) {
+	raw, err := content.ReadFile("lcm.ps1")
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	// Simulate a Windows checkout: CRLF line endings plus a UTF-8 BOM.
+	crlfData := bytes.ReplaceAll(raw, []byte("\n"), []byte("\r\n"))
+	crlfData = append([]byte{0xEF, 0xBB, 0xBF}, crlfData...)
+	if hashFor(normalize(crlfData)) != hashFor(normalize(raw)) {
+		t.Fatalf("normalised hash differs between LF and CRLF+BOM input")
+	}
+	if hashFor(normalize(crlfData)) != hashes["lcm.ps1"] {
+		t.Fatalf("normalised CRLF hash does not match the registered hash")
 	}
 }

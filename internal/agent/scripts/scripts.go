@@ -3,6 +3,7 @@
 package scripts
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"embed"
 	"encoding/hex"
@@ -52,6 +53,11 @@ var scripts = []Script{
 // Load returns the contents of a script by its Path. It verifies the bytes
 // against the embedded SHA-256 hash, so a tampered or corrupted script is
 // rejected. It is the only way psrun reads a script.
+//
+// The bytes are normalised (UTF-8 BOM stripped, CRLF -> LF) before hashing so a
+// checkout that rewrites line endings (git core.autocrlf) does not trip the
+// integrity check: the hash covers the canonical content, not the checkout's
+// raw bytes.
 func Load(path string) ([]byte, error) {
 	meta, ok := lookup(path)
 	if !ok {
@@ -61,6 +67,7 @@ func Load(path string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("scripts: read %s: %w", meta.Filename, err)
 	}
+	data = normalize(data)
 	want, ok := hashes[meta.Filename]
 	if !ok {
 		return nil, fmt.Errorf("scripts: no hash registered for %s", meta.Filename)
@@ -70,6 +77,21 @@ func Load(path string) ([]byte, error) {
 		return nil, fmt.Errorf("scripts: %s hash mismatch (possible tampering)", meta.Filename)
 	}
 	return data, nil
+}
+
+// normalize strips a UTF-8 BOM (if present) and converts CRLF line endings to LF,
+// so the embedded script content is stable regardless of how git checked the
+// file out. It is used by Load and by the tests so they hash the canonical
+// content.
+func normalize(data []byte) []byte {
+	// Strip a leading UTF-8 BOM, which some Windows editors add to .ps1 files.
+	if len(data) >= 3 && data[0] == 0xEF && data[1] == 0xBB && data[2] == 0xBF {
+		data = data[3:]
+	}
+	if bytes.Contains(data, []byte("\r\n")) {
+		data = bytes.ReplaceAll(data, []byte("\r\n"), []byte("\n"))
+	}
+	return data
 }
 
 // Lookup returns the script metadata for a path, if present.

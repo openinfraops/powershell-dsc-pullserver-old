@@ -5,19 +5,30 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 )
 
+// typeFileCmd returns a command that prints path verbatim, so the Runner can
+// capture a deterministic script output. It is cross-platform: `cmd /C type` on
+// Windows, `cat` elsewhere (the Linux job must compile and run the tests).
+func typeFileCmd(ctx context.Context, path string) *exec.Cmd {
+	if runtime.GOOS == "windows" {
+		return exec.CommandContext(ctx, "cmd", "/C", "type", path)
+	}
+	return exec.CommandContext(ctx, "cat", path)
+}
+
 // fakeCmd returns a command head whose stdout is the given string, by writing it
-// to a temp file and having `cmd /C type` print it verbatim (so JSON quotes are
-// preserved). This lets the Runner capture a deterministic script output.
+// to a temp file and having the platform's type/cat print it verbatim (so JSON
+// quotes are preserved). This lets the Runner capture a deterministic output.
 func fakeCmd(stdout string) func(context.Context, string, ...string) *exec.Cmd {
 	return func(ctx context.Context, _ string, _ ...string) *exec.Cmd {
 		f, _ := os.CreateTemp("", "psrun-fake-*.txt")
 		f.WriteString(stdout)
 		f.Close()
-		return exec.CommandContext(ctx, "cmd", "/C", "type", f.Name())
+		return typeFileCmd(ctx, f.Name())
 	}
 }
 
@@ -43,11 +54,12 @@ func TestAllowedArgPassesToScript(t *testing.T) {
 	var captured []string
 	r.SetCommand(func(ctx context.Context, _ string, args ...string) *exec.Cmd {
 		captured = args
-		// Run `cmd /C type <file>` that prints the JSON verbatim.
+		// Run typeFileCmd (cmd /C type on Windows, cat elsewhere) that prints
+		// the JSON verbatim.
 		f, _ := os.CreateTemp("", "psrun-arg-*.txt")
 		f.WriteString(`{"ConfigurationMode":"ApplyAndMonitor"}`)
 		f.Close()
-		return exec.CommandContext(ctx, "cmd", "/C", "type", f.Name())
+		return typeFileCmd(ctx, f.Name())
 	})
 	res, err := r.Run(context.Background(), Script{Name: "lcm", Args: []string{"get"}})
 	if err != nil {
