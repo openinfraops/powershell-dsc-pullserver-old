@@ -43,15 +43,18 @@ type RunInfo struct {
 
 // State is the persisted agent state.
 type State struct {
-	SchemaVersion   int       `json:"schema_version"`
-	Enrolled        bool      `json:"enrolled"`
-	Enrolment       string    `json:"enrolment"` // pending|enrolled|expired
-	AgentID         string    `json:"agent_id"`
-	ConfigHash      string    `json:"config_hash"`
-	AppliedChecksum string    `json:"applied_checksum"`
-	IndicatesReboot bool      `json:"indicates_reboot"`
-	LastRun         RunInfo   `json:"last_run"`
-	Runs            []RunInfo `json:"runs"`
+	SchemaVersion   int    `json:"schema_version"`
+	Enrolled        bool   `json:"enrolled"`
+	Enrolment       string `json:"enrolment"` // pending|enrolled|expired
+	AgentID         string `json:"agent_id"`
+	ConfigHash      string `json:"config_hash"`
+	AppliedChecksum string `json:"applied_checksum"`
+	IndicatesReboot bool   `json:"indicates_reboot"`
+	// ConfigNames are the configurations the node is bound to. Populated at
+	// enrolment and refreshed at each pull; drives the GetDscAction ClientStatus.
+	ConfigNames []string  `json:"config_names"`
+	LastRun     RunInfo   `json:"last_run"`
+	Runs        []RunInfo `json:"runs"`
 }
 
 // Store persists State to a single file.
@@ -66,6 +69,15 @@ func NewStore(path string) *Store { return &Store{path: path} }
 // Default returns a fresh, valid State.
 func Default() State {
 	return State{SchemaVersion: SchemaVersion, Enrolment: "pending"}
+}
+
+// BoundConfigs returns the bound configuration names, or an empty slice. It is a
+// nil-safe accessor so callers can iterate without checking for nil.
+func (s State) BoundConfigs() []string {
+	if s.ConfigNames == nil {
+		return nil
+	}
+	return s.ConfigNames
 }
 
 // Load reads the state file, returning Default() when it does not exist yet.

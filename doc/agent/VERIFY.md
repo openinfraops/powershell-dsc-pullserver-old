@@ -23,6 +23,9 @@ machine.
 | V-014 | 5 | The scheduler's refresh/consistency cadence and single-run lock behave correctly against real LCM timings (no overlapping pulls, a hung run is bounded by the timeout and does not block the next cycle). | Lab: run the service with a deliberately slow run and confirm the next cycle still fires. | |
 | V-015 | 6 | The embedded PowerShell scripts run under `-ExecutionPolicy Bypass` and produce JSON-only stdout that parses, and their embedded SHA-256 hashes match (any edit to a `.ps1` must update `scripts.hashes`). | Lab: run `dsc-agent` on a node, confirm `lcm.ps1` prints LCM status JSON and `report.ps1` prints a report JSON. | |
 | V-016 | 6 | PowerShell's rejection of non-allow-listed arguments and non-JSON stdout is honoured during a real run (a malicious/errant script cannot be invoked and stdout is never parsed as JSON). | Lab: attempt `dsc-agent run` with a script arg outside the allow-list; confirm it is refused before any process starts. | |
+| V-017 | 7 | The engine pulls, applies and reports end-to-end against the pull server: GetDscAction → ConfigurationContent → apply → GetLcmStatus → SendReport, with the checksum/ACL on the applied MOF verified. | Lab: enrol a node, force a config change, confirm the agent applies it and the report appears in the server UI. | |
+| V-018 | 7 | A module zip is downloaded, checksum-verified, installed with zip-slip protection and visible to the LCM via `$env:PSModulePath`. | Lab: publish a module on the server and confirm the agent installs it under the modules root and the LCM resolves it. | |
+| V-019 | 7 | The scheduled refresh/consistency cycle drives the engine (not just a placeholder loop) and records `last_run` in state. | Lab: start the service, wait a cycle, and confirm `dsc-agent status` shows a recent run and the server receives reports. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.

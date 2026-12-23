@@ -4,10 +4,13 @@ import (
 	"context"
 	"fmt"
 	"path/filepath"
+	"sync"
+	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/sched"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/svc"
 )
 
@@ -24,8 +27,8 @@ func (a *App) runServiceCommand(args []string) int {
 	return 0
 }
 
-// runService is the service loop. WP2 ships a minimal loop (log start, block,
-// log stop); WP7 replaces the loop body with the engine cycle.
+// runService is the service loop. WP7 wires the engine cycle (pull, download,
+// apply, report) driven by the scheduler.
 func (a *App) runService(ctx context.Context) error {
 	logger, closeLogger, err := a.newLogger()
 	if err != nil {
@@ -35,10 +38,50 @@ func (a *App) runService(ctx context.Context) error {
 	defer closeLogger()
 
 	logger.Info("svc", "service started", nil)
+
+	// Build the run dependencies from the config and state file.
+	engine, err := a.newEngine(logger)
+	if err != nil {
+		logger.Error("svc", "run: build engine", map[string]any{"error": err.Error()})
+		return err
+	}
+
+	// Drive refresh and consistency cycles with jitter (WP5) and the engine as
+	// the run body (WP7). A per-run timeout bounds a slow LCM apply.
+	refresh := sched.New()
+	refresh.SetClock(time.Now, time.Now().UnixNano())
+	consist := sched.New()
+	consist.SetClock(time.Now, time.Now().UnixNano()^0x9e3779b9)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_ = refresh.Run(ctx, sched.Job{
+			Name:     "refresh",
+			Interval: time.Duration(engine.Config.Policy.RefreshIntervalMinutes) * time.Minute,
+			Timeout:  engine.RunTimeout(),
+			Jitter:   refreshJitter,
+		}, engine.Run)
+	}()
+	go func() {
+		defer wg.Done()
+		_ = consist.Run(ctx, sched.Job{
+			Name:     "consistency",
+			Interval: time.Duration(engine.Config.Policy.ConsistencyIntervalMinutes) * time.Minute,
+			Timeout:  engine.RunTimeout(),
+			Jitter:   refreshJitter,
+		}, engine.Run)
+	}()
+
 	<-ctx.Done()
+	wg.Wait()
 	logger.Info("svc", "service stopped", nil)
 	return nil
 }
+
+// refreshJitter spreads many agents away from a synchronized first tick.
+const refreshJitter = 90 * time.Second
 
 // newLogger builds the file + event-log logger for the run loop. Logging is
 // best-effort: if the log directory is unusable the service degrades to the
