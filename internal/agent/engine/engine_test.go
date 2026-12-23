@@ -171,7 +171,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 func testActionApply() *ActionResponse {
 	return &ActionResponse{
 		NodeStatus: "Apply",
-		Details:    []ActionDetail{{ConfigurationName: "web", Status: "Apply"}},
+		Details:    []ActionDetail{{ConfigurationName: "web", Status: "GetConfiguration"}},
 	}
 }
 

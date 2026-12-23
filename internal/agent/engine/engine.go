@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
@@ -242,11 +243,11 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		e.warn("pull", "server returned no configuration details", nil)
 	}
 
-	appliedAny, applyFailures := e.applyRequested(ctx, st, action)
+	appliedAny, applyFailures, unknownStatuses := e.applyRequested(ctx, st, action)
 
 	// Report the run (always report, even when nothing was applied, so the server
 	// sees an InDesiredState/progress heartbeat).
-	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, applyFailures)
+	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, applyFailures, unknownStatuses)
 	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
@@ -316,8 +317,10 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 }
 
 // applyRequested downloads and applies each configuration the server wants.
-// It returns whether anything was applied and how many configurations failed.
-func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (bool, int) {
+// It returns whether anything was applied, how many configurations failed, and
+// the distinct unknown action statuses seen (R2). An unknown status never
+// applies; it is logged once per value and surfaced as a report warning marker.
+func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (bool, int, []string) {
 	appliedAny := false
 	failures := 0
 	for _, d := range action.Details {
@@ -334,7 +337,19 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		}
 		appliedAny = true
 	}
-	return appliedAny, failures
+	return appliedAny, failures, unknownStatusValues(action.Details)
+}
+
+// unknownStatusValues returns the distinct unknown status values in the response,
+// each escaped, so the caller can log warn-once per value (R2).
+func unknownStatusValues(details []ActionDetail) []string {
+	seen := unknownActionStatuses(details)
+	out := make([]string, 0, len(seen))
+	for v := range seen {
+		out = append(out, logx.Escape(v))
+	}
+	sort.Strings(out)
+	return out
 }
 
 // applyOne downloads, verifies, installs modules for and applies one
@@ -470,14 +485,39 @@ func (e *Engine) applyStored(ctx context.Context, name, checksum string) error {
 	return nil
 }
 
-// shouldApply reports whether a detail requires an apply.
+// shouldApply reports whether a detail requires an apply. Only a
+// "GetConfiguration" status does (R2): "OK" and "NoAction" never apply, and any
+// other value is treated as "do not apply" (the caller logs it and adds a report
+// marker, never applying on an unknown status — review B3).
 func (e *Engine) shouldApply(d ActionDetail) bool {
-	switch d.Status {
+	return d.Status == "GetConfiguration"
+}
+
+// classifyStatus reports whether a detail status is a known "no-action" value.
+// An unknown status is any value that is not GetConfiguration (apply), OK,
+// NoAction or empty (the latter two are a no-action, not an error).
+func isKnownNoAction(status string) bool {
+	switch status {
 	case "", "OK", "NoAction":
-		return false
-	default:
 		return true
+	default:
+		return false
 	}
+}
+
+// unknownActionStatuses returns the distinct unknown status values in a response,
+// keyed for warn-once-per-value logging and the report marker (R2).
+func unknownActionStatuses(details []ActionDetail) map[string]bool {
+	seen := map[string]bool{}
+	for _, d := range details {
+		if d.Status == "GetConfiguration" || isKnownNoAction(d.Status) {
+			continue
+		}
+		if d.Status != "" {
+			seen[d.Status] = true
+		}
+	}
+	return seen
 }
 
 // buildRunReport builds the report for a refresh run (real run status data).
@@ -485,13 +525,20 @@ func (e *Engine) shouldApply(d ActionDetail) bool {
 // success); the collected run status supplies the per-resource StatusData, the
 // reboot flag and the errors (F4). The StatusData carries the MOF MetaData the
 // server reads to detect an applied configuration.
-func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, failures int) report.WireReport {
+func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, failures int, unknownStatuses []string) report.WireReport {
 	status := "Success"
 	if !appliedAny {
 		status = "InDesiredState"
 	}
 	if failures > 0 {
 		status = "Failure"
+	}
+
+	// Log warn-once per unknown action status and mark the report so the server
+	// operator can see the agent refused to apply on a value it does not know
+	// (review B3). The marker value is fixed; the actual value is in the log.
+	for _, v := range unknownStatuses {
+		e.warn("apply", "unknown action status", map[string]any{"status": v})
 	}
 
 	// Gather the real per-resource status (including the MOF MetaData). A missing
@@ -507,6 +554,9 @@ func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID stri
 		RebootRequested: stR.RebootRequested,
 		Errors:          stR.Errors,
 		StatusData:      stR.StatusData,
+	}
+	if len(unknownStatuses) > 0 {
+		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "unknown-action-status"})
 	}
 	return e.buildReport(ctx, st, jobID, start, res)
 }
