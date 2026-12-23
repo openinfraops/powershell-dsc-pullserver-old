@@ -77,6 +77,24 @@
         return td;
     }
 
+    // validatedCell renders the "Validated" table column: the validated/total ratio
+    // plus, when the ring holds pre-enrolled (non-enrolled) nodes, a badge showing
+    // how many are excluded from the progression maths (item 5).
+    function validatedCell(prog) {
+        const td = document.createElement('td');
+        td.textContent = (prog.validated || 0) + '/' + (prog.total || 0);
+        const ne = prog.not_enrolled || 0;
+        if (ne > 0) {
+            const b = document.createElement('span');
+            b.className = 'badge badge-secondary ml-2';
+            b.textContent = ne + ' pre-enrolled';
+            const names = (prog.not_enrolled_names || []);
+            b.title = (names.length ? names.join(', ') : ne) + ' not counted';
+            td.appendChild(b);
+        }
+        return td;
+    }
+
     // --- Dependency map (vis-network) -----------------------------------------
     // The rollout overview shows the rings + their dependency DAG in a fullscreen
     // map, toggled by the "Show map" button. Only REAL rings (id > 0) become
@@ -298,7 +316,7 @@
             }
             tr.appendChild(stateCell);
 
-            tr.appendChild(cell((prog.validated || 0) + '/' + (prog.total || 0)));
+            tr.appendChild(validatedCell(prog));
             tr.appendChild(cell(promo));
             tr.appendChild(blockingCell(gate.blocking_reason));
 
@@ -351,6 +369,23 @@
         // an empty ring (0/0/0) must not read as "100% validated".
         document.getElementById('rd-percent').textContent =
             (gate.total_members || 0) === 0 ? 'N/A' : (gate.percent == null ? '-' : (gate.percent + '%'));
+
+        // Pre-enrolled (non-enrolled) members are excluded from the progression
+        // maths (item 5); surface them so an operator does not mistake a low ratio
+        // for a rule typo.
+        const preRow = document.getElementById('rd-pre-enrolled-row');
+        const preEl = document.getElementById('rd-pre-enrolled');
+        if (preRow && preEl) {
+            const prog = g.progress || {};
+            const ne = prog.not_enrolled || 0;
+            if (ne > 0) {
+                preRow.style.display = '';
+                preEl.textContent = ne + ' pre-enrolled (not counted)';
+            } else {
+                preRow.style.display = 'none';
+                preEl.textContent = '';
+            }
+        }
 
         // Blocking reason: a full-width red alert, only when the gate is blocked.
         const blockEl = document.getElementById('rd-blocking');
@@ -678,5 +713,6 @@
         window.__test = window.__test || {};
         window.__test.groupDetailUrl = groupDetailUrl;
         window.__test.approvalButtonVisibility = approvalButtonVisibility;
+        window.__test.validatedCell = validatedCell;
     }
 })();

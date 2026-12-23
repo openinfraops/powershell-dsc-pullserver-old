@@ -118,6 +118,71 @@ func TestRolloutOverviewHandler_ExcludesQuarantine(t *testing.T) {
 	}
 }
 
+// TestRolloutOverview_NotEnrolledCount verifies the item-5 progress surface: a
+// pre-enrolled member excluded from the denominator is surfaced as
+// `progress.not_enrolled` (count, for every role) and `not_enrolled_names`
+// (names, admin only mirroring missing_nodes).
+func TestRolloutOverview_NotEnrolledCount(t *testing.T) {
+	database, adminToken, userToken := setupRolloutAPIDB(t)
+	if _, err := store.CreateGroup(database, "ring-1", "", 1); err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	testutil.MustExec(t, database, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, []byte("mof-content"))
+	for _, a := range []struct{ id, state string }{
+		{"a1", "Success"},
+		{"a2", "Success"},
+		{"p1", "waiting_for_registration"},
+	} {
+		testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, state, effective_group_id) VALUES (?, ?, ?, 1)`, a.id, "NODE-"+a.id, a.state)
+		testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, a.id)
+	}
+
+	type progressBody struct {
+		NotEnrolled      int      `json:"not_enrolled"`
+		NotEnrolledNames []string `json:"not_enrolled_names"`
+	}
+	decode := func(token string) progressBody {
+		w := httptest.NewRecorder()
+		RolloutOverviewHandler(store.NewRolloutStore(database, ""))(w, rolloutReq(t, http.MethodGet, "/api/v1/rollout", token, ""))
+		if w.Code != http.StatusOK {
+			t.Fatalf("expected 200, got %d (body=%s)", w.Code, w.Body.String())
+		}
+		var resp struct {
+			Groups []struct {
+				Name     string       `json:"name"`
+				Progress progressBody `json:"progress"`
+			} `json:"groups"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("unmarshal: %v", err)
+		}
+		for _, g := range resp.Groups {
+			if g.Name == "ring-1" {
+				return g.Progress
+			}
+		}
+		t.Fatalf("ring-1 not found in overview: %+v", resp.Groups)
+		return progressBody{}
+	}
+
+	// Admin sees both the count and the pre-enrolled names.
+	adm := decode(adminToken)
+	if adm.NotEnrolled != 1 {
+		t.Fatalf("expected not_enrolled=1, got %d", adm.NotEnrolled)
+	}
+	if len(adm.NotEnrolledNames) != 1 || adm.NotEnrolledNames[0] != "NODE-p1" {
+		t.Fatalf("expected admin to see pre-enrolled names, got %v", adm.NotEnrolledNames)
+	}
+	// Non-admin sees the count but not the names.
+	usr := decode(userToken)
+	if usr.NotEnrolled != 1 {
+		t.Fatalf("expected not_enrolled=1 for user, got %d", usr.NotEnrolled)
+	}
+	if len(usr.NotEnrolledNames) != 0 {
+		t.Fatalf("expected user to NOT see pre-enrolled names, got %v", usr.NotEnrolledNames)
+	}
+}
+
 // TestRolloutGateForceHandler_AdminOnly verifies force: non-admin refused (403),
 // empty reason rejected (400) and admin with a justification succeeds.
 func TestRolloutGateForceHandler_AdminOnly(t *testing.T) {

@@ -105,3 +105,25 @@ test('undo approval is shown only when open through an approval, not a force', (
     // Not open -> no undo (even with a stale approved_by).
     expect({ state: 'manual_wait', approved_by: 'admin@x' }, true, false);
 });
+
+function validatedCell(prog) {
+    const dom = createWindow();
+    const hook = loadScript(dom, 'rollout.js');
+    return hook.validatedCell(prog);
+}
+
+test('validatedCell shows the ratio and a pre-enrolled badge', () => {
+    const td = validatedCell({ validated: 3, total: 5, not_enrolled: 2, not_enrolled_names: ['n1', 'n2'] });
+    // The ratio is the first text node; the badge text is appended afterwards.
+    assert.equal(td.firstChild.textContent, '3/5');
+    const badge = td.querySelector('span.badge');
+    assert.ok(badge, 'expected a pre-enrolled badge');
+    assert.equal(badge.textContent, '2 pre-enrolled');
+    assert.match(badge.title, /n1, n2 not counted/);
+});
+
+test('validatedCell omits the badge when there is no pre-enrolled node', () => {
+    const td = validatedCell({ validated: 3, total: 5, not_enrolled: 0, not_enrolled_names: [] });
+    assert.equal(td.textContent, '3/5');
+    assert.equal(td.querySelector('span.badge'), null);
+});

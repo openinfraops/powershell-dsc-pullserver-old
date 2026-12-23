@@ -355,6 +355,10 @@ are readable by **any authenticated user**; every mutating endpoint is
   `approved_version`, `approved_by`, `approved_at`, `approved_reason` and a
   derived `approval_pending` (true when the gate is in `manual_wait`).
   `approved_by`/`approved_reason` are omitted for a non-admin caller.
+- Each ring's `progress` object also carries `not_enrolled` (count of pre-enrolled
+  members, excluded from the denominator — see [rollout.md](dscpull/rollout.md))
+  and `not_enrolled_names` (the member names; **admin only**, empty for other
+  roles, mirroring `missing_nodes`).
 
 ### GET `/api/v1/rollout/gates/{id}/events`
 - Readable by any authenticated user. Returns the gate event history for a ring,

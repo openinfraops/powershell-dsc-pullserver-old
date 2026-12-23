@@ -285,9 +285,10 @@ type groupMember struct {
 }
 
 // activeGroupMembers returns the nodes that belong to a group and are eligible
-// for a rollout: not in the trash and not in maintenance. Maintenance and
-// trashed nodes are excluded from both the denominator and the numerator (so a
-// ring never hangs on a node that is deliberately frozen or gone).
+// for a rollout: enrolled, not in the trash and not in maintenance. Maintenance,
+// trashed and pre-enrolled nodes are excluded from both the denominator and the
+// numerator (so a ring never hangs on a node that is deliberately frozen, gone,
+// or simply not enrolled yet).
 func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) {
 	assigns, err := ListGroupMembers(database, groupID)
 	if err != nil {
@@ -296,7 +297,8 @@ func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) 
 	var out []groupMember
 	for _, a := range assigns {
 		var deletedAt, maintenance interface{}
-		found, err := QueryOptional(database.QueryRow(`SELECT deleted_at, maintenance FROM agents WHERE agent_id = ?`, a.AgentID), &deletedAt, &maintenance)
+		var state string
+		found, err := QueryOptional(database.QueryRow(`SELECT deleted_at, maintenance, COALESCE(state, '') FROM agents WHERE agent_id = ?`, a.AgentID), &deletedAt, &maintenance, &state)
 		if err != nil {
 			// Fail closed: a member we cannot read must not be counted as healthy
 			// (that would let a gate open too early on a deleted/in-maintenance
@@ -315,20 +317,57 @@ func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) 
 		if m, ok := maintenance.(int64); ok && m != 0 {
 			continue
 		}
+		if !agentEnrolled(state) {
+			continue
+		}
 		out = append(out, groupMember{AgentID: a.AgentID, NodeName: a.NodeName})
 	}
 	return out, nil
 }
 
-// GroupProgress is the computed rollout state of a group: how many active
-// members have consumed (applied) the current version and how many validated it
-// (applied AND last report Success).
+// GroupProgress is the computed rollout state of a group: how many active,
+// ENROLLED members have consumed (applied) the current version and how many
+// validated it (applied AND last report Success).
 type GroupProgress struct {
 	Total     int
 	Applied   int
 	Validated int
 	Failed    int
 	Missing   []string
+	// NotEnrolled is the number of members that are skipped by the progression
+	// maths because they are pre-enrolled (state waiting_for_registration or the
+	// legacy pending_enroll). A pre-enrolled node never reports, so it must not
+	// lower the promotion ratio or keep a downstream ring closed. The ring list
+	// / detail show it as "N pre-enrolled (not counted)"; it is never part of
+	// Missing or of a blocking reason's "awaiting" list.
+	NotEnrolled int
+	// NotEnrolledNames lists the pre-enrolled member names (admin only in the
+	// API, mirroring the missing_nodes field).
+	NotEnrolledNames []string
+}
+
+// enrolledStateSQL is the SQL fragment that selects ENROLLED agents. It is the
+// single "enrolled" predicate used in the aggregated queries, and must stay in
+// sync with agentEnrolled (the Go equivalent) so the two cannot diverge. A node
+// is not enrolled when it is pre-enrolled (state waiting_for_registration, the
+// TEMP-* identity, or the legacy pending_enroll). A node in
+// pending_reregistration WAS enrolled before and still counts (blocking is the
+// safe side).
+const enrolledStateSQL = `LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`
+
+// agentEnrolled reports whether a node is enrolled (registered) and therefore
+// counts for ring progression. It is the Go equivalent of enrolledStateSQL: a
+// pre-enrolled node (waiting_for_registration or the legacy pending_enroll) is
+// NOT enrolled. A pending_reregistration node was enrolled before and still
+// counts (blocking is the safe side). This is the single source of truth used by
+// activeGroupMembers and computeGroupProgressAggregated.
+func agentEnrolled(state string) bool {
+	switch strings.ToLower(strings.TrimSpace(state)) {
+	case "waiting_for_registration", "pending_enroll":
+		return false
+	default:
+		return true
+	}
 }
 
 // computeGroupProgress evaluates how far a group has rolled out. "applied"
@@ -406,6 +445,16 @@ func computeGroupProgressAggregated(database *sql.DB, groupID int64) (GroupProgr
 	current := map[string]string{}
 	for _, m := range members {
 		nodeName, configName, appliedChecksum, state := m.nodeName, m.configName, m.appliedChecksum, m.state
+		// A pre-enrolled node never reports, so it must not lower the promotion
+		// ratio or keep a downstream ring closed. Count it separately and skip it
+		// from Total/Applied/Validated/Failed/Missing (spec, item 5).
+		if !agentEnrolled(state) {
+			p.NotEnrolled++
+			if nodeName != "" {
+				p.NotEnrolledNames = append(p.NotEnrolledNames, nodeName)
+			}
+			continue
+		}
 		p.Total++
 		// agentConfigName falls back to the node name when no configuration is
 		// linked; mirror that here.
@@ -1324,17 +1373,22 @@ func evaluateGroupGateBody(database *sql.DB, driver string, groupID int64, group
 			return gateErrorDecision(groupName, "dependency "+depName+" progress", err), nil
 		}
 		if depProgress.Total == 0 {
-			// An upstream ring with no active member (all nodes in maintenance /
-			// trash, or no matching rule — e.g. a name-pattern typo) must NOT be
-			// silently treated as satisfied: that would release the version to the
-			// dependent ring. Close it (default) unless the policy explicitly opts
-			// into treating an empty ring as open.
+			// An upstream ring with no active, ENROLLED member (all nodes in
+			// maintenance / trash, all pre-enrolled, or no matching rule — e.g. a
+			// name-pattern typo) must NOT be silently treated as satisfied: that
+			// would release the version to the dependent ring. Close it (default)
+			// unless the policy explicitly opts into treating an empty ring as
+			// open. The reason distinguishes a genuinely empty/typo ring from one
+			// that holds only pre-enrolled nodes.
 			if policy.EmptyDependency == EmptyDependencyOpen {
 				continue
 			}
 			clearObservation(database, groupID)
-			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName,
-				Reason: fmt.Sprintf("blocked by empty group %q: no active member (empty_dependency=%s)", depName, EmptyDependencyDefault)}, nil
+			reason := fmt.Sprintf("blocked by empty group %q: no active member (empty_dependency=%s)", depName, EmptyDependencyDefault)
+			if depProgress.NotEnrolled > 0 {
+				reason = fmt.Sprintf("blocked by empty group %q: no enrolled node (%d pre-enrolled)", depName, depProgress.NotEnrolled)
+			}
+			return GateDecision{Blocked: true, State: GateStateClosed, GroupName: groupName, Reason: reason}, nil
 		}
 		percent := float64(depProgress.Validated) / float64(depProgress.Total) * 100
 		if percent < policy.PromotionPercent {
@@ -1496,11 +1550,13 @@ func currentGroupVersion(database *sql.DB, groupID int64) string {
 // Version-scoped deployment window (Partie B.1)
 // ---------------------------------------------------------------------------
 
-// windowMemberIDs returns the active agent ids of a ring from the cached
-// membership (agents.effective_group_id), used to pin the deployment window. It
-// excludes deleted and maintenance nodes, matching the progress semantics.
+// windowMemberIDs returns the active, ENROLLED agent ids of a ring from the
+// cached membership (agents.effective_group_id), used to pin the deployment
+// window. It excludes deleted, maintenance and pre-enrolled nodes, matching the
+// progress semantics: a pre-enrolled node that enrols during an open window is
+// not pinned and therefore joins the NEXT version (spec, item 5).
 func windowMemberIDs(database *sql.DB, groupID int64) ([]string, error) {
-	rows, err := database.Query(`SELECT agent_id FROM agents WHERE effective_group_id = ? AND deleted_at IS NULL AND COALESCE(maintenance, 0) = 0`, groupID)
+	rows, err := database.Query(`SELECT agent_id FROM agents WHERE effective_group_id = ? AND deleted_at IS NULL AND COALESCE(maintenance, 0) = 0 AND `+enrolledStateSQL, groupID)
 	if err != nil {
 		return nil, err
 	}

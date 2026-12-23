@@ -112,6 +112,16 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					"validated": progress.Validated,
 					"failed":    progress.Failed,
 					"missing":   progress.Missing,
+					// Pre-enrolled nodes do not count toward the ring's
+					// denominator (item 5). The count is public; the names are
+					// admin only, mirroring missing_nodes.
+					"not_enrolled": progress.NotEnrolled,
+					"not_enrolled_names": func() []string {
+						if !admin {
+							return []string{}
+						}
+						return progress.NotEnrolledNames
+					}(),
 				},
 				// Empty flags a ring that currently has NO active member (all nodes
 				// in maintenance/trash, or a rule that matches nothing). The tracking

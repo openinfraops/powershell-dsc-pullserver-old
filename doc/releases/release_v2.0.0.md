@@ -131,6 +131,26 @@ changing them will need a new major version:
 - Audited (`rollout.gate.approve` / `rollout.gate.unapprove`) and historized
   (`manual_open` / `approval_revoked` gate events).
 
+### Progressive rollout — rc3 (pre-enrolled nodes)
+
+- **Non-enrolled nodes no longer block a ring.** A pre-enrolled node (state
+  `waiting_for_registration`, the `TEMP-*` identity, or the legacy
+  `pending_enroll`) has never registered and never reports, so it no longer
+  counts in a ring's numerator or denominator. Previously such a node stayed in
+  `Missing` for ever, lowered the promotion ratio and could keep a downstream
+  ring closed (e.g. `blocked by "recette": 50% validated < 100%; awaiting:
+  <pre-enrolled node>`). The ring list and detail now show them as
+  **"N pre-enrolled (not counted)"** (`progress.not_enrolled`; the names are
+  admin-only via `not_enrolled_names`), and they never appear in `missing_nodes`
+  or in a blocking reason's `awaiting` list. A ring that holds only pre-enrolled
+  nodes reads as **empty** and follows `empty_dependency` (default `block`),
+  with the reason `no enrolled node (N pre-enrolled)` so it is not mistaken for
+  a rule typo. A node in `pending_reregistration` still counts (it was enrolled
+  before; blocking is the safe side). Pre-enrolled nodes are not pinned by a
+  version-scoped deployment window, so one that enrols during an open roll joins
+  the next version. Serving rules are unchanged: a pre-enrolled node still
+  receives nothing until it registers.
+
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,

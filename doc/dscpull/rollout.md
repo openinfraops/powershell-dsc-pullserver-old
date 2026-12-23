@@ -131,6 +131,8 @@ Set with `PUT /api/v1/rollout/groups/{id}/policy`.
 
 A node counts as **validated** when the checksum of the configuration it reports as applied equals the **current checksum of its own configuration**, and its latest report is a success. Nodes in the trash or in *maintenance* are excluded from the count (numerator and denominator), so a ring never waits for a node that is deliberately frozen or gone. A node that stops reporting is **not skipped**: it keeps the ring blocked and is listed by name in the gate's `missing_nodes`.
 
+**Who counts as a member.** Only **enrolled** nodes count in the numerator and the denominator. A node is enrolled when it is **not** pre-enrolled: a pre-enrolled node (state `waiting_for_registration`, the `TEMP-*` identity, or the legacy `pending_enroll`) has never registered and therefore never reports, so it must not lower the promotion ratio or keep a downstream ring closed. Pre-enrolled members are surfaced separately in the ring list and detail as **"N pre-enrolled (not counted)"** (`progress.not_enrolled` / `not_enrolled_names`, the names admin only) and are never part of `missing_nodes` or of a blocking reason's `awaiting` list. A node in `pending_reregistration` **was** enrolled before and still counts (blocking is the safe side). Pre-enrolled nodes are also not pinned by a version-scoped deployment window: one that enrols during an open roll joins the **next** version, like any node added mid-roll. Serving rules are unchanged — a pre-enrolled node still receives nothing until it registers; this only changes the progression maths.
+
 ### Deployment status vs. last report result (2.0.0-rc3)
 
 `agents.state` carries only the **last report result** (`Success` / `Failure` and the
@@ -183,7 +185,7 @@ Example: `prod` depends on `val`, `val` on `rec`, `rec` on `dev`.
 dev ──► rec ──► val ──► prod
 ```
 
-**Empty rings.** If `rec` or `val` has no active node at all, `prod` is closed by default (`empty_dependency = block`) with the reason `blocked by empty group "val": no active member`. This protects against a typo in a rule releasing the version unseen. Use `open` only if an empty ring is a normal situation.
+**Empty rings.** If `rec` or `val` has no active, **enrolled** node at all, `prod` is closed by default (`empty_dependency = block`) with the reason `blocked by empty group "val": no active member`. When the ring holds only pre-enrolled nodes, the reason instead reads `blocked by empty group "val": no enrolled node (N pre-enrolled)` so it is not mistaken for a rule typo (nothing is validated yet — that is the intended meaning of an empty dependency). This protects against a typo in a rule releasing the version unseen. Use `open` only if an empty ring is a normal situation.
 
 **Orphaned** nodes are served last: their ring opens only once every real gated ring is open.
 
@@ -318,7 +320,8 @@ Check the result on `/web/rings/rollout`: `dev` is open, `prod` is closed with a
 | New node enrolled but receives nothing | it is quarantined (no tag) | Add a tag, or force it into a ring with a reason. |
 | Node in a ring but receives nothing | gate closed, frozen, paused or `manual_wait` | Open `/web/rings/rollout`; read the gate's reason. |
 | Reason says `blocked by "X": N% validated … awaiting: …` | some nodes of X have not applied the version | Wait, put the missing node in maintenance, lower `promotion_percent`, or force the ring. |
-| Reason says `blocked by empty group "X"` | no active member in the upstream ring | Fix the rule, or set `empty_dependency` to `open`. |
+| Reason says `blocked by empty group "X"` | no active, enrolled member in the upstream ring | Fix the rule, or set `empty_dependency` to `open`. |
+| Reason says `no enrolled node (N pre-enrolled)` | the upstream ring holds only pre-enrolled nodes | This is the intended empty-ring meaning: register the nodes (or wait for them to register) and they join the next version; or set `empty_dependency` to `open`. |
 | Reason says `persisted decision is stale` or `different configuration version` | the monitor is not running or lags | Check that `group_deployment_enabled` is on and that the monitor task is scheduled; wait one interval after a publish. |
 | `403` on `ConfigurationContent` or `ModuleContent` | node quarantined or its ring is gated | Same as above; this is expected. |
 | A ring awaited the observation window and stays closed | the monitor has not yet observed it for `observation_minutes` | Wait one monitor interval; check the `observation_minutes` policy. |

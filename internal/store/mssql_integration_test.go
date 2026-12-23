@@ -919,6 +919,55 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 	}
 }
 
+// TestMSSQL_NonEnrolledExcludedFromProgress verifies the item-5 "enrolled"
+// predicate (LOWER(COALESCE(state,'')) NOT IN ('waiting_for_registration',
+// 'pending_enroll')) is valid on a real SQL Server and that a pre-enrolled member
+// is excluded from the ring denominator and surfaced via NotEnrolled instead.
+func TestMSSQL_NonEnrolledExcludedFromProgress(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	if _, err := db.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES ('ring-A', '', 1)`); err != nil {
+		t.Fatalf("seed deployment_group: %v", err)
+	}
+	var gid int64
+	if err := db.QueryRow(`SELECT id FROM deployment_groups WHERE name = 'ring-A'`).Scan(&gid); err != nil {
+		t.Fatalf("read group id: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, []byte("mof-content")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	for _, a := range []struct{ id, node, state string }{
+		{"a1", "NODE-A1", "Success"},
+		{"a2", "NODE-A2", "Success"},
+		{"p1", "PEN-P1", "waiting_for_registration"},
+	} {
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, effective_group_id) VALUES (?, ?, ?, ?)`, a.id, a.node, a.state, gid); err != nil {
+			t.Fatalf("seed agent %s: %v", a.id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, a.id); err != nil {
+			t.Fatalf("seed agent config %s: %v", a.id, err)
+		}
+	}
+
+	p, err := computeGroupProgressAggregated(db, gid)
+	if err != nil {
+		t.Fatalf("computeGroupProgressAggregated: %v", err)
+	}
+	if p.Total != 2 || p.NotEnrolled != 1 {
+		t.Fatalf("expected total=2 notEnrolled=1, got %+v", p)
+	}
+	for _, m := range p.Missing {
+		if m == "PEN-P1" {
+			t.Fatalf("pre-enrolled node must not be in Missing on MSSQL, got %v", p.Missing)
+		}
+	}
+}
+
 // TestMSSQL_QuarantineScan guards against scanning the agents.quarantined BIT
 // column into an int (which the go-mssqldb driver rejects: it returns BIT as a
 // Go bool). membershipCacheState is on the group-resolution hot path, so a
