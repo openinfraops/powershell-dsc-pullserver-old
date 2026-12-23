@@ -15,16 +15,16 @@ import (
 // honoured and the blob cannot be opened by a non-privileged user.
 
 var (
-	crypt32                  = syscall.NewLazyDLL("crypt32.dll")
-	procCryptProtectData     = crypt32.NewProc("CryptProtectData")
-	procCryptUnprotectData   = crypt32.NewProc("CryptUnprotectData")
-	kernel32                 = syscall.NewLazyDLL("kernel32.dll")
-	procLocalFree            = kernel32.NewProc("LocalFree")
+	crypt32                = syscall.NewLazyDLL("crypt32.dll")
+	procCryptProtectData   = crypt32.NewProc("CryptProtectData")
+	procCryptUnprotectData = crypt32.NewProc("CryptUnprotectData")
+	kernel32               = syscall.NewLazyDLL("kernel32.dll")
+	procLocalFree          = kernel32.NewProc("LocalFree")
 )
 
 const (
-	cryptProtectUIForbidden   = 0x1
-	cryptProtectLocalMachine  = 0x4
+	cryptProtectUIForbidden  = 0x1
+	cryptProtectLocalMachine = 0x4
 )
 
 // dataBlob is the WIN32 DATA_BLOB structure.

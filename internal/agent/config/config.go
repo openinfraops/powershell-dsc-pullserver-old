@@ -19,14 +19,14 @@ const DefaultPath = `C:\ProgramData\DscAgent\config.json`
 
 // Config is the on-disk agent configuration.
 type Config struct {
-	ServerURL            string `json:"server_url"`
-	LogLevel             string `json:"log_level"`
-	LogMaxMB             int    `json:"log_max_mb"`
-	LogFiles             int    `json:"log_files"`
-	MofRetention         int    `json:"mof_retention"`
-	EnrolmentTimeoutHours int   `json:"enrolment_timeout_hours"`
-	Proxy                Proxy  `json:"proxy"`
-	Policy               Policy `json:"policy"`
+	ServerURL             string `json:"server_url"`
+	LogLevel              string `json:"log_level"`
+	LogMaxMB              int    `json:"log_max_mb"`
+	LogFiles              int    `json:"log_files"`
+	MofRetention          int    `json:"mof_retention"`
+	EnrolmentTimeoutHours int    `json:"enrolment_timeout_hours"`
+	Proxy                 Proxy  `json:"proxy"`
+	Policy                Policy `json:"policy"`
 }
 
 // Proxy holds the outbound proxy configuration. An empty URL means no proxy;
@@ -39,14 +39,14 @@ type Proxy struct {
 
 // Policy holds the agent behaviour settings (defaults = LCM defaults).
 type Policy struct {
-	ConfigurationMode        string `json:"configuration_mode"`
-	RefreshIntervalMinutes   int    `json:"refresh_interval_minutes"`
-	ConsistencyIntervalMinutes int `json:"consistency_interval_minutes"`
-	RebootIfNeeded           bool   `json:"reboot_if_needed"`
-	ActionAfterReboot        string `json:"action_after_reboot"`
-	AllowModuleOverwrite     bool   `json:"allow_module_overwrite"`
-	MaxDownloadMB            int    `json:"max_download_mb"`
-	StatusRetentionDays      int    `json:"status_retention_days"`
+	ConfigurationMode          string `json:"configuration_mode"`
+	RefreshIntervalMinutes     int    `json:"refresh_interval_minutes"`
+	ConsistencyIntervalMinutes int    `json:"consistency_interval_minutes"`
+	RebootIfNeeded             bool   `json:"reboot_if_needed"`
+	ActionAfterReboot          string `json:"action_after_reboot"`
+	AllowModuleOverwrite       bool   `json:"allow_module_overwrite"`
+	MaxDownloadMB              int    `json:"max_download_mb"`
+	StatusRetentionDays        int    `json:"status_retention_days"`
 }
 
 // Default returns a Config populated with the LCM defaults. VERIFY(WP1): confirm
@@ -64,14 +64,14 @@ func Default() Config {
 			Bypass: []string{"<local>"},
 		},
 		Policy: Policy{
-			ConfigurationMode:        "ApplyAndMonitor",
-			RefreshIntervalMinutes:   30,
+			ConfigurationMode:          "ApplyAndMonitor",
+			RefreshIntervalMinutes:     30,
 			ConsistencyIntervalMinutes: 15,
-			RebootIfNeeded:           false,
-			ActionAfterReboot:        "ContinueConfiguration",
-			AllowModuleOverwrite:     false,
-			MaxDownloadMB:            500,
-			StatusRetentionDays:      10,
+			RebootIfNeeded:             false,
+			ActionAfterReboot:          "ContinueConfiguration",
+			AllowModuleOverwrite:       false,
+			MaxDownloadMB:              500,
+			StatusRetentionDays:        10,
 		},
 	}
 }

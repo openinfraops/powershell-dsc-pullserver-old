@@ -1,0 +1,217 @@
+// Package logx writes structured JSON log lines to a rotating file and, for
+// warnings/errors/lifecycle events, to the Windows Event Log. The registration
+// key, proxy credentials, MOF/module content and full request/response bodies
+// are never logged; untrusted strings are sanitised and capped.
+package logx
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Level is a log severity, ordered from least to most severe.
+type Level int
+
+// Severity levels.
+const (
+	LevelDebug Level = iota
+	LevelInfo
+	LevelWarn
+	LevelError
+)
+
+// ParseLevel converts a config level string to a Level (defaults to info).
+func ParseLevel(s string) Level {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return LevelDebug
+	case "warn", "warning":
+		return LevelWarn
+	case "error":
+		return LevelError
+	default:
+		return LevelInfo
+	}
+}
+
+func (l Level) String() string {
+	switch l {
+	case LevelDebug:
+		return "debug"
+	case LevelWarn:
+		return "warn"
+	case LevelError:
+		return "error"
+	default:
+		return "info"
+	}
+}
+
+// Fields carries extra structured fields for one log line. Keys that look
+// secret are redacted.
+type Fields map[string]any
+
+// EventSink receives warnings/errors and lifecycle events. The Windows impl
+// writes to the Application event log; tests use a fake.
+type EventSink interface {
+	Log(eventID uint32, level Level, message string)
+}
+
+// Logger writes JSON lines to a writer and optionally to an event sink.
+type Logger struct {
+	w     io.Writer
+	event EventSink
+	now   func() time.Time
+	min   Level
+	mu    sync.Mutex
+	runID string
+	jobID string
+}
+
+// New returns a Logger writing to w at the given minimum level.
+func New(w io.Writer, min Level, event EventSink) *Logger {
+	if min < LevelDebug || min > LevelError {
+		min = LevelInfo
+	}
+	return &Logger{w: w, event: event, now: time.Now, min: min}
+}
+
+// SetLevel updates the minimum level (re-read at each cycle).
+func (l *Logger) SetLevel(min Level) { l.min = min }
+
+// SetRunID sets the run_id carried on subsequent lines.
+func (l *Logger) SetRunID(id string) { l.runID = id }
+
+// SetJobID sets the job_id carried on subsequent lines.
+func (l *Logger) SetJobID(id string) { l.jobID = id }
+
+// Debug logs at debug level.
+func (l *Logger) Debug(component, msg string, fields Fields) {
+	l.Log(LevelDebug, component, msg, fields)
+}
+
+// Info logs at info level.
+func (l *Logger) Info(component, msg string, fields Fields) { l.Log(LevelInfo, component, msg, fields) }
+
+// Warn logs at warn level.
+func (l *Logger) Warn(component, msg string, fields Fields) { l.Log(LevelWarn, component, msg, fields) }
+
+// Error logs at error level.
+func (l *Logger) Error(component, msg string, fields Fields) {
+	l.Log(LevelError, component, msg, fields)
+}
+
+// Log writes one JSON line if level is at or above the minimum.
+func (l *Logger) Log(level Level, component, msg string, fields Fields) {
+	if level < l.min {
+		return
+	}
+	rec := map[string]any{
+		"time":      l.now().UTC().Format(time.RFC3339),
+		"level":     level.String(),
+		"component": component,
+		"message":   sanitize(msg),
+	}
+	if l.runID != "" {
+		rec["run_id"] = l.runID
+	}
+	if l.jobID != "" {
+		rec["job_id"] = l.jobID
+	}
+	for k, v := range fields {
+		rec[sanitize(k)] = redactValue(k, v)
+	}
+	data, err := json.Marshal(rec)
+	if err != nil {
+		return
+	}
+	line := append(data, '\n')
+
+	l.mu.Lock()
+	if l.w != nil {
+		_, _ = l.w.Write(line) // best effort; rotation must never kill the service
+	}
+	l.mu.Unlock()
+
+	if l.event != nil && level >= LevelWarn {
+		l.event.Log(eventID(component, msg), level, sanitize(msg))
+	}
+}
+
+// sensitiveKeys are field names whose value is a secret and must be redacted.
+var sensitiveKeys = map[string]bool{
+	"key": true, "secret": true, "token": true, "password": true,
+	"credential": true, "authorization": true, "proxy_password": true,
+	"proxy_credential": true, "pkey": true, "private_key": true,
+}
+
+// redactValue replaces secret-looking values with "***", and sanitises strings.
+func redactValue(key string, v any) any {
+	if sensitiveKeys[strings.ToLower(key)] {
+		return "***"
+	}
+	switch val := v.(type) {
+	case string:
+		return sanitize(val)
+	default:
+		return v
+	}
+}
+
+// sanitize strips control characters and caps the length (512) so a hostile
+// server, script output or file cannot forge a log line.
+func sanitize(s string) string {
+	if len(s) > 512 {
+		s = s[:512]
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		if r < 0x20 {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
+
+// eventID maps a component/message to a fixed Application event-log ID.
+func eventID(component, msg string) uint32 {
+	switch {
+	case strings.HasPrefix(msg, "service started"):
+		return 1000
+	case strings.HasPrefix(msg, "service stopped"):
+		return 1001
+	case strings.Contains(msg, "enrolment success"):
+		return 1100
+	case strings.Contains(msg, "enrolment"):
+		return 1101
+	case strings.Contains(msg, "applied"):
+		return 1200
+	case strings.Contains(msg, "apply failed"):
+		return 1201
+	case strings.Contains(msg, "drift"):
+		return 1202
+	case strings.Contains(msg, "reboot"):
+		return 1300
+	case strings.Contains(msg, "no longer"):
+		return 1400
+	default:
+		return 1500
+	}
+}
+
+// FormatError builds a structured error field for the log (code + message).
+func FormatError(code string, err error) Fields {
+	if err == nil {
+		return Fields{"error": map[string]any{"code": code}}
+	}
+	return Fields{"error": map[string]any{"code": code, "message": sanitize(err.Error())}}
+}
+
+// Stringf is a small helper totalling format+message for convenience.
+func Stringf(format string, args ...any) string { return fmt.Sprintf(format, args...) }

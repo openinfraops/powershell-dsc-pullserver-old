@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // fakeProtector is a reversible transformer used so CLI tests do not rely on the
@@ -32,9 +33,9 @@ func (fakeProtector) Unprotect(b []byte) ([]byte, error) {
 // fake env/file functions.
 type testApp struct {
 	*App
-	stdout *bytes.Buffer
-	stderr *bytes.Buffer
-	env    map[string]string
+	stdout  *bytes.Buffer
+	stderr  *bytes.Buffer
+	env     map[string]string
 	removed []string
 }
 
@@ -181,6 +182,31 @@ func TestEnrollCancel(t *testing.T) {
 	}
 	if _, err := os.Stat(blobPath); !os.IsNotExist(err) {
 		t.Fatalf("key blob still present after cancel")
+	}
+}
+
+func TestStatus(t *testing.T) {
+	ta := newTestApp(t, t.TempDir())
+	store := state.NewStore(statePath(ta.ConfigPath))
+	if err := store.Save(state.Default()); err != nil {
+		t.Fatalf("save state: %v", err)
+	}
+	if code := ta.Run([]string{"status"}); code != 0 {
+		t.Fatalf("status code = %d, stderr=%s", code, ta.stderr.String())
+	}
+	out := ta.stdout.String()
+	if !strings.Contains(out, "enrollment: pending") {
+		t.Fatalf("status output missing enrollment: %s", out)
+	}
+}
+
+func TestStatusMissingState(t *testing.T) {
+	ta := newTestApp(t, t.TempDir())
+	if code := ta.Run([]string{"status"}); code != 0 {
+		t.Fatalf("status with no state should succeed, code = %d", code)
+	}
+	if !strings.Contains(ta.stdout.String(), "enrollment: pending") {
+		t.Fatalf("status default output missing enrollment: %s", ta.stdout.String())
 	}
 }
 

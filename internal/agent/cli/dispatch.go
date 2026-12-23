@@ -22,6 +22,14 @@ func (a *App) Run(args []string) int {
 		return a.runConfig(rest)
 	case "enroll":
 		return a.runEnroll(rest)
+	case "status":
+		return a.runStatus(rest)
+	case "install":
+		return a.runInstall(rest)
+	case "uninstall":
+		return a.runUninstall(rest)
+	case "run":
+		return a.runServiceCommand(rest)
 	default:
 		a.usage()
 		return 2
@@ -35,6 +43,10 @@ func (a *App) usage() {
 		"version",
 		"config show|set <key> <value>|validate",
 		"enroll [--key-file <path>] [--cancel]",
+		"status",
+		"install [--purge]",
+		"uninstall [--purge]",
+		"run",
 	} {
 		fmt.Fprintln(a.Stderr, "  "+c)
 	}

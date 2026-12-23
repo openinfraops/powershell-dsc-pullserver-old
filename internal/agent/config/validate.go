@@ -8,8 +8,8 @@ import (
 
 // Valid configuration modes and actions. These mirror the LCM/DSC values.
 const (
-	ModeApplyOnly       = "ApplyOnly"
-	ModeApplyAndMonitor = "ApplyAndMonitor"
+	ModeApplyOnly           = "ApplyOnly"
+	ModeApplyAndMonitor     = "ApplyAndMonitor"
 	ModeApplyAndAutoCorrect = "ApplyAndAutoCorrect"
 
 	ActionContinue = "ContinueConfiguration"
@@ -31,8 +31,8 @@ var validLogLevels = map[string]bool{
 
 // validModes are the accepted configuration modes.
 var validModes = map[string]bool{
-	ModeApplyOnly:          true,
-	ModeApplyAndMonitor:    true,
+	ModeApplyOnly:           true,
+	ModeApplyAndMonitor:     true,
 	ModeApplyAndAutoCorrect: true,
 }
 
