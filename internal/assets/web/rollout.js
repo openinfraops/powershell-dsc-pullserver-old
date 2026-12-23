@@ -215,10 +215,13 @@
     // renderStatusBanner shows a global banner for the deployment state: paused
     // (global pause active) or a plain status when enabled/off. It is kept
     // separate from the per-ring gate badges so an operator sees the global
-    // state even when a ring is open.
+    // state even when a ring is open. When a ring is waiting for a manual
+    // promotion approval (item 6), the banner surfaces a count so the ring that
+    // needs an action is visible at a glance.
     function renderStatusBanner() {
         const banner = document.getElementById('rollout-status-banner');
         if (!banner) { return; }
+        const waitingApproval = (state.groups || []).filter(function (g) { return g.gate && g.gate.approval_pending; }).length;
         if (state.paused) {
             banner.style.display = '';
             banner.className = 'alert alert-warning mb-3';
@@ -226,7 +229,8 @@
         } else if (state.enabled) {
             banner.style.display = '';
             banner.className = 'alert alert-info mb-3';
-            banner.textContent = 'Deploy by group is ON. Rings are evaluated by the rollout monitor.';
+            banner.textContent = 'Deploy by group is ON. Rings are evaluated by the rollout monitor.' +
+                (waitingApproval > 0 ? (' ' + waitingApproval + ' ring(s) waiting for manual approval.') : '');
         } else {
             banner.style.display = '';
             banner.className = 'alert alert-secondary mb-3';
@@ -286,6 +290,12 @@
 
             const stateCell = document.createElement('td');
             stateCell.appendChild(stateBadge(gate.state));
+            if (gate.approval_pending) {
+                const waiting = document.createElement('span');
+                waiting.className = 'badge badge-primary ml-1';
+                waiting.textContent = 'Waiting for approval';
+                stateCell.appendChild(waiting);
+            }
             tr.appendChild(stateCell);
 
             tr.appendChild(cell((prog.validated || 0) + '/' + (prog.total || 0)));
@@ -357,8 +367,22 @@
         // "Forced" recap row: who forced the gate open (and why), or "no". The
         // version-scoped "deploying window" is intentionally not shown: it is an
         // internal denominator detail with limited operator value.
-        document.getElementById('rd-forced').textContent =
-            gate.forced_by ? (gate.forced_by + ' (' + (gate.forced_reason || '') + ')') : 'no';
+        const forcedEl = document.getElementById('rd-forced');
+        forcedEl.textContent = gate.forced_by ? (gate.forced_by + ' (' + (gate.forced_reason || '') + ')') : 'no';
+
+        // "Approval" recap row: a manual-promotion ring that is waiting for an
+        // administrator, or that has been approved (who, when) — distinct from a
+        // force.
+        const approvedEl = document.getElementById('rd-approved');
+        if (approvedEl) {
+            if (gate.approval_pending) {
+                approvedEl.textContent = 'Waiting for approval';
+            } else if (gate.approved_by) {
+                approvedEl.textContent = gate.approved_by + ' (' + (gate.approved_reason || '') + ')';
+            } else {
+                approvedEl.textContent = 'no';
+            }
+        }
     }
 
     function renderPolicyForm(g) {
@@ -456,6 +480,19 @@
         setupDepsSelect();
     }
 
+    // approvalButtonVisibility decides which manual-promotion buttons to show for
+    // a gate: "Approve promotion" only while the ring is waiting for approval
+    // (manual_wait); "Undo approval" only while the ring is open through an
+    // approval (approved, not forced). Pure so the front-end test can assert it
+    // without a full DOM, and shared with renderActions.
+    function approvalButtonVisibility(gate) {
+        const state = gate && gate.state;
+        const manualWait = state === 'manual_wait';
+        const open = state === 'open';
+        const approved = open && !!gate.approved_by && !gate.forced_by;
+        return { approve: manualWait, unapprove: approved };
+    }
+
     function renderActions(g) {
         const box = document.getElementById('rollout-actions');
         if (!isAdmin) {
@@ -471,6 +508,14 @@
         const frozen = state === 'frozen' || !!gate.frozen_manually;
         const open = state === 'open';
         const forcedOpen = state === 'forced_open';
+        const vis = approvalButtonVisibility(gate);
+        // Approve only applies when the ring is actually waiting for a manual
+        // promotion; once opened (through approval or force) there is nothing to
+        // approve.
+        document.getElementById('rollout-approve-btn').style.display = vis.approve ? '' : 'none';
+        // Undo approval shows only when the ring is open through an approval
+        // (approved_version for the current version), not a force.
+        document.getElementById('rollout-unapprove-btn').style.display = vis.unapprove ? '' : 'none';
         // Force open only has an effect when the gate is NOT already open/forced
         // open: there is nothing to override otherwise.
         document.getElementById('rollout-force-btn').style.display = (open || forcedOpen) ? 'none' : '';
@@ -569,6 +614,12 @@
         on('rollout-force-btn', function () {
             doAction('/api/v1/rollout/gates/' + state.selectedId + '/force', document.getElementById('rollout-action-reason').value, 'forced');
         });
+        on('rollout-approve-btn', function () {
+            doAction('/api/v1/rollout/gates/' + state.selectedId + '/approve', document.getElementById('rollout-action-reason').value, 'approved');
+        });
+        on('rollout-unapprove-btn', function () {
+            doAction('/api/v1/rollout/gates/' + state.selectedId + '/unapprove', document.getElementById('rollout-action-reason').value, 'unapproved');
+        });
         on('rollout-freeze-btn', function () {
             doAction('/api/v1/rollout/gates/' + state.selectedId + '/freeze', document.getElementById('rollout-action-reason').value, 'frozen');
         });
@@ -626,5 +677,6 @@
     if (window.__ENABLE_TEST_HOOKS__) {
         window.__test = window.__test || {};
         window.__test.groupDetailUrl = groupDetailUrl;
+        window.__test.approvalButtonVisibility = approvalButtonVisibility;
     }
 })();

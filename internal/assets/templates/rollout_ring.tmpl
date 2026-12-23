@@ -34,6 +34,10 @@
                     <span class="recap-label">Forced</span>
                     <span class="recap-value" id="rd-forced"></span>
                 </div>
+                <div class="recap-row">
+                    <span class="recap-label">Approval</span>
+                    <span class="recap-value" id="rd-approved"></span>
+                </div>
             </div>
 
             <!-- Raison de blocage (encadré rouge), seulement si bloqué -->
@@ -86,6 +90,8 @@
 
             <h6 class="section-title">Actions</h6>
             <div id="rollout-actions">
+                <button id="rollout-approve-btn" class="btn btn-primary btn-sm" type="button" style="display:none;">Approve promotion</button>
+                <button id="rollout-unapprove-btn" class="btn btn-outline-primary btn-sm" type="button" style="display:none;">Undo approval</button>
                 <button id="rollout-force-btn" class="btn btn-warning btn-sm" type="button">Force open</button>
                 <button id="rollout-freeze-btn" class="btn btn-danger btn-sm" type="button">Freeze</button>
                 <button id="rollout-unfreeze-btn" class="btn btn-success btn-sm" type="button">Unfreeze</button>

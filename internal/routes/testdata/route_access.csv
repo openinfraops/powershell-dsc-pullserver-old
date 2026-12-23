@@ -151,6 +151,8 @@ POST,/api/v1/properties,admin-in-handler
 POST,/api/v1/rollout/gates/{id}/force,admin
 POST,/api/v1/rollout/gates/{id}/freeze,admin
 POST,/api/v1/rollout/gates/{id}/unfreeze,admin
+POST,/api/v1/rollout/gates/{id}/approve,admin
+POST,/api/v1/rollout/gates/{id}/unapprove,admin
 POST,/api/v1/rollout/groups/{id}/dependencies,admin
 POST,/api/v1/saml/upload_sp_keycert,admin
 POST,/api/v1/scheduler/agent-purge/run,admin

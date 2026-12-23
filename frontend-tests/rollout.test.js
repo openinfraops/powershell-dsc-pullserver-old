@@ -66,3 +66,42 @@ test('encodes the resulting path (no scheme/traversal injection)', () => {
     assert.equal(detailUrl('10 20'), null); // whitespace makes it non-numeric
     assert.doesNotMatch(detailUrl(12) || '', /[^\/a-z0-9]/i);
 });
+
+// Item 6 — the manual-promotion "Approve promotion" / "Undo approval" buttons
+// are driven by approvalButtonVisibility, a pure function so the test can assert
+// the visibility rules (button only in manual_wait; undo only when open through
+// an approval, not a force) without a full DOM.
+function approvalVisibility(gate) {
+    const dom = createWindow();
+    const hook = loadScript(dom, 'rollout.js');
+    return hook.approvalButtonVisibility(gate);
+}
+
+test('approve button is shown only in manual_wait', () => {
+    // Objects returned from the jsdom realm have a different Object.prototype, so
+    // compare the individual booleans rather than deepStrictEqual.
+    const expect = (gate, approve, unapprove) => {
+        const v = approvalVisibility(gate);
+        assert.equal(v.approve, approve, gate.state + ' approve');
+        assert.equal(v.unapprove, unapprove, gate.state + ' unapprove');
+    };
+    expect({ state: 'manual_wait' }, true, false);
+    expect({ state: 'closed' }, false, false);
+    expect({ state: 'open' }, false, false);
+    expect({ state: 'forced_open' }, false, false);
+    expect({ state: 'frozen' }, false, false);
+});
+
+test('undo approval is shown only when open through an approval, not a force', () => {
+    const expect = (gate, approve, unapprove) => {
+        const v = approvalVisibility(gate);
+        assert.equal(v.approve, approve);
+        assert.equal(v.unapprove, unapprove);
+    };
+    // Open through an approval -> undo available.
+    expect({ state: 'open', approved_by: 'admin@x', approved_version: 'v' }, false, true);
+    // Open through a force (no approved_by, forced_by set) -> no undo (it is a force).
+    expect({ state: 'open', forced_by: 'admin@x' }, false, false);
+    // Not open -> no undo (even with a stale approved_by).
+    expect({ state: 'manual_wait', approved_by: 'admin@x' }, true, false);
+});

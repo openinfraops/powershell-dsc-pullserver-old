@@ -33,6 +33,11 @@
 ALTER TABLE agents ADD COLUMN config_apply_state TEXT NOT NULL DEFAULT 'unknown';
 ALTER TABLE agents ADD COLUMN config_apply_checked_at TIMESTAMP NULL;
 
+-- agents: served_at records when a node last downloaded its configuration
+-- (item 6), so the manual-promotion undo can tell whether a node was served the
+-- current version after the approval.
+ALTER TABLE agents ADD COLUMN served_at TIMESTAMP NULL;
+
 -- configuration_model: item 8 stores the SHA-256 of each MOF at publication so
 -- the gate reads (currentChecksumForConfig) and the GetDscAction comparison stop
 -- re-reading and re-hashing the blob on every evaluation / node poll. Nullable,
@@ -40,3 +45,14 @@ ALTER TABLE agents ADD COLUMN config_apply_checked_at TIMESTAMP NULL;
 -- in Go right after Migrate (see BackfillMofSHA256); a NULL/empty value is
 -- lazily repaired on first read by currentChecksumForConfig.
 ALTER TABLE configuration_model ADD COLUMN mof_sha256 TEXT NULL;
+
+-- group_gate: item 6 manual promotion approval. A manual-mode ring that has met
+-- its dependencies and observation window stays 'manual_wait' until an
+-- administrator approves it; the approval is version-scoped (a newer version
+-- resets it) and recorded here, distinct from the emergency forced_* columns
+-- (force bypasses unmet dependencies; approval only releases a ready ring).
+-- 'approval_pending' is derived (state == 'manual_wait'), not stored.
+ALTER TABLE group_gate ADD COLUMN approved_version TEXT NULL;
+ALTER TABLE group_gate ADD COLUMN approved_by TEXT NULL;
+ALTER TABLE group_gate ADD COLUMN approved_at TIMESTAMP NULL;
+ALTER TABLE group_gate ADD COLUMN approved_reason TEXT NULL;

@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -53,10 +54,14 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 			missingNodes := gate.MissingNodes
 			forcedBy := gate.ForcedBy
 			forcedReason := gate.ForcedReason
+			approvedBy := gate.ApprovedBy
+			approvedReason := gate.ApprovedReason
 			if !admin {
 				missingNodes = ""
 				forcedBy = ""
 				forcedReason = ""
+				approvedBy = ""
+				approvedReason = ""
 			}
 			policy, _ := s.GetRolloutPolicy(g.ID)
 			progress, _ := s.ComputeGroupProgress(g.ID)
@@ -92,6 +97,14 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					// Version-scoped deployment window (Partie B.1): the version whose
 					// member set is currently pinned. Empty = no open window.
 					"deploying_version": gate.DeployingVersion,
+					// Item 6 — manual promotion approval. approval_pending is derived
+					// (the ring is waiting for an administrator to release it); the
+					// approved_by/approved_reason are administrator-only (R8).
+					"approved_version": gate.ApprovedVersion,
+					"approved_by":      approvedBy,
+					"approved_at":      gate.ApprovedAt,
+					"approved_reason":  approvedReason,
+					"approval_pending": gate.State == store.GateStateManualWait,
 				},
 				"progress": map[string]interface{}{
 					"total":     progress.Total,
@@ -222,6 +235,87 @@ func RolloutGateForceHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, map[string]interface{}{"status": "forced_open"})
+	}
+}
+
+// RolloutGateApproveHandler releases a manual-promotion ring (promotion_mode =
+// manual) for the current version. It is the planned, auditable analogue of the
+// emergency Force open: unlike a force it only succeeds when a fresh evaluation
+// returns manual_wait (dependencies satisfied, observation window elapsed, not
+// frozen/paused). Anything else is answered 409 with the caller redirected to
+// the Force path.
+//
+//	POST /api/v1/rollout/gates/{id}/approve (admin only), body {"reason":"..."}
+func RolloutGateApproveHandler(s *store.RolloutStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		database := s.DB()
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		id, ok := parseID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid payload", http.StatusBadRequest)
+			return
+		}
+		if err := s.ApproveGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
+			if errors.Is(err, store.ErrGateNotManualWait) {
+				conflictError(w, r, "rollout: approve gate", err)
+				return
+			}
+			badRequestError(w, r, "rollout: approve gate", err)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"status": "approved"})
+	}
+}
+
+// RolloutGateUnapproveHandler recalls a manual promotion approval for the current
+// version. It is refused (409) when the approval is no longer active for the
+// current version, or when at least one node of the ring has already been served
+// that version since the approval (the release cannot be recalled — use Freeze to
+// stop further nodes; the number of affected nodes is returned).
+//
+//	POST /api/v1/rollout/gates/{id}/unapprove (admin only), body {"reason":"..."}
+func RolloutGateUnapproveHandler(s *store.RolloutStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		database := s.DB()
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		id, ok := parseID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid payload", http.StatusBadRequest)
+			return
+		}
+		if err := s.UndoApprovalGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
+			if errors.Is(err, store.ErrGateNoActiveApproval) {
+				conflictError(w, r, "rollout: unapprove gate", err)
+				return
+			}
+			var servedErr *store.ApprovalServedError
+			if errors.As(err, &servedErr) {
+				conflictError(w, r, "rollout: unapprove gate",
+					fmt.Errorf("cannot recall the version: %d node(s) already served it since approval (use Freeze to stop further nodes)", servedErr.Count))
+				return
+			}
+			badRequestError(w, r, "rollout: unapprove gate", err)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"status": "unapproved"})
 	}
 }
 

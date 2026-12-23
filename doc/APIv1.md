@@ -351,6 +351,10 @@ are readable by **any authenticated user**; every mutating endpoint is
 - Readable by any authenticated user. Returns the master-switch state and, per
   ring, the gate state, the rollout policy and the applied/validated/total
   progress.
+- Each ring's `gate` object also carries the item-6 approval fields:
+  `approved_version`, `approved_by`, `approved_at`, `approved_reason` and a
+  derived `approval_pending` (true when the gate is in `manual_wait`).
+  `approved_by`/`approved_reason` are omitted for a non-admin caller.
 
 ### GET `/api/v1/rollout/gates/{id}/events`
 - Readable by any authenticated user. Returns the gate event history for a ring,
@@ -377,6 +381,25 @@ are readable by **any authenticated user**; every mutating endpoint is
 - **Admin only.** Clears a manual freeze, returning the gate to automatic
   evaluation. Mandatory non-empty `reason`.
 - Body: `{ "reason": string }`.
+
+### POST `/api/v1/rollout/gates/{id}/approve`
+- **Admin only.** Releases a `manual` ring that is waiting for approval. The
+  ring must evaluate to `manual_wait` (dependencies satisfied, observation
+  window elapsed, not frozen/paused, gate enabled), otherwise it answers **409**.
+- Body: `{ "reason": string }` (mandatory, non-empty).
+- Version-scoped: the approval applies only to the current configuration version;
+  a newer version resets it and the gate returns to `manual_wait`.
+- Audited (`rollout.gate.approve`) and historized (`manual_open` event).
+
+### POST `/api/v1/rollout/gates/{id}/unapprove`
+- **Admin only.** Recalls a manual promotion approval, returning the ring to
+  `manual_wait`.
+- Body: `{ "reason": string }` (mandatory, non-empty).
+- Answers **409** if there is no active approval for the current version, or if
+  at least one node of the ring has already been served the current version since
+  the approval (the body names the affected node count) — the version is no
+  longer recallable; use **Freeze** instead.
+- Audited (`rollout.gate.unapprove`) and historized (`approval_revoked` event).
 
 ### PUT `/api/v1/rollout/groups/{id}/policy`
 - **Admin only.** Updates a ring's gate policy.

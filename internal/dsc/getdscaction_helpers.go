@@ -176,7 +176,7 @@ func processClientStatus(w http.ResponseWriter, database *sql.DB, agentId string
 				logs.Debugf("[GETDSCACTION-NODE] Updating last_usage for configName='%s', err=%v", logs.SanitizeLogMessage(configName), err)
 				// Progressive rollout: record the configuration version we served
 				// to this node (the optimistic "in flight" value).
-				_ = store.SetAgentServedConfig(database, agentId, configName, hash)
+				_ = store.SetAgentServedConfig(database, config.Current.Database.Driver, agentId, configName, hash)
 				if hash != "" && strings.EqualFold(hash, cs.Checksum) {
 					status = "OK"
 					if err != nil {

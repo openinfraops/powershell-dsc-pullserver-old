@@ -2,7 +2,9 @@ package api
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
@@ -244,3 +246,246 @@ func TestRolloutDependencyAddHandler_RejectsCycle(t *testing.T) {
 func itoa64(v int64) string {
 	return strconv.FormatInt(v, 10)
 }
+
+// ---------------------------------------------------------------------------
+// Item 6 — manual promotion approval API.
+// ---------------------------------------------------------------------------
+
+// seedManualApprovalRing builds an enabled, manual-mode ring on gid with one
+// applied+Success member (so it reaches manual_wait, not auto-frozen or empty).
+func seedManualApprovalRing(t *testing.T, db *sql.DB, gid int64) string {
+	t.Helper()
+	testutil.MustExec(t, db, `UPDATE dsc_settings SET group_deployment_enabled = 1 WHERE id = 1`)
+	mof := []byte("mof-content")
+	sum := sha256.Sum256(mof)
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	testutil.MustExec(t, db, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, mof)
+	testutil.MustExec(t, db, `INSERT INTO agents (agent_id, node_name, state, applied_config_checksum, effective_group_id) VALUES ('a1', 'NODE-A1', 'Success', ?, ?)`, ck, gid)
+	testutil.MustExec(t, db, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a1', 'cfg')`)
+	if err := store.SaveRolloutPolicy(db, "sqlite", store.RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "manual", PromotionPercent: 100, FailureTolerancePct: 10}); err != nil {
+		t.Fatalf("SaveRolloutPolicy: %v", err)
+	}
+	return ck
+}
+
+// TestRolloutGateApproveHandler_ManualWaitOpens verifies the approve endpoint
+// releases a manual_wait ring (200, gate open, approval recorded, manual_open
+// event + audit entry) and that a non-admin is refused.
+func TestRolloutGateApproveHandler_ManualWaitOpens(t *testing.T) {
+	database, adminToken, userToken := setupRolloutAPIDB(t)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	seedManualApprovalRing(t, database, gid)
+
+	// Non-admin -> 403.
+	w := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/approve", userToken, `{"reason":"go"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateApproveHandler(store.NewRolloutStore(database, ""))(w, req)
+	}
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user, got %d", w.Code)
+	}
+
+	// Admin -> 200.
+	w2 := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/approve", adminToken, `{"reason":"go"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateApproveHandler(store.NewRolloutStore(database, ""))(w2, req)
+	}
+	if w2.Code != http.StatusOK {
+		t.Fatalf("expected 200 approve, got %d (body=%s)", w2.Code, w2.Body.String())
+	}
+	gate, _ := store.GetGroupGate(database, gid)
+	if gate.State != store.GateStateOpen || gate.ApprovedVersion == "" {
+		t.Fatalf("gate after approve: state=%s approved_version=%q", gate.State, gate.ApprovedVersion)
+	}
+	// manual_open event.
+	events, _ := store.ListGroupGateEvents(database, gid, 10)
+	if len(events) == 0 || events[0].Action != store.GateEventManualOpen {
+		t.Fatalf("expected a manual_open event, got %+v", events)
+	}
+	// Audit entry written.
+	if !auditHasAction(t, database, "rollout.gate.approve") {
+		t.Fatalf("expected a rollout.gate.approve audit entry")
+	}
+}
+
+// TestRolloutGateApproveHandler_Precondition409 verifies approve answers 409 when
+// the ring is not waiting for manual approval (automatic mode, or a dependency
+// unmet), and stays open/closed accordingly.
+func TestRolloutGateApproveHandler_Precondition409(t *testing.T) {
+	database, adminToken, _ := setupRolloutAPIDB(t)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	// automatic mode -> evaluation returns open, not manual_wait.
+	testutil.MustExec(t, database, `UPDATE dsc_settings SET group_deployment_enabled = 1 WHERE id = 1`)
+	seedManualApprovalRing(t, database, gid)
+	if err := store.SaveRolloutPolicy(database, "sqlite", store.RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100, FailureTolerancePct: 10}); err != nil {
+		t.Fatalf("policy: %v", err)
+	}
+	w := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/approve", adminToken, `{"reason":"go"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateApproveHandler(store.NewRolloutStore(database, ""))(w, req)
+	}
+	if w.Code != http.StatusConflict {
+		t.Fatalf("expected 409 for automatic mode, got %d (body=%s)", w.Code, w.Body.String())
+	}
+}
+
+// TestRolloutGateUnapproveHandler verifies undo: 200 before any node is served
+// (ring returns to manual_wait, audit written), 409 when there's no active
+// approval, and 409 with a count once a node has been served the version.
+func TestRolloutGateUnapproveHandler(t *testing.T) {
+	database, adminToken, userToken := setupRolloutAPIDB(t)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	ck := seedManualApprovalRing(t, database, gid)
+
+	// Non-admin -> 403.
+	w403 := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/unapprove", userToken, `{"reason":"undo"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateUnapproveHandler(store.NewRolloutStore(database, ""))(w403, req)
+	}
+	if w403.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 for user, got %d", w403.Code)
+	}
+
+	// Undo with no active approval -> 409.
+	w409a := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/unapprove", adminToken, `{"reason":"undo"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateUnapproveHandler(store.NewRolloutStore(database, ""))(w409a, req)
+	}
+	if w409a.Code != http.StatusConflict {
+		t.Fatalf("expected 409 with no active approval, got %d (body=%s)", w409a.Code, w409a.Body.String())
+	}
+
+	// Approve, then undo before any node is served -> 200, ring back to manual_wait.
+	if err := store.ApproveGroupGate(database, "sqlite", gid, "admin@example.com", "go"); err != nil {
+		t.Fatalf("ApproveGroupGate: %v", err)
+	}
+	wOK := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/unapprove", adminToken, `{"reason":"undo"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateUnapproveHandler(store.NewRolloutStore(database, ""))(wOK, req)
+	}
+	if wOK.Code != http.StatusOK {
+		t.Fatalf("expected 200 undo, got %d (body=%s)", wOK.Code, wOK.Body.String())
+	}
+	gate, _ := store.GetGroupGate(database, gid)
+	if gate.State != store.GateStateManualWait {
+		t.Fatalf("gate after undo = %q, want manual_wait", gate.State)
+	}
+	if !auditHasAction(t, database, "rollout.gate.unapprove") {
+		t.Fatalf("expected a rollout.gate.unapprove audit entry")
+	}
+
+	// Approve again, serve a node, then undo -> 409 with the count.
+	if err := store.ApproveGroupGate(database, "sqlite", gid, "admin@example.com", "go"); err != nil {
+		t.Fatalf("ApproveGroupGate (2nd): %v", err)
+	}
+	gate, _ = store.GetGroupGate(database, gid)
+	testutil.MustExec(t, database, `UPDATE agents SET served_config_name = 'cfg', served_config_checksum = ?, served_at = ? WHERE agent_id = 'a1'`, ck, gate.ApprovedAt)
+	w409b := httptest.NewRecorder()
+	{
+		req := rolloutReq(t, http.MethodPost, "/api/v1/rollout/gates/"+itoa64(gid)+"/unapprove", adminToken, `{"reason":"undo"}`)
+		req.SetPathValue("id", itoa64(gid))
+		RolloutGateUnapproveHandler(store.NewRolloutStore(database, ""))(w409b, req)
+	}
+	if w409b.Code != http.StatusConflict {
+		t.Fatalf("expected 409 once a node was served, got %d (body=%s)", w409b.Code, w409b.Body.String())
+	}
+	if !strings.Contains(w409b.Body.String(), "1 node") {
+		t.Fatalf("expected the 409 body to name the affected node count, got %q", w409b.Body.String())
+	}
+}
+
+// TestRolloutOverview_ApproveJSONFields verifies the overview exposes the item-6
+// approved_* fields and approval_pending (admin sees approved_by; a non-admin
+// has it blanked per R8).
+func TestRolloutOverview_ApproveJSONFields(t *testing.T) {
+	database, adminToken, userToken := setupRolloutAPIDB(t)
+	gid, err := store.CreateGroup(database, "ring-1", "", 1)
+	if err != nil {
+		t.Fatalf("create group: %v", err)
+	}
+	seedManualApprovalRing(t, database, gid)
+	// The overview reflects the PERSISTED gate state, which the monitor computes
+	// and writes; run it once so the manual ring is persisted as manual_wait.
+	if _, err := store.RunRolloutMonitor(database, "sqlite"); err != nil {
+		t.Fatalf("RunRolloutMonitor: %v", err)
+	}
+	// Manual ring evaluates to manual_wait -> approval_pending true.
+	w := func(tok string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		RolloutOverviewHandler(store.NewRolloutStore(database, ""))(rec, rolloutReq(t, http.MethodGet, "/api/v1/rollout", tok, ""))
+		return rec
+	}
+	type gateJSON struct {
+		State           string `json:"state"`
+		ApprovedVersion string `json:"approved_version"`
+		ApprovedBy      string `json:"approved_by"`
+		ApprovalPending bool   `json:"approval_pending"`
+	}
+	var resp struct {
+		Groups []struct {
+			ID   int64     `json:"id"`
+			Gate gateJSON  `json:"gate"`
+		} `json:"groups"`
+	}
+	if err := json.Unmarshal(w(userToken).Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal (user): %v", err)
+	}
+	var g gateJSON
+	for _, gr := range resp.Groups {
+		if gr.ID == gid {
+			g = gr.Gate
+			break
+		}
+	}
+	if !g.ApprovalPending {
+		t.Fatalf("expected approval_pending=true for a manual_wait ring, got %+v", g)
+	}
+	if g.ApprovedBy != "" {
+		t.Fatalf("non-admin must not see approved_by, got %q", g.ApprovedBy)
+	}
+	if err := json.Unmarshal(w(adminToken).Body.Bytes(), &resp); err != nil {
+		t.Fatalf("unmarshal (admin): %v", err)
+	}
+	for _, gr := range resp.Groups {
+		if gr.ID == gid {
+			g = gr.Gate
+			break
+		}
+	}
+	if !g.ApprovalPending {
+		t.Fatalf("expected approval_pending=true for admin, got %+v", g)
+	}
+}
+
+// auditHasAction reports whether any audit entry has the given action.
+func auditHasAction(t *testing.T, db *sql.DB, action string) bool {
+	t.Helper()
+	var n int
+	row := db.QueryRow(`SELECT COUNT(*) FROM audit WHERE action = ?`, action)
+	if err := row.Scan(&n); err != nil {
+		t.Fatalf("audit query: %v", err)
+	}
+	return n > 0
+}
+

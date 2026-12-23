@@ -107,6 +107,30 @@ changing them will need a new major version:
   `GET /api/v1/groups/overlaps` surfaces rings whose winner is upstream of
   another matched ring.
 
+### Manual promotion approval (item 6)
+
+- A ring set to `promotion_mode = "manual"` stays in `manual_wait` once its
+  dependencies and observation window are satisfied — ready but not released —
+  until an administrator **approves** it for that configuration version.
+- New admin endpoints: `POST /api/v1/rollout/gates/{id}/approve` and
+  `.../unapprove` (mandatory `reason`, **409** on a bad precondition).
+- The approval is recorded on the gate (`approved_version`, `approved_by`,
+  `approved_at`, `approved_reason`) and is **version-scoped**: a newer
+  configuration resets it, so an approval never carries over to a different
+  version.
+- `unapprove` is refused (**409**, naming the affected node count) as soon as any
+  node of the ring has been served the current version since the approval
+  (`agents.served_at`) — the release is no longer recallable (use **Freeze**).
+- Distinct from an emergency **force**: an approval only releases a ring that is
+  already ready and never touches the `forced_*` columns. A frozen ring wins over
+  an approval.
+- Front end: the rings overview shows a "Waiting for approval" badge and counts
+  rings that need an action; the ring detail shows "Approve promotion" only in
+  `manual_wait` and "Undo approval" only while the ring is open through an
+  approval (not a force).
+- Audited (`rollout.gate.approve` / `rollout.gate.unapprove`) and historized
+  (`manual_open` / `approval_revoked` gate events).
+
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,

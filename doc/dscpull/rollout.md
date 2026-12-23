@@ -199,6 +199,44 @@ dev ──► rec ──► val ──► prod
 
 **Precedence at pull time:** force-open and manual freeze win over the global pause; the pause wins over the computed gate state.
 
+### Manual promotion approval (2.0.0-rc3)
+
+A ring whose `promotion_mode` is `manual` stays in `manual_wait` once its
+dependencies and observation window are satisfied: it is **ready but not
+released**. Releasing it requires an administrator to **approve** the promotion
+for that specific configuration version.
+
+| Control | Scope | How | Effect | Audit action |
+| --- | --- | --- | --- | --- |
+| **Approve promotion** | one ring, **current version only** | `POST /api/v1/rollout/gates/{id}/approve` (`{"reason":"..."}` required) | releases the ring; nodes are served the current version until it changes | `rollout.gate.approve` |
+| **Undo approval** | one ring, **current version only** | `POST /api/v1/rollout/gates/{id}/unapprove` (`{"reason":"..."}` required) | returns the ring to `manual_wait`; **refused** if a node has already been served this version | `rollout.gate.unapprove` |
+
+Both are **admin-only** and require a justification. The approval is recorded on
+the gate (`approved_version`, `approved_by`, `approved_at`, `approved_reason`)
+and is **version-scoped**: if a newer configuration is published while the ring
+is approved, the stored approval no longer matches the current version and the
+gate returns to `manual_wait` (you must approve the new version too). This is by
+design: an approval never silently carries over to a newer version.
+
+**Preconditions and precedence (2.0.0-rc3):**
+
+- `approve` succeeds only if a **fresh** evaluation still returns `manual_wait`.
+  If the ring is `automatic`, has unmet dependencies, is still in its observation
+  window, or is **frozen** / **paused**, it answers **409**. A frozen ring wins
+  over an approval.
+- `unapprove` succeeds only while the approval is active **for the current
+  version** and **no node of the ring has been served that version** since the
+  approval (`agents.served_at`). Otherwise it answers **409** with the affected
+  node count — the version is no longer recallable; use **Freeze** to stop the
+  remaining nodes.
+- An approval is distinct from an emergency **force**: it only releases a ring
+  that is already ready, and it never touches the `forced_*` columns.
+
+**Front end:** on the rings overview, a `manual_wait` ring shows a "Waiting for
+approval" badge and the banner counts rings that need an action. On the ring
+detail the "Approve promotion" button is shown only in `manual_wait`, and
+"Undo approval" only while the ring is open through an approval (not a force).
+
 ## 7. How the decision reaches the node
 
 1. A background task, the **rollout monitor**, evaluates every gated ring and writes the decision to the database. It runs every `rollout_monitor_interval_mins` (default 1) and **only while `group_deployment_enabled` is on**.
@@ -255,7 +293,7 @@ Per-ring policy (`gate_enabled`, `promotion_*`, `failure_tolerance_percent`, `em
 
 ## 10. Audit, alerts, metrics
 
-- **Audit actions:** `group.create`, `group.update`, `group.delete`, `group.rule.create|update|delete`, `group.force.set|clear`, `group.move`, `group.node.moved`, `group.sync`, `rollout.policy.update`, `rollout.dependency.add|remove`, `rollout.gate.force`, `rollout.gate.manual_freeze`, `rollout.gate.auto_frozen`, `rollout.gate.blocked`, `rollout.pause`, `rollout.resume`, `agent.maintenance.enter|exit`.
+- **Audit actions:** `group.create`, `group.update`, `group.delete`, `group.rule.create|update|delete`, `group.force.set|clear`, `group.move`, `group.node.moved`, `group.sync`, `rollout.policy.update`, `rollout.dependency.add|remove`, `rollout.gate.force`, `rollout.gate.manual_freeze`, `rollout.gate.auto_frozen`, `rollout.gate.blocked`, `rollout.gate.approve`, `rollout.gate.unapprove`, `rollout.pause`, `rollout.resume`, `agent.maintenance.enter|exit`.
 - **Alerts (notification tray):** one alert on the transition of a ring into *blocked* (`rollout.gate.blocked`, medium), an auto-freeze (`rollout.gate.auto_frozen`, high) and a force (`rollout.gate.force`, medium). They are raised on the transition, not on every pull or monitor tick.
 - **Metrics (`/metrics`):** `dsc_rollout_enabled`, `dsc_rollout_gates` (by state), `dsc_rollout_nodes_total`, `dsc_rollout_nodes_validated`.
 

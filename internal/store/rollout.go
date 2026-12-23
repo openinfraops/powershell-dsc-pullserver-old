@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -38,7 +39,36 @@ const (
 	GateEventFreeze     = "freeze"
 	GateEventAutoFrozen = "auto_frozen"
 	GateEventManualOpen = "manual_open"
+	// GateEventApprovalRevoked records an administrator undoing a manual
+	// promotion approval (item 6), so the history shows a recall distinctly from
+	// a freeze or a force.
+	GateEventApprovalRevoked = "approval_revoked"
 )
+
+// Sentinels returned by the manual-promotion approve/undo paths so the API maps
+// a precondition failure to 409 (and not a 500). A ring is only approvable when
+// a fresh evaluation returns manual_wait (item 6).
+var (
+	// ErrGateNotManualWait is returned by ApproveGroupGate when the ring is not
+	// currently waiting for a manual approval (dependencies unmet, frozen,
+	// paused, gated off, or already opened/approved).
+	ErrGateNotManualWait = errors.New("gate is not waiting for manual approval")
+	// ErrGateNoActiveApproval is returned by UndoApprovalGroupGate when there is
+	// no approval for the ring's current version to undo.
+	ErrGateNoActiveApproval = errors.New("no active approval to undo")
+)
+
+// ApprovalServedError is returned by UndoApprovalGroupGate when at least one node
+// of the ring has already been served the current version since the approval, so
+// the release cannot be recalled. The count lets the API tell the operator how
+// many nodes are affected.
+type ApprovalServedError struct {
+	Count int
+}
+
+func (e *ApprovalServedError) Error() string {
+	return fmt.Sprintf("%d node(s) already served this version since approval", e.Count)
+}
 
 // EmptyDependency policy values (group_rollout_policy.empty_dependency).
 const (
@@ -94,7 +124,16 @@ type GroupGate struct {
 	// DeployingVersion is the version of the deployment window currently pinned
 	// (Partie B.1). Empty = no open window (live membership is used).
 	DeployingVersion string
-	UpdatedAt        string
+	// Approved* record a manual promotion approval (item 6). An approval is
+	// version-scoped: it applies only while ApprovedVersion equals the ring's
+	// current version, and it is distinct from the emergency forced_* columns
+	// (force bypasses unmet dependencies; approval only releases a ring that is
+	// already waiting for manual approval). Empty ApprovedVersion = no approval.
+	ApprovedVersion string
+	ApprovedBy      string
+	ApprovedAt      string
+	ApprovedReason  string
+	UpdatedAt       string
 }
 
 // GateEvent is one entry of the append-only gate history (group_gate_events).
@@ -656,12 +695,26 @@ ON CONFLICT(group_id) DO UPDATE SET gate_enabled = excluded.gate_enabled, promot
 
 // GetGroupGate reads the materialized gate state, or a default open gate when
 // no row exists yet.
+// gateTimeExpr returns the SELECT projection for a timestamp column so it reads
+// back as either "" (NULL) or a uniform "2006-01-02 15:04:05" string. A plain
+// COALESCE(col, '') on a SQL Server DATETIME2 column converts the '' to
+// 1900-01-01 (and scanning a time.Time into a string was non-deterministic), so
+// only the MSSQL variant needs an explicit NVARCHAR projection.
+func gateTimeExpr(driver, col string) string {
+	if IsMSSQL(driver) {
+		return "COALESCE(CONVERT(NVARCHAR(19), " + col + ", 120), '')"
+	}
+	return "COALESCE(" + col + ", '')"
+}
+
 func GetGroupGate(database *sql.DB, groupID int64) (GroupGate, error) {
+	driver := currentDriver()
 	var g GroupGate
-	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE([percent], 100), COALESCE(applied_members, 0), COALESCE(validated_members, 0), COALESCE(total_members, 0), blocking_group_id, COALESCE(blocking_reason, ''), COALESCE(missing_nodes, ''), COALESCE(forced_version, ''), COALESCE(forced_by, ''), COALESCE(forced_reason, ''), COALESCE(forced_at, ''), COALESCE(frozen_manually, 0), COALESCE(deploying_version, ''), COALESCE(updated_at, '')
+	tm := func(col string) string { return gateTimeExpr(driver, col) }
+	err := database.QueryRow(`SELECT group_id, state, COALESCE(version, ''), COALESCE(config_revision, 0), COALESCE([percent], 100), COALESCE(applied_members, 0), COALESCE(validated_members, 0), COALESCE(total_members, 0), blocking_group_id, COALESCE(blocking_reason, ''), COALESCE(missing_nodes, ''), COALESCE(forced_version, ''), COALESCE(forced_by, ''), COALESCE(forced_reason, ''), `+tm("forced_at")+`, COALESCE(frozen_manually, 0), COALESCE(deploying_version, ''), COALESCE(approved_version, ''), COALESCE(approved_by, ''), `+tm("approved_at")+`, COALESCE(approved_reason, ''), `+tm("updated_at")+`
 		FROM group_gate WHERE group_id = ?`, groupID).Scan(
 		&g.GroupID, &g.State, &g.Version, &g.ConfigRevision, &g.Percent, &g.AppliedMembers, &g.ValidatedMembers, &g.TotalMembers,
-		&g.BlockingGroupID, &g.BlockingReason, &g.MissingNodes, &g.ForcedVersion, &g.ForcedBy, &g.ForcedReason, &g.ForcedAt, &g.FrozenManually, &g.DeployingVersion, &g.UpdatedAt)
+		&g.BlockingGroupID, &g.BlockingReason, &g.MissingNodes, &g.ForcedVersion, &g.ForcedBy, &g.ForcedReason, &g.ForcedAt, &g.FrozenManually, &g.DeployingVersion, &g.ApprovedVersion, &g.ApprovedBy, &g.ApprovedAt, &g.ApprovedReason, &g.UpdatedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
 			return GroupGate{GroupID: groupID, State: GateStateOpen, Percent: 100}, nil
@@ -696,30 +749,35 @@ func setGroupGateState(database *sql.DB, driver string, g GroupGate) error {
 		// COALESCE(forced_at, ''), so it is converted to a time.Time (or NULL)
 		// before binding into the forced_at DATETIME column (error 242 otherwise).
 		forcedAt := mssqlNullableTime(g.ForcedAt)
+		approvedAt := mssqlNullableTime(g.ApprovedAt)
 		_, err := database.Exec(`MERGE group_gate AS t
 USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
-WHEN MATCHED THEN UPDATE SET state = ?, version = ?, config_revision = ?, [percent] = ?, applied_members = ?, validated_members = ?, total_members = ?, blocking_group_id = ?, blocking_reason = ?, missing_nodes = ?, forced_version = ?, forced_by = ?, forced_reason = ?, forced_at = ?, frozen_manually = ?, deploying_version = ?, updated_at = ?
-WHEN NOT MATCHED THEN INSERT (group_id, state, version, config_revision, [percent], applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+WHEN MATCHED THEN UPDATE SET state = ?, version = ?, config_revision = ?, [percent] = ?, applied_members = ?, validated_members = ?, total_members = ?, blocking_group_id = ?, blocking_reason = ?, missing_nodes = ?, forced_version = ?, forced_by = ?, forced_reason = ?, forced_at = ?, frozen_manually = ?, deploying_version = ?, approved_version = ?, approved_by = ?, approved_at = ?, approved_reason = ?, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, version, config_revision, [percent], applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, approved_version, approved_by, approved_at, approved_reason, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);`,
 			g.GroupID,
 			g.State, nullIfEmpty(g.Version), g.ConfigRevision, g.Percent, g.AppliedMembers, g.ValidatedMembers, g.TotalMembers,
-			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), now,
+			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), nullIfEmpty(g.ApprovedVersion), nullIfEmpty(g.ApprovedBy), approvedAt, nullIfEmpty(g.ApprovedReason), now,
 			g.GroupID,
 			g.State, nullIfEmpty(g.Version), g.ConfigRevision, g.Percent, g.AppliedMembers, g.ValidatedMembers, g.TotalMembers,
-			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), now)
+			g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, forcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), nullIfEmpty(g.ApprovedVersion), nullIfEmpty(g.ApprovedBy), approvedAt, nullIfEmpty(g.ApprovedReason), now)
 		return err
 	}
-	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, percent, applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.version, config_revision = excluded.config_revision, percent = excluded.percent, applied_members = excluded.applied_members, validated_members = excluded.validated_members, total_members = excluded.total_members, blocking_group_id = excluded.blocking_group_id, blocking_reason = excluded.blocking_reason, missing_nodes = excluded.missing_nodes, forced_version = excluded.forced_version, forced_by = excluded.forced_by, forced_reason = excluded.forced_reason, forced_at = excluded.forced_at, frozen_manually = excluded.frozen_manually, deploying_version = excluded.deploying_version, updated_at = ?`,
+	_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, percent, applied_members, validated_members, total_members, blocking_group_id, blocking_reason, missing_nodes, forced_version, forced_by, forced_reason, forced_at, frozen_manually, deploying_version, approved_version, approved_by, approved_at, approved_reason, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.version, config_revision = excluded.config_revision, percent = excluded.percent, applied_members = excluded.applied_members, validated_members = excluded.validated_members, total_members = excluded.total_members, blocking_group_id = excluded.blocking_group_id, blocking_reason = excluded.blocking_reason, missing_nodes = excluded.missing_nodes, forced_version = excluded.forced_version, forced_by = excluded.forced_by, forced_reason = excluded.forced_reason, forced_at = excluded.forced_at, frozen_manually = excluded.frozen_manually, deploying_version = excluded.deploying_version, approved_version = excluded.approved_version, approved_by = excluded.approved_by, approved_at = excluded.approved_at, approved_reason = excluded.approved_reason, updated_at = ?`,
 		g.GroupID, g.State, nullIfEmpty(g.Version), g.ConfigRevision, g.Percent, g.AppliedMembers, g.ValidatedMembers, g.TotalMembers,
-		g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, g.ForcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), now, now)
+		g.BlockingGroupID, g.BlockingReason, g.MissingNodes, g.ForcedVersion, g.ForcedBy, g.ForcedReason, g.ForcedAt, g.FrozenManually, nullIfEmpty(g.DeployingVersion), nullIfEmpty(g.ApprovedVersion), nullIfEmpty(g.ApprovedBy), g.ApprovedAt, nullIfEmpty(g.ApprovedReason), now, now)
 	return err
 }
 
 // SetAgentServedConfig records the configuration name + checksum a node was
-// served in the last GetDscAction (the optimistic "in flight" value).
-func SetAgentServedConfig(database *sql.DB, agentID, configName, checksum string) error {
-	_, err := database.Exec(`UPDATE agents SET served_config_name = ?, served_config_checksum = ? WHERE agent_id = ?`, nullIfEmpty(configName), nullIfEmpty(checksum), agentID)
+// served in the last GetDscAction (the optimistic "in flight" value). It also
+// stamps served_at so the manual-promotion undo (item 6) can tell whether a node
+// was served the current version after the approval (and thus whether the
+// release can still be recalled).
+func SetAgentServedConfig(database *sql.DB, driver, agentID, configName, checksum string) error {
+	now := NowValue(driver)
+	_, err := database.Exec(`UPDATE agents SET served_config_name = ?, served_config_checksum = ?, served_at = ? WHERE agent_id = ?`, nullIfEmpty(configName), nullIfEmpty(checksum), now, agentID)
 	return err
 }
 
@@ -1314,8 +1372,16 @@ func evaluateGroupGateBody(database *sql.DB, driver string, groupID int64, group
 		}
 	}
 	// Manual promotion mode: the gate stays closed until an admin approves the
-	// current version.
+	// current version. An approval is version-scoped (item 6): it opens the ring
+	// only while approved_version equals the ring's current version — a newer
+	// version (or a re-publish of the same content at a new revision) resets it
+	// and the ring returns to manual_wait. This branch is reached only after the
+	// dependencies are satisfied and not frozen/paused, so an approval never
+	// overrides an unmet dependency, a manual freeze or the global pause (F10).
 	if policy.PromotionMode == "manual" {
+		if cur.ApprovedVersion != "" && cur.ApprovedVersion == currentGroupVersion(database, groupID) {
+			return GateDecision{Blocked: false, State: GateStateOpen, GroupName: groupName}, nil
+		}
 		return GateDecision{Blocked: true, State: GateStateManualWait, GroupName: groupName,
 			Reason: fmt.Sprintf("group %q requires manual promotion approval", groupName)}, nil
 	}
@@ -1603,9 +1669,181 @@ ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.v
 	return nil
 }
 
-// ManualOpenGroupGate approves a manual-promotion ring (promotion_mode=manual).
-func ManualOpenGroupGate(database *sql.DB, driver string, groupID int64, actor, reason string) error {
-	return ForceGroupGateOpen(database, driver, groupID, actor, reason)
+// ApproveGroupGate approves a manual-promotion ring (promotion_mode=manual) for
+// the current version, distinct from an emergency force. It only succeeds when a
+// fresh evaluation returns manual_wait (dependencies satisfied, observation
+// window elapsed, not frozen/paused, gate enabled); otherwise it returns
+// ErrGateNotManualWait so the API answers 409. The approval is version-scoped
+// (a newer version resets it in evaluateGroupGateBody) and is recorded in the
+// approved_* columns, never the forced_* columns.
+func ApproveGroupGate(database *sql.DB, driver string, groupID int64, actor, reason string) error {
+	groupName := groupNameFor(database, groupID)
+	dec, err := evaluateGroupGate(database, groupID, groupName)
+	if err != nil {
+		return err
+	}
+	if dec.State != GateStateManualWait {
+		return fmt.Errorf("%w: ring %q is %s (%s)", ErrGateNotManualWait, groupName, dec.State, dec.Reason)
+	}
+	version := currentGroupVersion(database, groupID)
+	revision := currentConfigRevision(database)
+	now := NowValue(driver)
+	approvedAt := now
+	if IsMSSQL(driver) {
+		_, err := database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET state = ?, version = ?, config_revision = ?, approved_version = ?, approved_by = ?, approved_at = ?, approved_reason = ?, blocking_group_id = NULL, blocking_reason = NULL, missing_nodes = NULL, [percent] = 100, updated_at = ?
+WHEN NOT MATCHED THEN INSERT (group_id, state, version, config_revision, approved_version, approved_by, approved_at, approved_reason, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);`,
+			groupID, GateStateOpen, version, revision, version, nullIfEmpty(actor), approvedAt, nullIfEmpty(reason), now,
+			groupID, GateStateOpen, version, revision, version, nullIfEmpty(actor), approvedAt, nullIfEmpty(reason), now)
+		if err != nil {
+			return err
+		}
+	} else {
+		_, err := database.Exec(`INSERT INTO group_gate (group_id, state, version, config_revision, approved_version, approved_by, approved_at, approved_reason, updated_at)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.version, config_revision = excluded.config_revision, approved_version = excluded.approved_version, approved_by = excluded.approved_by, approved_at = excluded.approved_at, approved_reason = excluded.approved_reason, blocking_group_id = NULL, blocking_reason = NULL, missing_nodes = NULL, [percent] = 100, updated_at = ?`,
+			groupID, GateStateOpen, version, revision, version, nullIfEmpty(actor), approvedAt, nullIfEmpty(reason), now, now)
+		if err != nil {
+			return err
+		}
+	}
+	_ = RecordGateEvent(database, driver, groupID, GateEventManualOpen, reason, actor, version, 100)
+	memberCount := 0
+	if prog, perr := computeGroupProgress(database, groupID); perr == nil {
+		memberCount = prog.Total
+	}
+	_ = InsertAudit(database, driver, actor, "rollout.gate.approve", "group",
+		fmt.Sprintf("Approved manual promotion for group id=%d version=%s reason=%q; %d node(s) will receive it", groupID, version, reason, memberCount), "")
+	return nil
+}
+
+// UndoApprovalGroupGate recalls a manual promotion approval (item 6). It is only
+// allowed while the approval is active for the ring's current version AND no node
+// of the ring has been served that version since the approval (served_at >=
+// approved_at with a served checksum matching the current target). If at least
+// one node already received it, it returns *ApprovalServedError with the count,
+// so the API answers 409 (the version cannot be recalled; use Freeze to stop
+// further nodes). Otherwise it clears the approval and returns the ring to
+// manual_wait (or whatever a fresh evaluation now says), stamping the current
+// config revision so the pull path refuses the ring immediately (R10).
+func UndoApprovalGroupGate(database *sql.DB, driver string, groupID int64, actor, reason string) error {
+	cur, err := GetGroupGate(database, groupID)
+	if err != nil {
+		return err
+	}
+	version := currentGroupVersion(database, groupID)
+	if cur.ApprovedVersion == "" || cur.ApprovedVersion != version {
+		return ErrGateNoActiveApproval
+	}
+	count, err := servedMembersSinceApproval(database, driver, groupID, cur.ApprovedAt, version)
+	if err != nil {
+		return err
+	}
+	if count > 0 {
+		return &ApprovalServedError{Count: count}
+	}
+	// Clear the approval and re-evaluate so the ring returns to manual_wait (or
+	// to its blocked state if the conditions no longer hold). The monitor will
+	// persist the same decision; stamping the current revision here invalidates
+	// any stale "open" decision on the pull path immediately.
+	now := NowValue(driver)
+	revision := currentConfigRevision(database)
+	if IsMSSQL(driver) {
+		_, err = database.Exec(`MERGE group_gate AS t
+USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
+WHEN MATCHED THEN UPDATE SET approved_version = NULL, approved_by = NULL, approved_at = NULL, approved_reason = NULL, config_revision = ?, state = ?, version = ?, updated_at = ?;`,
+			groupID, revision, GateStateManualWait, version, now)
+		if err != nil {
+			return err
+		}
+	} else {
+		_, err = database.Exec(`UPDATE group_gate SET approved_version = NULL, approved_by = NULL, approved_at = NULL, approved_reason = NULL, config_revision = ?, state = ?, version = ?, updated_at = ? WHERE group_id = ?`,
+			revision, GateStateManualWait, version, now, groupID)
+		if err != nil {
+			return err
+		}
+	}
+	_ = RecordGateEvent(database, driver, groupID, GateEventApprovalRevoked, reason, actor, version, 0)
+	_ = InsertAudit(database, driver, actor, "rollout.gate.unapprove", "group",
+		fmt.Sprintf("Recalled manual promotion approval for group id=%d version=%s reason=%q", groupID, version, reason), "")
+	return nil
+}
+
+// servedMembersSinceApproval counts the members of a ring that have been served
+// the current version since the approval. A node is considered served when its
+// served_config_checksum is set and equals the current target checksum of its
+// configuration, and its served_at is at or after the approval timestamp. This
+// is what makes the version non-recallable once any node has received it.
+func servedMembersSinceApproval(database *sql.DB, driver string, groupID int64, approvedAt, version string) (int, error) {
+	if strings.TrimSpace(approvedAt) == "" {
+		// No approval timestamp recorded (e.g. a forced row): fall back to this
+		// ring's membership so the check stays safe (any served node blocks undo).
+		approvedAt = "0001-01-01T00:00:00"
+	}
+	type member struct {
+		agentID, configName, servedChecksum, servedAt string
+	}
+	// served_at is TEXT text on SQLite but DATETIME2 on SQL Server, so the select
+	// must project it to a uniform "YYYY-MM-DD HH:MM:SS" string on both engines:
+	// COALESCE(..., '') on a DATETIME2 column is a type error, and scanning a
+	// time.Time into a string is rejected by database/sql.
+	servedAtExpr := `COALESCE(a.served_at, '')`
+	if IsMSSQL(driver) {
+		servedAtExpr = `COALESCE(CONVERT(NVARCHAR(19), a.served_at, 120), '')`
+	}
+	rows, err := database.Query(`
+		SELECT a.agent_id, COALESCE(ac.configuration_name, ''), COALESCE(a.served_config_checksum, ''), `+servedAtExpr+`
+		FROM agents a
+		LEFT JOIN agent_configurations ac ON ac.agent_id = a.agent_id
+			AND ac.configuration_name = (SELECT MIN(ac2.configuration_name) FROM agent_configurations ac2 WHERE ac2.agent_id = a.agent_id)
+		WHERE a.effective_group_id = ? AND a.deleted_at IS NULL AND COALESCE(a.maintenance, 0) = 0`, groupID)
+	if err != nil {
+		return 0, err
+	}
+	// Collect the rows first and close the cursor before running the nested
+	// currentChecksumForConfig query below, so a single-connection pool never
+	// deadlocks (same registry as computeGroupProgressAggregated).
+	var members []member
+	for rows.Next() {
+		var m member
+		if err := rows.Scan(&m.agentID, &m.configName, &m.servedChecksum, &m.servedAt); err != nil {
+			rows.Close()
+			return 0, err
+		}
+		members = append(members, m)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return 0, err
+	}
+	rows.Close()
+
+	count := 0
+	for _, m := range members {
+		configName := m.configName
+		if strings.TrimSpace(configName) == "" {
+			configName = m.agentID
+		}
+		target := currentChecksumForConfig(database, configName)
+		if target == "" || m.servedChecksum == "" || !strings.EqualFold(m.servedChecksum, target) {
+			continue
+		}
+		servedTs, ok := parseDBTimeString(m.servedAt)
+		if !ok {
+			// No served_at timestamp (legacy): treat as served (safe side).
+			count++
+			continue
+		}
+		approvedTs, ok := parseDBTimeString(approvedAt)
+		if !ok {
+			approvedTs = time.Time{}
+		}
+		if !servedTs.Before(approvedTs) {
+			count++
+		}
+	}
+	return count, nil
 }
 
 // FreezeGroupGate freezes a group's gate: its nodes stop receiving the config

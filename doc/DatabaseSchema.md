@@ -91,6 +91,7 @@ DSC nodes (agents). Also stores the node certificate used for client-cert authen
 | maintenance_since         | TIMESTAMP | When maintenance started (nullable). |
 | served_config_name        | TEXT    | Name of the configuration currently served to the node (nullable). |
 | served_config_checksum    | TEXT    | Checksum of the served configuration (nullable). |
+| served_at                 | TIMESTAMP | **v2.0.0-rc3.** When the node was last served its configuration. Used by the manual-promotion undo (item 6) to tell whether a node was served the current version **after** an approval (nullable). |
 | applied_config_name       | TEXT    | Name of the configuration the node last reported as applied (nullable). |
 | applied_config_checksum   | TEXT    | Checksum of the applied configuration (nullable). |
 | applied_at                | TIMESTAMP | When the node last applied a configuration (nullable). |
@@ -483,6 +484,10 @@ The materialized gate state per ring, computed by the rollout monitor and read b
 | forced_reason        | TEXT      | Forced-open justification (nullable). |
 | forced_at            | TIMESTAMP | When forced (nullable). |
 | frozen_manually      | BOOLEAN   | Whether the freeze was manual (default 0). |
+| approved_version     | TEXT      | Version a manual-promotion approval applies to (item 6; nullable). |
+| approved_by          | TEXT      | Who approved the promotion (item 6; nullable). |
+| approved_at          | TIMESTAMP | When approved (item 6; nullable). |
+| approved_reason      | TEXT      | Approval justification (item 6; nullable). |
 | updated_at           | TIMESTAMP | Last update timestamp (default now). |
 
 ### `group_gate_events`
