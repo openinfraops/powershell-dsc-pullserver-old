@@ -128,8 +128,53 @@ func currentChecksumForConfig(database *sql.DB, configName string) string {
 	if err := database.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&mof); err != nil {
 		return ""
 	}
+	return mofSHA256Hex(mof)
+}
+
+// currentChecksumForConfigTx is currentChecksumForConfig scoped to an existing
+// transaction, so a report step that needs the target checksum reads it in the
+// SAME transaction that will record the applied state (a target that changed
+// between the parsing of the report and the update therefore does not leak into
+// the decision).
+func currentChecksumForConfigTx(tx *sql.Tx, configName string) string {
+	if strings.TrimSpace(configName) == "" {
+		return ""
+	}
+	var mof []byte
+	if err := tx.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&mof); err != nil {
+		return ""
+	}
+	return mofSHA256Hex(mof)
+}
+
+// mofSHA256Hex returns the uppercase hex sha256 of a MOF blob, matching the
+// format currentChecksumForConfig returns today. This is the single format used
+// for gate checksums so the value stored on configuration_model and the value
+// used for gating can never diverge.
+func mofSHA256Hex(mof []byte) string {
 	sum := sha256.Sum256(mof)
 	return strings.ToUpper(hex.EncodeToString(sum[:]))
+}
+
+// configApplyState derives the deployment status of a node from the checksum it
+// just reported versus the current target. It is the single source of truth for
+// the applied|pending|failed|unknown transition (see the 0003 migration header):
+//   - reported == target and report OK        -> applied
+//   - reported == target and report not OK    -> failed
+//   - reported != target (or no target)       -> pending (a Success for an older
+//     MOF must NOT move a node away from pending)
+//   - no configuration linked (no target)     -> unknown
+func configApplyState(reportedChecksum, target string, reportedOK bool) string {
+	if strings.TrimSpace(target) == "" {
+		return ConfigApplyStateUnknown
+	}
+	if reportedChecksum == target {
+		if reportedOK {
+			return ConfigApplyStateApplied
+		}
+		return ConfigApplyStateFailed
+	}
+	return ConfigApplyStatePending
 }
 
 // AgentConfigName returns the configuration name a node is bound to: its first
@@ -655,9 +700,19 @@ func SetAgentAppliedConfig(database *sql.DB, driver, agentID, configName, checks
 
 // SetAgentAppliedConfigTx is SetAgentAppliedConfig scoped to an existing report
 // transaction, so the applied promotion commits atomically with the report.
-func SetAgentAppliedConfigTx(tx *sql.Tx, driver, agentID, configName, checksum string) error {
+//
+// It always records the reported checksum (whether or not rollout is enabled)
+// and derives config_apply_state from the reported checksum versus the current
+// target read inside the SAME transaction. reportedOK is whether the report's
+// status was "success". A Success report for an older MOF therefore never moves
+// a node away from pending (configApplyState returns pending when the reported
+// checksum differs from the target).
+func SetAgentAppliedConfigTx(tx *sql.Tx, driver, agentID, configName, checksum string, reportedOK bool) error {
 	now := NowValue(driver)
-	_, err := tx.Exec(`UPDATE agents SET applied_config_name = ?, applied_config_checksum = ?, applied_at = ? WHERE agent_id = ?`, nullIfEmpty(configName), nullIfEmpty(checksum), now, agentID)
+	target := currentChecksumForConfigTx(tx, configName)
+	state := configApplyState(checksum, target, reportedOK)
+	_, err := tx.Exec(`UPDATE agents SET applied_config_name = ?, applied_config_checksum = ?, applied_at = ?, config_apply_state = ?, config_apply_checked_at = ? WHERE agent_id = ?`,
+		nullIfEmpty(configName), nullIfEmpty(checksum), now, state, now, agentID)
 	return err
 }
 

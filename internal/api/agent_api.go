@@ -28,18 +28,19 @@ type agentsFlow struct {
 // ?stats option.
 func (f *agentsFlow) handleStats() {
 	database := f.db
-	var compliant, failed, pendingEnroll, pendingApply int
+	var compliant, failed, pendingEnroll, pendingApply, pendingConfig int
 	var quarantined, rebootPending, rebootLoop int
 	err := database.QueryRow(`
 			SELECT
-				SUM(CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'ok') THEN 1 ELSE 0 END) AS compliant,
+				SUM(CASE WHEN config_apply_state = 'applied' AND LOWER(COALESCE(state, '')) IN ('success', 'ok') THEN 1 ELSE 0 END) AS compliant,
 				SUM(CASE WHEN LOWER(COALESCE(state, '')) = 'failure' THEN 1 ELSE 0 END) AS failed,
 				SUM(CASE WHEN LOWER(COALESCE(state, '')) = 'waiting_for_registration' THEN 1 ELSE 0 END) AS pending_enroll,
 				SUM(CASE WHEN LOWER(COALESCE(state, '')) = 'pending_apply' THEN 1 ELSE 0 END) AS pending_apply,
+				SUM(CASE WHEN config_apply_state = 'pending' THEN 1 ELSE 0 END) AS pending_config,
 				SUM(CASE WHEN reboot_pending = 1 THEN 1 ELSE 0 END) AS reboot_pending,
 				SUM(CASE WHEN reboot_loop = 1 THEN 1 ELSE 0 END) AS reboot_loop,
 				SUM(CASE WHEN quarantined = 1 THEN 1 ELSE 0 END) AS quarantined
-			FROM agents WHERE deleted_at IS NULL`).Scan(&compliant, &failed, &pendingEnroll, &pendingApply, &rebootPending, &rebootLoop, &quarantined)
+			FROM agents WHERE deleted_at IS NULL`).Scan(&compliant, &failed, &pendingEnroll, &pendingApply, &pendingConfig, &rebootPending, &rebootLoop, &quarantined)
 	if err != nil {
 		http.Error(f.w, "DB stats error", http.StatusInternalServerError)
 		return
@@ -78,6 +79,7 @@ func (f *agentsFlow) handleStats() {
 		"failed":         failed,
 		"pending_enroll": pendingEnroll,
 		"pending_apply":  pendingApply,
+		"pending_config": pendingConfig,
 		"certs_expired":  certsExpired,
 		"certs_expiring": certsExpiring,
 		"reboot_pending": rebootPending,
@@ -102,7 +104,7 @@ func (f *agentsFlow) handleCount() {
 // the agent list. It writes a response and returns ok=false on an invalid tag
 // filter.
 func (f *agentsFlow) buildAgentListQuery() (string, []interface{}, bool) {
-	q := `SELECT agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, registered_at, last_communication, has_error_last_report, needs_recompile, state, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, deleted_at, deleted_by, persistent, maintenance, maintenance_reason, maintenance_since FROM agents WHERE 1=1`
+	q := `SELECT agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, registered_at, last_communication, has_error_last_report, needs_recompile, state, config_apply_state, config_apply_checked_at, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, deleted_at, deleted_by, persistent, maintenance, maintenance_reason, maintenance_since FROM agents WHERE 1=1`
 	args := []interface{}{}
 	nodeName := f.r.URL.Query().Get("node_name")
 	if nodeName != "" {
@@ -154,14 +156,14 @@ func (f *agentsFlow) buildAgentListQuery() (string, []interface{}, bool) {
 // effective group. It returns ok=false when the row could not be scanned.
 func (f *agentsFlow) scanAgentRow(rows *sql.Rows) (schema.Agent, bool) {
 	var a schema.Agent
-	var lcmVersion, registrationType, certificateThumbprint, certificateSubject, certificateIssuer, certificateNotBefore, certificateNotAfter, registeredAt, lastCommunication, state, deletedAt, deletedBy *string
+	var lcmVersion, registrationType, certificateThumbprint, certificateSubject, certificateIssuer, certificateNotBefore, certificateNotAfter, registeredAt, lastCommunication, state, configApplyState, configApplyCheckedAt, deletedAt, deletedBy *string
 	var hasErrorBool bool
 	var needsRecompileBool bool
 	var rebootPendingBool, rebootLoopBool, persistentBool bool
 	var rebootPendingSince, rebootRequestedBy *string
 	var rebootRequestCount int
 	var maintenanceReason, maintenanceSince *string
-	if err := rows.Scan(&a.AgentId, &a.NodeName, &lcmVersion, &registrationType, &certificateThumbprint, &certificateSubject, &certificateIssuer, &certificateNotBefore, &certificateNotAfter, &registeredAt, &lastCommunication, &hasErrorBool, &needsRecompileBool, &state, &rebootPendingBool, &rebootPendingSince, &rebootRequestedBy, &rebootLoopBool, &rebootRequestCount, &deletedAt, &deletedBy, &persistentBool, &a.Maintenance, &maintenanceReason, &maintenanceSince); err != nil {
+	if err := rows.Scan(&a.AgentId, &a.NodeName, &lcmVersion, &registrationType, &certificateThumbprint, &certificateSubject, &certificateIssuer, &certificateNotBefore, &certificateNotAfter, &registeredAt, &lastCommunication, &hasErrorBool, &needsRecompileBool, &state, &configApplyState, &configApplyCheckedAt, &rebootPendingBool, &rebootPendingSince, &rebootRequestedBy, &rebootLoopBool, &rebootRequestCount, &deletedAt, &deletedBy, &persistentBool, &a.Maintenance, &maintenanceReason, &maintenanceSince); err != nil {
 		slog.Error(fmt.Sprintf("[API][DB] Agent skipped, scan error: %v", err))
 		return a, false
 	}
@@ -225,6 +227,8 @@ func (f *agentsFlow) scanAgentRow(rows *sql.Rows) (schema.Agent, bool) {
 		a.Group = g
 	}
 	a.State = state
+	a.ConfigApplyState = configApplyState
+	a.ConfigApplyCheckedAt = configApplyCheckedAt
 	return a, true
 }
 

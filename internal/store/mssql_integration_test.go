@@ -263,8 +263,8 @@ func TestMSSQL_0001_0002MigrationsAndAgentIDUniqueIndex(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
-		t.Fatalf("schema_migrations versions = %v, want [1 2]", versions)
+	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+		t.Fatalf("schema_migrations versions = %v, want [1 2 3]", versions)
 	}
 
 	// The unique index must exist.
@@ -591,8 +591,10 @@ func TestMSSQL_MigrateOutMatchesNormal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildMigrationScript: %v", err)
 	}
-	if len(script.Migrations) != 1 || script.Migrations[0].Version != 2 {
-		t.Fatalf("expected only migration 0002 to be pending for a legacy DB, got %+v", script.Migrations)
+	// A legacy DB is stamped at the baseline (v1) and has v2 (2.0.0) and v3
+	// (rc3 config_apply_state) pending.
+	if len(script.Migrations) != 2 || script.Migrations[0].Version != 2 || script.Migrations[1].Version != 3 {
+		t.Fatalf("expected migrations 0002 and 0003 to be pending for a legacy DB, got %+v", script.Migrations)
 	}
 	// The migration's own SQL relies on a single transaction spanning its GO
 	// batches (an ALTER in an earlier batch is visible to an UPDATE in a later

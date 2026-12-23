@@ -59,6 +59,8 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 			deleted_at TIMESTAMP NULL,
 			deleted_by TEXT NULL,
 			state TEXT,
+			config_apply_state TEXT NOT NULL DEFAULT 'unknown',
+			config_apply_checked_at TIMESTAMP NULL,
 			reboot_pending INTEGER DEFAULT 0,
 			reboot_pending_since TIMESTAMP NULL,
 			reboot_requested_by TEXT NULL,

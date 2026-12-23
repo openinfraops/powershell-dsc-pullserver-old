@@ -84,8 +84,10 @@ func TestOut_MatchesNormalMigrate(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildMigrationScript: %v", err)
 	}
-	if len(script.Migrations) != 1 || script.Migrations[0].Version != 2 {
-		t.Fatalf("expected only migration 0002 to be pending for a legacy DB, got %+v", script.Migrations)
+	// A legacy (pre-2.0) DB is stamped with the baseline (v1) and has the 2.0.0
+	// (v2) and the rc3 (v3) migrations pending: one script with both of them.
+	if len(script.Migrations) != 2 || script.Migrations[0].Version != 2 || script.Migrations[1].Version != 3 {
+		t.Fatalf("expected migrations 0002 and 0003 to be pending for a legacy DB, got %+v", script.Migrations)
 	}
 	playScriptAsDBA(t, scripted, "sqlite", script.Body)
 

@@ -115,6 +115,9 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 			http.Error(w, "DB update error", http.StatusInternalServerError)
 			return
 		}
+		if _, err := database.Exec(`UPDATE agents SET config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id = ?`, store.NowValue(driver), agentId); err != nil {
+			logs.Errorf("[API][APPROVE-REREG] Error marking pending configuration on %s: %v", agentId, err)
+		}
 		if _, err := database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId); err != nil {
 			logs.Errorf("[API][APPROVE-REREG] Error marking needs_recompile on %s: %v", agentId, err)
 		}

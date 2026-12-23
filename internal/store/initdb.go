@@ -64,6 +64,15 @@ func InitDB(cfg *config.DBConfig) {
 		os.Exit(1)
 	}
 
+	// rc3 item 1: backfill agents.config_apply_state for rows that the migration
+	// created with the default and that have never been transitioned. It runs in
+	// Go because the current target checksum cannot be computed in pure SQL
+	// (SQLite has no SHA-256); it is idempotent and never blocks startup.
+	if err := BackfillConfigApplyState(database, cfg.Driver); err != nil {
+		logs.Errorf("[INITDB] Failed to backfill config_apply_state: %s", err.Error())
+		os.Exit(1)
+	}
+
 	// Complete the API-token migration: revoke any token that still lacks a
 	// token_sha256 digest. The legacy bcrypt verification path is retired, so
 	// such tokens can never be validated; deactivating them makes the cutover
