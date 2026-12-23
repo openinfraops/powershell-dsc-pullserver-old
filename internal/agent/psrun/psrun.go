@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/scripts"
@@ -184,15 +185,22 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, r.powershell, args...)
 }
 
-// checkArgs verifies every arg is in the script's allow-list.
+// checkArgs verifies every argument is permitted for the script. A token that
+// begins with `-` is a switch and must be in the script's allow-list. A bare
+// token (a value, e.g. a MOF path) is accepted so the engine can pass a dynamic
+// value to an allowed switch, but a bare token is never a switch, so it cannot
+// inject arbitrary PowerShell options.
 func checkArgs(meta scripts.Script, args []string) error {
 	allowed := map[string]bool{}
 	for _, a := range meta.PermittedArgs {
-		allowed[a] = true
+		allowed["-"+strings.TrimLeft(a, "-")] = true
+		allowed[strings.TrimLeft(a, "-")] = true
 	}
 	for _, a := range args {
-		if !allowed[a] {
-			return &ErrArgNotAllowed{Script: meta.Name, Arg: a}
+		if strings.HasPrefix(a, "-") {
+			if !allowed[a] {
+				return &ErrArgNotAllowed{Script: meta.Name, Arg: a}
+			}
 		}
 	}
 	return nil

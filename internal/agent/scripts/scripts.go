@@ -33,19 +33,19 @@ var scripts = []Script{
 		Name:          "lcm",
 		Filename:      "lcm.ps1",
 		Path:          "lcm",
-		PermittedArgs: []string{"apply", "test", "get"},
+		PermittedArgs: []string{"get", "test", "apply"},
 	},
 	{
 		Name:          "apply",
 		Filename:      "apply.ps1",
 		Path:          "apply",
-		PermittedArgs: []string{"force", "mof", "module"},
+		PermittedArgs: []string{"-MofPath", "-ModulePath", "-Force", "MofPath", "ModulePath", "Force"},
 	},
 	{
 		Name:          "report",
 		Filename:      "report.ps1",
 		Path:          "report",
-		PermittedArgs: []string{"json"},
+		PermittedArgs: []string{"-Json", "Json"},
 	},
 }
 
