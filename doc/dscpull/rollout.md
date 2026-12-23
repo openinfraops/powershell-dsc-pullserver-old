@@ -73,7 +73,7 @@ Both are virtual (not stored in `deployment_groups`), cannot be edited or delete
 
 A node that has presented the registration key but has not been classified by an administrator must not receive a configuration. It is kept in **Quarantine** until an administrator takes responsibility for it.
 
-- `quarantine_enabled` (stored in `dsc_settings`, `GET/PUT /api/v1/dsc/settings`) controls the policy: it is **on for a new install** and **off on an upgrade** (a database that already holds agents keeps the pre-2.0.0 behaviour until an administrator turns it on). It applies **whether or not** the rollout master switch is on: quarantine is a membership/serving policy, not a rollout-gate policy.
+- `quarantine_enabled` (stored in `dsc_settings`, `GET/PUT /api/v1/dsc/settings`) controls the policy: it is **on for a new install** and **off on an upgrade** (a database that already holds agents keeps the pre-2.0.0 behaviour until an administrator turns it on). It applies **whether or not** the rollout master switch is on: quarantine is a membership/serving policy, not a rollout-gate policy. Since 2.0.0 it is exposed as a switch in the console DSC settings page ("Deployment group management" tab); enabling it on a fleet that has tagless nodes still requires confirming the count that would be quarantined (`quarantine_confirm_count`).
 - A **new node** is quarantined at registration when the switch is on (a brand-new node carries no tag).
 - A node already enrolled is quarantined as soon as the switch is turned on **if it has no tag**.
 - A quarantined node's `GetDscAction` is answered "OK" without a configuration, and its `ConfigurationContent` and `ModuleContent` requests are refused with `403`. A quarantined node is **not compiled** at enrollment; it is compiled when it is released.
@@ -121,6 +121,12 @@ Set with `PUT /api/v1/rollout/groups/{id}/policy`.
 | `failure_tolerance_percent` | `10` | If more than this share of the ring's **own** nodes report failure, the ring auto-freezes. |
 | `observation_minutes` | `0` | Intended observation time before a ring is released. |
 | `empty_dependency` | `block` | `block`: an upstream ring with no active member closes this ring. `open`: ignore an empty upstream ring. |
+
+> **Console control (2.0.0).** `empty_dependency` is editable in the ring detail
+> policy panel ("If the upstream ring has no active node"). The default `block`
+> (recommended) protects against a rule typo; switching to `open` asks for a
+> confirmation because a version can then reach the ring with no upstream
+> validation. The gate reason for an empty-upstream block links to that control.
 
 > **Resolved in 2.0.0.** `observation_minutes` is now enforced: a ring stays
 > closed until it has been observed (validated at `promotion_percent`) for at

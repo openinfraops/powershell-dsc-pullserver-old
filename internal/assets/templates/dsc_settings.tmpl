@@ -193,6 +193,19 @@
                   never served at all (Quarantine). Opt-in.
                 </small>
               </div>
+              <div class="form-group form-check mt-3">
+                <input type="checkbox" class="form-check-input" id="quarantine_enabled" name="quarantine_enabled">
+                <label class="form-check-label" for="quarantine_enabled">Quarantine tagless nodes</label>
+                <small class="form-text text-muted">
+                  A node with <strong>no ring tag</strong> is not served a configuration.
+                  New installs default to <strong>on</strong>; upgrades keep <strong>off</strong>.
+                  Turning it <strong>on</strong> quarantines every current tagless node
+                  (their count must be confirmed) and they stop being served immediately.
+                  Turning it <strong>off</strong> lets a tagless node be served again on the
+                  next membership recompute. See the
+                  <a href="/web/rings/rollout">rollout guide (Quarantine)</a>.
+                </small>
+              </div>
             </div>
 
             <!-- Configuration drift detection -->

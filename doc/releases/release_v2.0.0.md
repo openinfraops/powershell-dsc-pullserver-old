@@ -165,7 +165,29 @@ changing them will need a new major version:
   **"Ring validation"** (`validated/total`, `N/A` when empty) versus **"Gate
   promotion"** (the percent the gate itself uses, forced to 100 when open).
 
-### Database and storage (OPT1/OPT2/OPT3)
+### Quarantine switch in the console (item 2)
+
+- The DSC settings page now exposes the `quarantine_enabled` switch, previously
+  reachable only through the API or SQL. It sits in the "Deployment group
+  management" tab with an explanation (a node with no ring tag is not served;
+  new installs default to on, upgrades to off) and a link to the rollout guide.
+- Enabling on a fleet that has tagless nodes still requires the explicit
+  confirmation: the server answers **409** with `would_quarantine`, the console
+  shows a dialog naming the count and resends with `quarantine_confirm_count`.
+  When nothing would be quarantined the switch flips without a prompt.
+- Disabling warns that tagless nodes are served again once their membership is
+  recomputed (the monitor / next membership refresh). Both transitions are
+  audited (`quarantine.enable` / `quarantine.disable`).
+
+### Empty upstream ring (item 3)
+
+- The ring policy panel adds **"If the upstream ring has no active node"**:
+  `Block (recommended)` — the safe default so a rule typo or an accidentally empty
+  upstream ring keeps the ring closed — or `Let this ring through`. Switching to
+  "let through" asks for a confirmation, because a version can then reach the ring
+  with no upstream validation.
+- The gate reason for an empty-upstream block already names `empty_dependency`;
+  the console now links it to the policy control in one click.
 
 ### Database and storage (OPT1/OPT2/OPT3)
 

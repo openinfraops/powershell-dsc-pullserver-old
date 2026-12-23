@@ -400,7 +400,23 @@
         if (gate.blocking_reason) {
             blockEl.style.display = '';
             blockEl.className = 'alert alert-danger py-2 px-3 mb-3';
-            blockEl.textContent = gate.blocking_reason;
+            blockEl.replaceChildren();
+            const txt = document.createElement('span');
+            txt.textContent = gate.blocking_reason;
+            blockEl.appendChild(txt);
+            // For an "empty upstream ring" block (item 3) give a one-click shortcut
+            // to the policy that controls it (empty_dependency), so an operator is
+            // not taken by surprise by the reason.
+            if (gate.blocking_reason.indexOf('blocked by empty group') !== -1) {
+                const sep = document.createElement('span');
+                sep.textContent = ' ';
+                blockEl.appendChild(sep);
+                const link = document.createElement('a');
+                link.href = '#rollout-policy-form';
+                link.className = 'font-weight-bold';
+                link.textContent = 'Review policy';
+                blockEl.appendChild(link);
+            }
         } else {
             blockEl.style.display = 'none';
             blockEl.replaceChildren();
@@ -434,10 +450,18 @@
         document.getElementById('rp-percent').value = p.promotion_percent != null ? p.promotion_percent : 100;
         document.getElementById('rp-tolerance').value = p.failure_tolerance_percent != null ? p.failure_tolerance_percent : 10;
         document.getElementById('rp-gate-enabled').checked = !!p.gate_enabled;
+        document.getElementById('rp-empty-dep').value = p.empty_dependency || 'block';
         const form = document.getElementById('rollout-policy-form');
         const note = document.getElementById('rollout-policy-note');
         if (isAdmin) { form.style.display = ''; note.textContent = ''; }
         else { form.style.display = 'none'; note.textContent = 'Policy editing requires an administrator.'; }
+    }
+
+    // Pure helper (item 3): switching a ring's empty_dependency to "open" lets a
+    // version reach it with no upstream validation, so the operator must confirm.
+    // Returns true only on a transition to "open" from any other value.
+    function needsEmptyDepConfirm(prev, next) {
+        return String(prev || 'block') !== 'open' && next === 'open';
     }
 
     // setupDepsSelect turns the dependency-add <select> into a select2 searchable
@@ -675,11 +699,17 @@
             if (!g) { return; }
             const reason = document.getElementById('rp-reason').value;
             if (!reason) { alert('A justification is required.'); return; }
+            const prevEmpty = (g.policy && g.policy.empty_dependency) || 'block';
+            const nextEmpty = document.getElementById('rp-empty-dep').value;
+            if (needsEmptyDepConfirm(prevEmpty, nextEmpty)) {
+                if (!confirm('Allow "let this ring through"?\n\nThe version can then reach this ring with no validation from the upstream ring.')) { return; }
+            }
             const body = {
                 promotion_mode: document.getElementById('rp-mode').value,
                 promotion_percent: parseFloat(document.getElementById('rp-percent').value),
                 failure_tolerance_percent: parseFloat(document.getElementById('rp-tolerance').value),
-                gate_enabled: document.getElementById('rp-gate-enabled').checked
+                gate_enabled: document.getElementById('rp-gate-enabled').checked,
+                empty_dependency: nextEmpty
             };
             req('PUT', '/api/v1/rollout/groups/' + state.selectedId + '/policy', body).then(function () { load(); }).catch(function (err) { alert(err.message); });
         });
@@ -723,5 +753,7 @@
         window.__test.approvalButtonVisibility = approvalButtonVisibility;
         window.__test.validatedCell = validatedCell;
         window.__test.renderGate = renderGate;
+        window.__test.renderPolicyForm = renderPolicyForm;
+        window.__test.needsEmptyDepConfirm = needsEmptyDepConfirm;
     }
 })();

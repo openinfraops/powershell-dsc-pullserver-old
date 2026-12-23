@@ -164,3 +164,38 @@ test('renderGate shows N/A for an empty ring', () => {
     assert.equal(doc.getElementById('rd-percent').textContent, 'N/A');
     assert.equal(doc.getElementById('rd-gate-percent').textContent, '0%');
 });
+
+// Item 3 — the "If the upstream ring has no active node" policy control. The
+// control is populated from the ring's empty_dependency, and switching to "open"
+// requires an explicit confirmation (needsEmptyDepConfirm) because the version
+// can then reach the ring with no upstream validation.
+function policyFormBody() {
+    return '<select id="rp-mode"><option value="automatic">A</option><option value="manual">M</option></select>' +
+        '<input id="rp-percent"><input id="rp-tolerance"><input type="checkbox" id="rp-gate-enabled">' +
+        '<select id="rp-empty-dep"><option value="block">Block</option><option value="open">Let through</option></select>' +
+        '<div id="rollout-policy-form"></div><div id="rollout-policy-note"></div>';
+}
+
+test('needsEmptyDepConfirm warns only when switching to open', () => {
+    const hook = loadScript(createWindow(), 'rollout.js');
+    assert.equal(hook.needsEmptyDepConfirm('block', 'open'), true, 'block -> open warns');
+    assert.equal(hook.needsEmptyDepConfirm(undefined, 'open'), true, 'unset -> open warns');
+    assert.equal(hook.needsEmptyDepConfirm('open', 'open'), false, 'already open does not warn');
+    assert.equal(hook.needsEmptyDepConfirm('block', 'block'), false, 'block -> block does not warn');
+    assert.equal(hook.needsEmptyDepConfirm('open', 'block'), false, 'open -> block does not warn');
+});
+
+test('renderPolicyForm populates the empty_dependency control', () => {
+    const dom = createWindow({ body: policyFormBody() });
+    const hook = loadScript(dom, 'rollout.js');
+    hook.renderPolicyForm({ policy: { promotion_mode: 'manual', promotion_percent: 50, failure_tolerance_percent: 10, gate_enabled: true, empty_dependency: 'open' } });
+    assert.equal(dom.window.document.getElementById('rp-empty-dep').value, 'open');
+    assert.equal(dom.window.document.getElementById('rp-mode').value, 'manual');
+});
+
+test('renderPolicyForm defaults empty_dependency to block', () => {
+    const dom = createWindow({ body: policyFormBody() });
+    const hook = loadScript(dom, 'rollout.js');
+    hook.renderPolicyForm({ policy: { promotion_mode: 'automatic' } });
+    assert.equal(dom.window.document.getElementById('rp-empty-dep').value, 'block');
+});
