@@ -220,6 +220,50 @@ func TestRunApplyErrorRecordsFailed(t *testing.T) {
 	}
 }
 
+// fakeReboot reports a requested reboot and records the trigger.
+type fakeReboot struct {
+	pending   bool
+	triggered bool
+}
+
+func (f *fakeReboot) Pending(ctx context.Context) (bool, error) { return f.pending, nil }
+func (f *fakeReboot) TriggerReboot(ctx context.Context) error   { f.triggered = true; return nil }
+func (f *fakeReboot) Resume(ctx context.Context) error          { return nil }
+
+func TestRunRebootsWhenRequested(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
+	e, _, st := newTestEngine(t, pull)
+	rb := &fakeReboot{pending: true}
+	e.Reboot = rb
+	e.Config.Policy.RebootIfNeeded = true
+	if err := e.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if !rb.triggered {
+		t.Fatalf("reboot not triggered")
+	}
+	if st.st.LastRun.Result != state.ResultReboot {
+		t.Fatalf("result = %q, want reboot", st.st.LastRun.Result)
+	}
+}
+
+func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
+	e, _, st := newTestEngine(t, pull)
+	rb := &fakeReboot{pending: true}
+	e.Reboot = rb
+	e.Config.Policy.RebootIfNeeded = false
+	if err := e.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if rb.triggered {
+		t.Fatalf("reboot should not be triggered when policy refuses")
+	}
+	if st.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("result = %q, want ok", st.st.LastRun.Result)
+	}
+}
+
 func TestSanitizeName(t *testing.T) {
 	cases := map[string]string{
 		"web":       "web",

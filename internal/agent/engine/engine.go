@@ -109,6 +109,21 @@ type Engine struct {
 	State   StateStore
 	Log     *logx.Logger
 	Now     func() time.Time
+
+	// Reboot handles pending/requested reboot detection and triggering (WP9). It
+	// is optional; when nil no reboot is performed.
+	Reboot RebootHandler
+}
+
+// RebootHandler detects and triggers a reboot. It is satisfied by the reboot
+// package's Detector plus a trigger.
+type RebootHandler interface {
+	// Pending reports whether the OS currently has a reboot pending.
+	Pending(ctx context.Context) (bool, error)
+	// TriggerReboot reboots the machine.
+	TriggerReboot(ctx context.Context) error
+	// Resume marks the run as resumable after reboot.
+	Resume(ctx context.Context) error
 }
 
 // New returns an Engine bound to agentID with the given dependencies.
@@ -164,6 +179,12 @@ func (e *Engine) Run(ctx context.Context) error {
 		return e.noteRun(&st, state.ResultFailed, "apply", err)
 	}
 
+	// 2b. Reboot handling (WP9): if a reboot is pending or the applied config
+	// requested one and the policy allows it, resume after reboot and trigger it.
+	if e.handleReboot(ctx, &st, applied) {
+		return e.noteRun(&st, state.ResultReboot, "reboot", nil)
+	}
+
 	// 3. Collect the LCM status and report.
 	result, err := e.collectAndReport(ctx, st, applied)
 	if err != nil {
@@ -171,6 +192,40 @@ func (e *Engine) Run(ctx context.Context) error {
 	}
 
 	return e.noteRun(&st, result, "refresh", nil)
+}
+
+// handleReboot decides whether to reboot. It returns true when a reboot was
+// triggered (the run ends with a reboot result). Reboot detection is best-effort
+// and only runs when a RebootHandler is wired in (WP9).
+func (e *Engine) handleReboot(ctx context.Context, st *state.State, applied bool) bool {
+	if e.Reboot == nil {
+		return false
+	}
+	// Honour a reboot requested by the applied configuration. This is surfaced
+	// by the LCM status report; we conservatively treat a requested reboot as
+	// pending so the policy decides.
+	pending, err := e.Reboot.Pending(ctx)
+	if err != nil {
+		e.info("reboot", "detect failed", map[string]any{"error": err.Error()})
+		return false
+	}
+	if !pending && !st.IndicatesReboot {
+		return false
+	}
+	if !e.Config.Policy.RebootIfNeeded {
+		// Policy says do not reboot; mark the run as drift/ok so it continues.
+		return false
+	}
+	// Mark that the run should resume after reboot, then trigger it (best-effort).
+	if err := e.Reboot.Resume(ctx); err != nil {
+		e.info("reboot", "resume mark failed", map[string]any{"error": err.Error()})
+	}
+	e.info("reboot", "triggering reboot", nil)
+	if err := e.Reboot.TriggerReboot(ctx); err != nil {
+		e.info("reboot", "trigger failed", map[string]any{"error": err.Error()})
+		return false
+	}
+	return true
 }
 
 // currentStatuses builds the ClientStatus list from the applied config names and

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"os"
@@ -15,6 +16,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/reboot"
 )
 
 // certProvider adapts a certstore.Store (whose Signer returns a tls.Certificate)
@@ -72,7 +74,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	workDir := filepath.Join(dir, "work")
 	modRoot := filepath.Join(dir, "modules")
 
-	return engine.New(
+	eng := engine.New(
 		st.AgentID,
 		cfg,
 		st.BoundConfigs(),
@@ -82,7 +84,29 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		modules.NewInstaller(modRoot, false),
 		stStore,
 		logger,
-	), nil
+	)
+	// Wire reboot detection/triggering (WP9).
+	eng.Reboot = &rebootHandler{detector: reboot.NewDetector(), logger: logger}
+	return eng, nil
+}
+
+// rebootHandler adapts the reboot package (detect + trigger + resume) to the
+// engine's RebootHandler interface.
+type rebootHandler struct {
+	detector reboot.Detector
+	logger   *logx.Logger
+}
+
+func (h *rebootHandler) Pending(ctx context.Context) (bool, error) {
+	return h.detector.Pending(ctx)
+}
+
+func (h *rebootHandler) TriggerReboot(ctx context.Context) error {
+	return reboot.Reboot(ctx)
+}
+
+func (h *rebootHandler) Resume(ctx context.Context) error {
+	return reboot.ResumeAfterReboot(ctx)
 }
 
 // hostname returns the machine hostname for the certificate CN.

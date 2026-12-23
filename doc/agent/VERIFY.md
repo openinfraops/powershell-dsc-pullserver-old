@@ -28,6 +28,8 @@ machine.
 | V-019 | 7 | The scheduled refresh/consistency cycle drives the engine (not just a placeholder loop) and records `last_run` in state. | Lab: start the service, wait a cycle, and confirm `dsc-agent status` shows a recent run and the server receives reports. | |
 | V-020 | 8 | Neutralising the LCM (RefreshMode=Push, ConfigurationMode=ApplyOnly) stops it pulling/auto-applying and is restored to the original settings on service stop. | Lab: start/stop the service and compare `Get-DscLocalConfigurationManager` before/after. | |
 | V-021 | 8 | The LCM read script parses real `Get-DscLocalConfigurationManager` output (PascalCase fields) into the Settings model, including `RefreshFrequencyMins`/`ConfigurationModeFrequencyMins`. | Lab: run the read script and inspect the parsed `Settings` via `dsc-agent diagnose`. | |
+| V-022 | 9 | Reboot detection reads the Windows pending-reboot markers (WindowsUpdate\RebootRequired, CBS\RebootPending, Session Manager\PendingFileRenameOperations) correctly and does not false-positive on a clean system. | Lab: set/clear a marker and confirm `dsc-agent` detects/ignores it. | |
+| V-023 | 9 | A configuration that requests a reboot triggers a reboot when `reboot_if_needed` is true, and the run is recorded as `reboot` and resumed (re-applied) after the reboot. | Lab: apply a config that requests a reboot with the policy enabled; confirm the node reboots and the pending config is applied again. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.
