@@ -7,6 +7,13 @@
 #
 # Push to the branch and every pull request run this workload. The workflow
 # only builds/tests, so GITHUB_TOKEN is read-only.
+#
+# Scoping: the agent line owns only internal/agent, cmd/dsc-agent and
+# test/agent-e2e. Building/vetting/testing the whole repo (`./...`) would also
+# touch the server, whose pre-existing unformatted test files (`internal/api`,
+# `internal/dsc`, `internal/platform`) and env-gated MSSQL tests are out of
+# scope for the agent and must not gate its CI. Every check below is scoped to
+# the agent packages (and gofmt to the agent Go files).
 name: Agent CI
 
 on:
@@ -16,6 +23,10 @@ on:
 
 permissions:
   contents: read
+
+env:
+  AGENT_GO_PACKAGES: ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
+  AGENT_GO_DIRS: internal/agent cmd/dsc-agent test/agent-e2e
 
 jobs:
   linux:
@@ -35,19 +46,20 @@ jobs:
       - name: Add Go bin to PATH
         run: echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
-      - name: Build
-        run: go build ./...
+      - name: Build (agent packages)
+        run: go build $AGENT_GO_PACKAGES
 
-      - name: Vet
-        run: go vet ./...
+      - name: Vet (agent packages)
+        run: go vet $AGENT_GO_PACKAGES
 
-      - name: Check formatting (gofmt, whole tree)
+      - name: Check formatting (gofmt, agent Go files)
         shell: bash
         run: |
           set -euo pipefail
-          UNFORMATTED=$(gofmt -l $(git ls-files '*.go'))
+          read -r -a DIRS <<< "$AGENT_GO_DIRS"
+          UNFORMATTED=$(gofmt -l "${DIRS[@]}")
           if [ -n "$UNFORMATTED" ]; then
-            echo "::error::The following Go files are not gofmt-clean:"
+            echo "::error::The following agent Go files are not gofmt-clean:"
             echo "${UNFORMATTED}"
             exit 1
           fi
@@ -55,16 +67,16 @@ jobs:
       - name: Boundary test (agent must not import server packages)
         run: go test ./internal/agent/ -run 'Boundary' -v
 
-      - name: Test, race
-        run: go test -race -timeout 600s ./...
+      - name: Test, race (agent packages)
+        run: go test -race -timeout 600s $AGENT_GO_PACKAGES
 
-      - name: Windows cross-build
+      - name: Windows cross-build (agent packages)
         shell: bash
-        run: GOOS=windows go build ./...
+        run: GOOS=windows go build ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
 
-      - name: Windows cross-vet
+      - name: Windows cross-vet (agent packages)
         shell: bash
-        run: GOOS=windows go vet ./...
+        run: GOOS=windows go vet ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
 
   windows:
     name: Windows (build, vet, tests)
@@ -80,13 +92,13 @@ jobs:
         with:
           go-version: '1.26.12'
 
-      - name: Build
-        run: go build ./...
+      - name: Build (agent packages)
+        run: go build ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
 
-      - name: Vet
-        run: go vet ./...
+      - name: Vet (agent packages)
+        run: go vet ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
 
       - name: Tests (agent packages)
         # WP2 adds the Windows-tagged tests and the "no listening socket" check,
         # which enumerate sockets/pipes owned by the process and expect none.
-        run: go test ./internal/agent/...
+        run: go test ./internal/agent/... ./test/agent-e2e/...
