@@ -1,30 +1,38 @@
 package engine
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"os"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
-// checkStoredMofIntegrity re-hashes the currently-applied stored MOF for each
-// bound configuration and compares it against the recorded per-config checksum
-// (brief §7.4 integrity). A mismatch means a stored copy was altered after it was
-// applied: it logs Event ID 1700 (eventID maps an "integrity" message) and
-// reports the run as failed, so the node is never trusted to be in the desired
-// state from a tampered copy. When nothing is applied yet it is a no-op.
+// checkStoredMofIntegrity reports whether the currently-applied stored MOF of
+// every bound configuration still matches its recorded checksum (brief §7.4). A
+// mismatch means a stored copy was altered after it was applied; it logs Event
+// ID 1700 (eventID maps an "integrity" message) and is surfaced by the caller
+// (R6 re-downloads the server's authoritative checksum; never trusts a tampered
+// copy). When nothing is applied yet it is a no-op.
 //
 // The signature half of the integrity check (a signature over the checksum made
 // with the agent's non-exportable key) is gated on the Windows-store certificate
 // (review S1) and is not performed here; see doc/agent/VERIFY.md.
 func (e *Engine) checkStoredMofIntegrity(st *state.State) bool {
-	ok := true
+	return len(e.storedIntegrityFailures(st)) == 0
+}
+
+// storedIntegrityFailures returns the bound configuration names whose stored MOF
+// does not match its recorded checksum (a tampered or corrupted local copy).
+// Only a canonical lowercase SHA-256 hex checksum is checked; a missing or
+// non-hash value (e.g. a test fixture) is not an integrity concern.
+func (e *Engine) storedIntegrityFailures(st *state.State) []string {
+	var failures []string
 	for _, name := range st.ConfigNames {
 		checksum := st.Configs[name].Checksum
-		// Only a canonical lowercase SHA-256 hex checksum (what the engine stores
-		// for a verified MOF) is checked; a missing or non-hash value (e.g. a
-		// test fixture) is not an integrity concern.
 		if checksum == "" || !isSHA256Hex(checksum) {
 			continue
 		}
@@ -43,10 +51,10 @@ func (e *Engine) checkStoredMofIntegrity(st *state.State) bool {
 				"config_name": name,
 				"checksum":    checksum,
 			})
-			ok = false
+			failures = append(failures, name)
 		}
 	}
-	return ok
+	return failures
 }
 
 // isSHA256Hex reports whether s is a 64-character lowercase hex string (the
@@ -61,4 +69,47 @@ func isSHA256Hex(s string) bool {
 		}
 	}
 	return true
+}
+
+// reDownloadMof fetches the current MOF for configName from the server, whose
+// checksum is authoritative (brief §7.4), verifies it (fail closed in the
+// adapter) and writes it to the layout — overwriting a tampered stored copy and
+// refreshing its meta.json. It returns the verified checksum. When the server is
+// unreachable it errors, so the caller never trusts a tampered local copy (R6).
+func (e *Engine) reDownloadMof(ctx context.Context, configName string) (string, error) {
+	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
+	if err != nil {
+		return "", err
+	}
+	if _, err := e.writeMof(configName, checksum, mof); err != nil {
+		return "", err
+	}
+	return checksum, nil
+}
+
+// verifyRunCopy re-hashes the MOF that was copied into the per-run directory and
+// compares it to the recorded checksum. It detects a tamper between the download
+// and the apply (the brief §7.4 "no gap between check and use" rule): on a
+// mismatch the caller must not apply from that copy (R6).
+func (e *Engine) verifyRunCopy(configName, checksum, runDir string) error {
+	if !isSHA256Hex(checksum) {
+		return nil // a non-hash checksum (test fixture) is not a real integrity concern
+	}
+	runMof, err := e.Work.RunMOFWithinDir(runDir)
+	if err != nil {
+		return err
+	}
+	data, err := os.ReadFile(runMof)
+	if err != nil {
+		return fmt.Errorf("read run copy: %w", err)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != checksum {
+		e.warn("integrity", "run copy integrity mismatch", map[string]any{
+			"config_name": configName,
+			"checksum":    checksum,
+		})
+		return errors.New("run copy integrity mismatch")
+	}
+	return nil
 }

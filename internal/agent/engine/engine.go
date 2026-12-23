@@ -199,14 +199,6 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 	st.LastRun.Result = state.ResultOK
 	st.LastRun.ErrorCode = ""
 
-	// At every cycle re-hash the currently-applied stored MOF (brief §7.4). A
-	// mismatch raises Event ID 1700 and is surfaced below as a failed run, so a
-	// tampered local copy is never trusted for the desired state.
-	if !e.checkStoredMofIntegrity(&st) {
-		st.LastRun.Result = state.ResultFailed
-		st.LastRun.ErrorCode = "mof_integrity_failure"
-	}
-
 	if runType == state.RunTypeConsistency {
 		err = e.runConsistency(ctx, &st, jobID, start)
 	} else {
@@ -261,11 +253,11 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		e.warn("pull", "server returned no configuration details", nil)
 	}
 
-	appliedAny, applyFailures, refused, unknownStatuses := e.applyRequested(ctx, st, action)
+	appliedAny, repairFailures, applyFailures, refused, unknownStatuses := e.applyRequested(ctx, st, action)
 
 	// Report the run (always report, even when nothing was applied, so the server
 	// sees an InDesiredState/progress heartbeat).
-	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, applyFailures, unknownStatuses)
+	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, repairFailures, applyFailures, unknownStatuses)
 	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
@@ -277,16 +269,21 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	}
 	st.LastRun.Checksum = checksumForRun(*st)
 
-	// A failed apply is a failed run (F3). The report was already sent so the
-	// server sees a Failure; the error propagates so the run is not "validated".
-	if applyFailures > 0 {
+	// A failed apply or an unrepaired integrity mismatch is a failed run (F3).
+	// The report was already sent so the server sees a Failure; the error
+	// propagates so the run is not "validated".
+	if applyFailures > 0 || repairFailures > 0 {
 		st.LastRun.Result = state.ResultFailed
 		if refused {
 			// The server refused the request (quarantine/gate/trash/pending). The
 			// agent retries at the next cycle and never fakes a local failure (R4).
 			st.LastRun.ErrorCode = "server_refused"
+		} else if repairFailures > 0 {
+			// A stored MOF failed integrity and could not be re-downloaded: the
+			// local copy is untrusted and the node is not in a trusted state (R6).
+			st.LastRun.ErrorCode = "mof_integrity_failure"
 		}
-		return fmt.Errorf("engine: %d configuration(s) failed to apply", applyFailures)
+		return fmt.Errorf("engine: %d configuration(s) failed to apply", applyFailures+repairFailures)
 	}
 	return nil
 }
@@ -414,15 +411,36 @@ func (e *Engine) storedMofMatches(name, checksum string) bool {
 	return hex.EncodeToString(sum[:]) == checksum
 }
 
-// applyRequested downloads and applies each configuration the server wants.
-// It returns whether anything was applied, how many configurations failed,
-// whether any failure was a server refusal (4xx, R4), and the distinct unknown
-// action statuses seen (R2). An unknown status never applies; it is logged once
-// per value and surfaced as a report warning marker.
-func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (appliedAny bool, failures int, refused bool, unknown []string) {
+// applyRequested downloads and applies each configuration the server wants, and
+// first repairs any stored MOF that failed its integrity check (R6). It returns
+// whether anything was applied, how many integrity repairs failed, how many
+// configurations failed to apply, whether any failure was a server refusal (4xx,
+// R4), and the distinct unknown action statuses seen (R2). A config whose stored
+// MOF is tampered is re-downloaded (the server's checksum is authoritative) and
+// re-applied; a failed repair is never applied from the tampered copy.
+func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (appliedAny bool, repairFailures, failures int, refused bool, unknown []string) {
 	appliedAny = false
-	failures = 0
+
+	// R6: first restore every config whose stored MOF no longer matches its
+	// recorded checksum. Re-applying re-downloads the authoritative MOF and
+	// writes a correct copy; a failed restore leaves the local copy untrusted.
+	repaired := map[string]bool{}
+	for _, name := range e.storedIntegrityFailures(st) {
+		repaired[name] = true
+		if err := e.applyOne(ctx, st, name); err != nil {
+			repairFailures++
+			e.info("apply", "integrity repair failed", map[string]any{
+				"config_name": name,
+				"error":       err.Error(),
+			})
+		}
+	}
+
 	for _, d := range action.Details {
+		if repaired[d.ConfigurationName] {
+			// Already handled (repaired or a repair failed) above.
+			continue
+		}
 		if !e.shouldApply(d) {
 			continue
 		}
@@ -439,7 +457,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		}
 		appliedAny = true
 	}
-	return appliedAny, failures, refused, unknownStatusValues(action.Details)
+	return appliedAny, repairFailures, failures, refused, unknownStatusValues(action.Details)
 }
 
 // unknownStatusValues returns the distinct unknown status values in the response,
@@ -496,6 +514,14 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		return err
 	}
 	defer e.removeRunDir(runDir)
+
+	// Verify the run copy before applying (brief §7.4 "no gap between check and
+	// use"): a tamper between the download and the apply is detected here and the
+	// run is never applied from that copy (R6).
+	if err := e.verifyRunCopy(configName, checksum, runDir); err != nil {
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
+		return fmt.Errorf("verify run copy for %q: %w", configName, err)
+	}
 
 	res, err := e.Script.Apply(ctx, runDir)
 	if err != nil {
@@ -615,12 +641,12 @@ func unknownActionStatuses(details []ActionDetail) map[string]bool {
 // success); the collected run status supplies the per-resource StatusData, the
 // reboot flag and the errors (F4). The StatusData carries the MOF MetaData the
 // server reads to detect an applied configuration.
-func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, failures int, unknownStatuses []string) report.WireReport {
+func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, repairFailures, failures int, unknownStatuses []string) report.WireReport {
 	status := "Success"
 	if !appliedAny {
 		status = "InDesiredState"
 	}
-	if failures > 0 {
+	if failures > 0 || repairFailures > 0 {
 		status = "Failure"
 	}
 
@@ -647,6 +673,11 @@ func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID stri
 	}
 	if len(unknownStatuses) > 0 {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "unknown-action-status"})
+	}
+	// A stored MOF that failed integrity and could not be re-downloaded is a
+	// tamper/accident the operator must see (brief §7.4, R6).
+	if repairFailures > 0 {
+		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity"})
 	}
 	return e.buildReport(ctx, st, jobID, start, res)
 }
