@@ -286,6 +286,37 @@ func TestProxyFuncRoutingAndBypass(t *testing.T) {
 	}
 }
 
+// TestProxyWildcardRequiresDotBoundary is the review's S6 regression: a bypass
+// wildcard must require a dot boundary so `*example.com` does not match
+// `badexample.com`.
+func TestProxyWildcardRequiresDotBoundary(t *testing.T) {
+	pf := proxyFunc("http://proxy:8080", []string{"*.example.com", "*internal"})
+	mk := func(host string) *http.Request {
+		r, _ := http.NewRequest(http.MethodGet, "https://"+host+"/x", nil)
+		return r
+	}
+	// A subdomain of example.com is bypassed.
+	if got, _ := pf(mk("a.example.com")); got != nil {
+		t.Fatalf("a.example.com should be bypassed")
+	}
+	// The bare domain is bypassed too.
+	if got, _ := pf(mk("example.com")); got != nil {
+		t.Fatalf("example.com should be bypassed")
+	}
+	// A name that merely ends in "example.com" without a dot boundary is NOT
+	// bypassed (S6).
+	if got, _ := pf(mk("badexample.com")); got == nil {
+		t.Fatalf("badexample.com must NOT be bypassed by *.example.com")
+	}
+	// A bare `*internal` is exact-only: it bypasses "internal" but not "xinternal".
+	if got, _ := pf(mk("internal")); got != nil {
+		t.Fatalf("internal should be bypassed by *internal")
+	}
+	if got, _ := pf(mk("xinternal")); got == nil {
+		t.Fatalf("xinternal must NOT be bypassed by *internal")
+	}
+}
+
 func TestProxyRoutesThroughProxy(t *testing.T) {
 	var seen int32
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

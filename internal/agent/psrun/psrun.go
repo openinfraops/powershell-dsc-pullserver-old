@@ -5,10 +5,14 @@ package psrun
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,18 +27,34 @@ type Runner struct {
 	// timeout bounds a single script invocation. LCM operations can be slow
 	// (a full apply), so this is configurable.
 	timeout time.Duration
+	// scriptDir is the directory the verified script is written to before it is
+	// run. It must be the agent's protected directory (S2); a temporary directory
+	// is used only when the caller does not set it (tests).
+	scriptDir string
 	// env is injectable for tests.
 	env func() []string
 	// run is the underlying exec head; nil uses exec.CommandContext.
 	run func(ctx context.Context, name string, args ...string) *exec.Cmd
 }
 
-// New returns a Runner with the given per-invocation timeout.
+// New returns a Runner with the given per-invocation timeout. The script is
+// written to a temporary directory until SetScriptDir points it at the agent's
+// protected directory (S2).
 func New(timeout time.Duration) *Runner {
 	return &Runner{
 		powershell: powershellName(),
 		timeout:    timeout,
+		scriptDir:  os.TempDir(),
 		env:        os.Environ,
+	}
+}
+
+// SetScriptDir sets the directory scripts are written to before execution. It
+// must be the agent's protected, Administrators/SYSTEM-only directory so a local
+// user cannot replace a script between verification and execution (review S2).
+func (r *Runner) SetScriptDir(dir string) {
+	if dir != "" {
+		r.scriptDir = dir
 	}
 }
 
@@ -118,30 +138,24 @@ func (r *Runner) Run(ctx context.Context, s Script) (Result, error) {
 		return res, &ErrIntegrity{Script: s.Name, Err: err}
 	}
 
-	// Write the verified script to a temp file so PowerShell can -File it. The
-	// file is created with restrictive permissions (0600) and removed after.
-	tmp, err := os.CreateTemp("", "dsc-agent-*.ps1")
+	// Write the verified script into the agent's protected directory so it is
+	// hashed and executed from a location a local user cannot tamper with (S2).
+	// The file is written atomically and the on-disk bytes are re-hashed against
+	// the expected digest immediately before execution (no gap between verify and
+	// use). If the directory is not set, a temp file is used (tests/dev).
+	scriptPath, err := r.writeScript(s.Name, data)
 	if err != nil {
-		return res, fmt.Errorf("psrun: create temp: %w", err)
+		return res, err
 	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName)
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return res, fmt.Errorf("psrun: write script: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return res, fmt.Errorf("psrun: close script: %w", err)
-	}
-	if fi, err := os.Stat(tmpName); err == nil {
-		_ = os.Chmod(tmpName, fi.Mode().Perm())
+	if err := r.verifyOnDisk(s.Name, scriptPath); err != nil {
+		return res, &ErrIntegrity{Script: s.Name, Err: err}
 	}
 
 	// Build the argument list. The script file itself is a positional argument;
 	// the allow-listed args are passed through as-is (they are already validated
 	// to be safe). Only stdout is captured for JSON; stderr is kept separate so
 	// PowerShell diagnostics never pollute the JSON stream.
-	args := append([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", tmpName}, s.Args...)
+	args := append([]string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", scriptPath}, s.Args...)
 	cmd := r.command(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
@@ -185,23 +199,134 @@ func (r *Runner) command(ctx context.Context, args ...string) *exec.Cmd {
 	return exec.CommandContext(ctx, r.powershell, args...)
 }
 
-// checkArgs verifies every argument is permitted for the script. A token that
-// begins with `-` is a switch and must be in the script's allow-list. A bare
-// token (a value, e.g. a MOF path) is accepted so the engine can pass a dynamic
-// value to an allowed switch, but a bare token is never a switch, so it cannot
-// inject arbitrary PowerShell options.
+// checkArgs verifies every argument is permitted for the script and that the
+// value of a switch matches its declared pattern (review S3). A token that
+// begins with `-` is a switch and must be in the script's allow-list; a value
+// that follows a value-bearing switch is validated against the switch's pattern.
+// A bare positional token is only accepted when it is a declared bare value
+// (e.g. the LCM action "get"/"test"/"apply"), so no unvalidated server text can
+// reach a script argument.
 func checkArgs(meta scripts.Script, args []string) error {
-	allowed := map[string]bool{}
+	allowed := map[string]bool{}     // switches (with and without leading dash)
+	bareAllowed := map[string]bool{} // declared positional values
 	for _, a := range meta.PermittedArgs {
-		allowed["-"+strings.TrimLeft(a, "-")] = true
-		allowed[strings.TrimLeft(a, "-")] = true
-	}
-	for _, a := range args {
+		t := strings.TrimLeft(a, "-")
 		if strings.HasPrefix(a, "-") {
-			if !allowed[a] {
+			allowed["-"+t] = true
+			allowed[t] = true
+		}
+	}
+	for _, a := range meta.PermittedArgs {
+		if strings.HasPrefix(a, "-") {
+			continue
+		}
+		if allowed[a] {
+			// It is the dash-less alias of a switch, not a positional value.
+			continue
+		}
+		bareAllowed[a] = true
+	}
+	re := map[string]*regexp.Regexp{}
+	for k, pat := range meta.ArgValuePatterns {
+		if expr, err := regexp.Compile(pat); err == nil {
+			re[strings.TrimLeft(k, "-")] = expr
+		}
+	}
+
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if !strings.HasPrefix(a, "-") {
+			if !bareAllowed[a] {
 				return &ErrArgNotAllowed{Script: meta.Name, Arg: a}
 			}
+			continue
 		}
+		if !allowed[a] {
+			return &ErrArgNotAllowed{Script: meta.Name, Arg: a}
+		}
+		// If this switch declares a value pattern, the value must be present and
+		// match the pattern (S3).
+		key := strings.TrimLeft(a, "-")
+		if expr, ok := re[key]; ok {
+			if i+1 >= len(args) {
+				return &ErrArgNotAllowed{Script: meta.Name, Arg: a + " (missing value)"}
+			}
+			v := args[i+1]
+			if strings.HasPrefix(v, "-") || !expr.MatchString(v) {
+				return &ErrArgNotAllowed{Script: meta.Name, Arg: v}
+			}
+			i++ // consume the validated value
+		}
+	}
+	return nil
+}
+
+// writeScript writes data to r.scriptDir\<name> atomically (temp file then
+// rename) and returns the path. The directory is created if missing. The script
+// is written 0600 so a local user cannot read or replace it (S2).
+func (r *Runner) writeScript(name string, data []byte) (string, error) {
+	dir := r.scriptDir
+	if dir == "" {
+		dir = os.TempDir()
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("psrun: create script dir: %w", err)
+	}
+	dst := filepath.Join(dir, name+".ps1")
+	tmp, err := os.CreateTemp(dir, ".script-*.tmp")
+	if err != nil {
+		return "", fmt.Errorf("psrun: create temp script: %w", err)
+	}
+	tmpName := tmp.Name()
+	defer os.Remove(tmpName) // no-op after rename
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("psrun: write script: %w", err)
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("psrun: chmod script: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		tmp.Close()
+		return "", fmt.Errorf("psrun: sync script: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return "", fmt.Errorf("psrun: close script: %w", err)
+	}
+	if err := os.Rename(tmpName, dst); err != nil {
+		if rmErr := os.Remove(dst); rmErr != nil && !os.IsNotExist(rmErr) {
+			return "", fmt.Errorf("psrun: remove existing script: %w", rmErr)
+		}
+		if err := os.Rename(tmpName, dst); err != nil {
+			return "", fmt.Errorf("psrun: rename script: %w", err)
+		}
+	}
+	return dst, nil
+}
+
+// verifyOnDisk re-reads the script from disk and re-hashes it against the
+// embedded digest before execution, so a script swapped between verification and
+// run is caught (S2). It returns an error naming the script.
+func (r *Runner) verifyOnDisk(name string, path string) error {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return fmt.Errorf("psrun: read script %s: %w", name, err)
+	}
+	meta, ok := scripts.Lookup(name)
+	if !ok {
+		return fmt.Errorf("psrun: unknown script %q", name)
+	}
+	// The embedded bytes are normalised (BOM/CRLF) before hashing; compare the
+	// on-disk bytes against the same canonical form.
+	norm := scripts.Normalize(data)
+	expected, err := scripts.SHA256(meta.Filename)
+	if err != nil {
+		return err
+	}
+	sum := sha256.Sum256(norm)
+	if hex.EncodeToString(sum[:]) != expected {
+		return fmt.Errorf("psrun: script %s on disk does not match its verified hash", name)
 	}
 	return nil
 }

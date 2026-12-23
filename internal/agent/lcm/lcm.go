@@ -10,6 +10,7 @@ package lcm
 import (
 	"context"
 	"fmt"
+	"os"
 	"time"
 )
 
@@ -118,6 +119,20 @@ func IsNeutral(s Settings, certificateID string) bool {
 // elsewhere it returns an unsupported error.
 func NewManager() Manager {
 	return newPlatformManager()
+}
+
+// scriptDir is the directory the embedded LCM scripts are written to before
+// execution (review S2). It defaults to the OS temp dir; the agent must point it
+// at its protected directory with SetScriptDir so a local user cannot replace a
+// script between verification and execution.
+var scriptDir = os.TempDir()
+
+// SetScriptDir configures the directory the LCM scripts are written to before
+// execution. It must be the agent's protected directory (review S2).
+func SetScriptDir(dir string) {
+	if dir != "" {
+		scriptDir = dir
+	}
 }
 
 // ErrUnsupported is returned when LCM management is not available on the

@@ -14,6 +14,26 @@ import (
 //go:embed *.ps1
 var content embed.FS
 
+// Argument value patterns (review S3). They constrain the value that follows a
+// switch so no unvalidated server text reaches a script argument. A value is
+// rejected before the script runs when it does not match.
+const (
+	// absPathRe matches an absolute path (Windows drive or a rooted POSIX path)
+	// with no shell metacharacters or control characters.
+	absPathRe = `^([A-Za-z]:[\\/]|/)[^;|&<>\r\n]*$`
+	// refreshModeRe matches the valid LCM refresh modes.
+	refreshModeRe = `^(Push|Pull|Disabled)$`
+	// configModeRe matches the valid LCM configuration modes.
+	configModeRe = `^(ApplyOnly|ApplyAndMonitor|ApplyAndAutoCorrect)$`
+	// boolRe matches a boolean literal.
+	boolRe = `^(true|false)$`
+	// thumbprintRe matches a certificate thumbprint (SHA-1, 40 hex chars).
+	thumbprintRe = `^[0-9a-fA-F]{40}$`
+	// freeTextRe matches a possibly-empty, bounded, control-free value (used for
+	// the repository manager blobs the restore script re-applies).
+	freeTextRe = `^[^;\r\n]{0,4096}$`
+)
+
 // Script identifies an embedded PowerShell script.
 type Script struct {
 	// Name is the script's short name (e.g. "lcm"), also used as a log/trace
@@ -26,6 +46,11 @@ type Script struct {
 	// PermittedArgs are the allow-listed arguments for this script (WP6):
 	// psrun rejects any argument not in this list.
 	PermittedArgs []string
+	// ArgValuePatterns, when set for a switch, constrains the value that follows
+	// it (keyed by the switch without the leading dash, e.g. "RunDir"). A value
+	// that fails the pattern is rejected (review S3) so no unvalidated server text
+	// reaches a script argument.
+	ArgValuePatterns map[string]string
 }
 
 // scripts is the registry of embedded scripts. Order is deterministic.
@@ -40,12 +65,22 @@ var scripts = []Script{
 		Name:          "apply",
 		Filename:      "apply.ps1",
 		Path:          "apply",
-		PermittedArgs: []string{"-MofPath", "-ModulePath", "-Force", "MofPath", "ModulePath", "Force"},
+		PermittedArgs: []string{"-RunDir", "-ModulePath", "-Force", "RunDir", "ModulePath", "Force"},
+		ArgValuePatterns: map[string]string{
+			"RunDir":     absPathRe,
+			"ModulePath": absPathRe,
+		},
 	},
 	{
 		Name:          "report",
 		Filename:      "report.ps1",
 		Path:          "report",
+		PermittedArgs: []string{"-Json", "Json"},
+	},
+	{
+		Name:          "test-state",
+		Filename:      "test-state.ps1",
+		Path:          "test-state",
 		PermittedArgs: []string{"-Json", "Json"},
 	},
 	{
@@ -64,6 +99,12 @@ var scripts = []Script{
 			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
 			"-CertificateID", "CertificateID",
 		},
+		ArgValuePatterns: map[string]string{
+			"RefreshMode":        refreshModeRe,
+			"ConfigurationMode":  configModeRe,
+			"RebootNodeIfNeeded": boolRe,
+			"CertificateID":      thumbprintRe,
+		},
 	},
 	{
 		Name:     "restore-lcm-mode",
@@ -76,6 +117,14 @@ var scripts = []Script{
 			"-CertificateID", "CertificateID",
 			"-ConfigurationRepositoryWeb", "ConfigurationRepositoryWeb",
 			"-ReportServerWeb", "ReportServerWeb",
+		},
+		ArgValuePatterns: map[string]string{
+			"RefreshMode":                refreshModeRe,
+			"ConfigurationMode":          configModeRe,
+			"RebootNodeIfNeeded":         boolRe,
+			"CertificateID":              thumbprintRe,
+			"ConfigurationRepositoryWeb": freeTextRe,
+			"ReportServerWeb":            freeTextRe,
 		},
 	},
 	{
@@ -166,8 +215,9 @@ func All() []Script {
 // (WP6). Regenerate with: Get-FileHash internal/agent/scripts/*.ps1 -Algorithm SHA256.
 var hashes = map[string]string{
 	"lcm.ps1":                   "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
-	"apply.ps1":                 "f5aef161bd67a5b6be69b3392a9216bf48dfc0fdd5a09ef2f0e6a15a482f8944",
-	"report.ps1":                "9bd24bd1791ae5e72489c12d19043b8e95c20a62e6c1b2ed6ae0b17800f0a596",
+	"apply.ps1":                 "459b4c7b33b205321a657147bd7de1f70cdbe4ca8c35ed5042d8925d859dcc44",
+	"report.ps1":                "30fd43c0774e8e57dfa1a246aded09da069ac70ac4fa021fc785fcd4b2ded21d",
+	"test-state.ps1":            "d5e0e8b5daf3c1f103ed66b924ffa656431c478f02354a37f79b59e3ebb34cc1",
 	"get-lcm-settings.ps1":      "48781221cbd16bbeaeb82568e9dadc40ff3de1300629cf33b5895626de334b79",
 	"set-lcm-agent-mode.ps1":    "8039fb1bb5491444fbd35bddb56acfa1e94fdb26112e7e3380604a33c8e8909f",
 	"restore-lcm-mode.ps1":      "099b1c4ffe7194b0d9fe1b08642e7d2278cdc7acb22ac7ce4b8bfda3e3e5bf75",
@@ -178,4 +228,19 @@ var hashes = map[string]string{
 func hashFor(data []byte) string {
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
+}
+
+// Normalize strips a UTF-8 BOM (if present) and converts CRLF line endings to LF.
+// It is exported so psrun can hash the on-disk script bytes in the same canonical
+// form used when the embedded hash was computed (review S2).
+func Normalize(data []byte) []byte { return normalize(data) }
+
+// SHA256 returns the registered expected SHA-256 (lowercase hex) for a script
+// filename. It is used by psrun to re-verify a script on disk before running it.
+func SHA256(filename string) (string, error) {
+	want, ok := hashes[filename]
+	if !ok {
+		return "", fmt.Errorf("scripts: no hash registered for %s", filename)
+	}
+	return want, nil
 }

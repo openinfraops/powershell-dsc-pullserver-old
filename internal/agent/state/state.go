@@ -59,8 +59,11 @@ type State struct {
 	// restart or crash (WP8). It is only written at enrolment; it survives a
 	// process restart because it lives in the state file, not in memory.
 	LCMPrevious *lcm.Settings `json:"lcm_previous,omitempty"`
-	LastRun     RunInfo       `json:"last_run"`
-	Runs        []RunInfo     `json:"runs"`
+	// ReportedSwitch records that the lcm-to-agent-switch event was already added
+	// to a report, so it is only sent once (brief WP4 / SendReport marker).
+	ReportedSwitch bool      `json:"reported_switch"`
+	LastRun        RunInfo   `json:"last_run"`
+	Runs           []RunInfo `json:"runs"`
 }
 
 // Store persists State to a single file.

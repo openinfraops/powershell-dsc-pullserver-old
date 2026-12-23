@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/sched"
@@ -55,33 +56,47 @@ func (a *App) runService(ctx context.Context) error {
 		return err
 	}
 
-	// Drive refresh and consistency cycles with jitter (WP5) and the engine as
-	// the run body (WP7). A per-run timeout bounds a slow LCM apply.
-	refresh := sched.New()
-	refresh.SetClock(time.Now, time.Now().UnixNano())
-	consist := sched.New()
-	consist.SetClock(time.Now, time.Now().UnixNano()^0x9e3779b9)
+	// Drive refresh and consistency cycles with ONE scheduler so they share a
+	// single process-wide run lock and never apply concurrently (review F7). The
+	// policy is re-read from the config before each run so changes take effect at
+	// the next cycle, not only at service start.
+	sch := sched.New()
+	sch.SetClock(time.Now, time.Now().UnixNano())
+
+	refreshJob := sched.Job{
+		Name:     "refresh",
+		Interval: time.Duration(engine.Config.Policy.RefreshIntervalMinutes) * time.Minute,
+		Timeout:  engine.RunTimeout(),
+		Jitter:   refreshJitter,
+	}
+	consistJob := sched.Job{
+		Name:     "consistency",
+		Interval: time.Duration(engine.Config.Policy.ConsistencyIntervalMinutes) * time.Minute,
+		Timeout:  engine.RunTimeout(),
+		Jitter:   refreshJitter,
+	}
 
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = refresh.Run(ctx, sched.Job{
-			Name:     "refresh",
-			Interval: time.Duration(engine.Config.Policy.RefreshIntervalMinutes) * time.Minute,
-			Timeout:  engine.RunTimeout(),
-			Jitter:   refreshJitter,
-		}, engine.Run)
+		_ = sch.Run(ctx, refreshJob, func(ctx context.Context) error {
+			a.reloadPolicy(engine, logger)
+			return engine.Run(ctx)
+		})
 	}()
-	go func() {
-		defer wg.Done()
-		_ = consist.Run(ctx, sched.Job{
-			Name:     "consistency",
-			Interval: time.Duration(engine.Config.Policy.ConsistencyIntervalMinutes) * time.Minute,
-			Timeout:  engine.RunTimeout(),
-			Jitter:   refreshJitter,
-		}, engine.Run)
-	}()
+
+	// ApplyOnly never runs a consistency check (WP5 / review F7).
+	if engine.Config.Policy.ConfigurationMode != "ApplyOnly" {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_ = sch.Run(ctx, consistJob, func(ctx context.Context) error {
+				a.reloadPolicy(engine, logger)
+				return engine.RunConsistency(ctx)
+			})
+		}()
+	}
 
 	// Watch that the LCM is still neutralised and report (do not fight) if it is
 	// changed behind the agent (WP8).
@@ -93,6 +108,18 @@ func (a *App) runService(ctx context.Context) error {
 	wg.Wait()
 	logger.Info("svc", "service stopped", nil)
 	return nil
+}
+
+// reloadPolicy re-reads the config into the engine so a changed policy (mode,
+// intervals, reboot flag) takes effect at the next cycle without a restart
+// (review F7). A reload failure is logged and the previous policy is kept.
+func (a *App) reloadPolicy(eng *engine.Engine, logger *logx.Logger) {
+	cfg, err := config.Load(a.ConfigPath)
+	if err != nil {
+		logger.Warn("svc", "policy reload failed; using previous policy", map[string]any{"error": err.Error()})
+		return
+	}
+	eng.Config = cfg
 }
 
 // runLcmNeutralCheck periodically verifies the LCM stayed neutralised.

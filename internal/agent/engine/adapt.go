@@ -2,9 +2,11 @@ package engine
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 )
 
 // pullAdapter adapts a *dscpm.Client to the Puller interface for the engine. It
@@ -63,23 +65,23 @@ func (p *pullAdapter) ModuleContent(ctx context.Context, moduleName, moduleVersi
 	return data, verified, nil
 }
 
-func (p *pullAdapter) SendReport(ctx context.Context, agentID string, report Report) error {
-	rep := dscpm.Report{
-		JobId:               report.JobId,
-		OperationType:       report.OperationType,
-		RefreshMode:         report.RefreshMode,
-		Status:              report.Status,
-		ReportFormatVersion: report.ReportFormatVersion,
-		StartTime:           report.StartTime,
-		EndTime:             report.EndTime,
-		RebootRequested:     report.RebootRequested,
-		Errors:              report.Errors,
-		StatusData:          report.StatusData,
+func (p *pullAdapter) SendReport(ctx context.Context, agentID string, rep report.WireReport) error {
+	dsc := dscpm.Report{
+		JobId:               rep.JobId,
+		OperationType:       rep.OperationType,
+		RefreshMode:         rep.RefreshMode,
+		Status:              rep.Status,
+		ReportFormatVersion: rep.ReportFormatVersion,
+		StartTime:           rep.StartTime,
+		EndTime:             rep.EndTime,
+		RebootRequested:     rep.RebootRequested,
+		Errors:              rep.Errors,
+		StatusData:          rep.StatusData,
 	}
-	for _, kv := range report.AdditionalData {
-		rep.AdditionalData = append(rep.AdditionalData, dscpm.KeyValue{Key: kv.Key, Value: kv.Value})
+	for _, kv := range rep.AdditionalData {
+		dsc.AdditionalData = append(dsc.AdditionalData, dscpm.KeyValue{Key: kv.Key, Value: kv.Value})
 	}
-	_, err := p.c.SendReport(ctx, agentID, rep)
+	_, err := p.c.SendReport(ctx, agentID, dsc)
 	return err
 }
 
@@ -93,18 +95,98 @@ func NewScripter(r *psrun.Runner) Scripter {
 	return &scriptAdapter{r: r}
 }
 
-func (s *scriptAdapter) Apply(ctx context.Context, mofPath string) (scriptResult, error) {
-	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-MofPath", mofPath}})
+// Apply runs apply.ps1 against the per-run directory and maps the JSON result to
+// an ApplyResult. A non-zero exit code is preserved as a failure signal (F3).
+func (s *scriptAdapter) Apply(ctx context.Context, runDir string) (ApplyResult, error) {
+	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-RunDir", runDir}})
 	if err != nil {
-		return scriptResult{}, err
+		return ApplyResult{}, err
 	}
-	return scriptResult{Value: res.Value}, nil
+	out := ApplyResult{
+		Status:          jsonString(res.Value, "Status"),
+		RebootRequested: jsonBool(res.Value, "RebootRequested"),
+		Errors:          jsonStrings(res.Value, "Errors"),
+		StatusData:      jsonStrings(res.Value, "StatusData"),
+	}
+	// A non-zero exit code or a non-success status is a failure, never a success.
+	if res.ExitCode != 0 {
+		if out.Status == "" {
+			out.Status = "Failure"
+		}
+		out.Errors = append(out.Errors, fmt.Sprintf("apply script exited with code %d", res.ExitCode))
+	}
+	return out, nil
 }
 
-func (s *scriptAdapter) GetLcmStatus(ctx context.Context) (scriptResult, error) {
-	res, err := s.r.Run(ctx, psrun.Script{Name: "lcm", Args: []string{"get"}})
+// TestState runs test-state.ps1 and maps the result.
+func (s *scriptAdapter) TestState(ctx context.Context) (TestResult, error) {
+	res, err := s.r.Run(ctx, psrun.Script{Name: "test-state", Args: []string{"-Json"}})
 	if err != nil {
-		return scriptResult{}, err
+		return TestResult{}, err
 	}
-	return scriptResult{Value: res.Value}, nil
+	return TestResult{
+		InDesiredState: jsonBool(res.Value, "InDesiredState"),
+		Errors:         jsonStrings(res.Value, "Errors"),
+	}, nil
+}
+
+// Report runs report.ps1 and maps the collected run status.
+func (s *scriptAdapter) Report(ctx context.Context) (RunStatus, error) {
+	res, err := s.r.Run(ctx, psrun.Script{Name: "report", Args: []string{"-Json"}})
+	if err != nil {
+		return RunStatus{}, err
+	}
+	return RunStatus{
+		JobId:           jsonString(res.Value, "JobId"),
+		Status:          jsonString(res.Value, "Status"),
+		StartTime:       jsonString(res.Value, "StartTime"),
+		EndTime:         jsonString(res.Value, "EndTime"),
+		RebootRequested: jsonBool(res.Value, "RebootRequested"),
+		Errors:          jsonStrings(res.Value, "Errors"),
+		StatusData:      jsonStrings(res.Value, "StatusData"),
+	}, nil
+}
+
+// jsonString reads a string field from a JSON map (empty when missing).
+func jsonString(m map[string]any, key string) string {
+	if v, ok := m[key]; ok {
+		if s, ok := v.(string); ok {
+			return s
+		}
+		if f, ok := v.(float64); ok {
+			return fmt.Sprintf("%v", f)
+		}
+	}
+	return ""
+}
+
+// jsonBool reads a bool field (false when missing or non-bool).
+func jsonBool(m map[string]any, key string) bool {
+	if v, ok := m[key]; ok {
+		if b, ok := v.(bool); ok {
+			return b
+		}
+	}
+	return false
+}
+
+// jsonStrings reads a string slice field; a single string is wrapped.
+func jsonStrings(m map[string]any, key string) []string {
+	if v, ok := m[key]; ok {
+		switch t := v.(type) {
+		case []any:
+			out := make([]string, 0, len(t))
+			for _, e := range t {
+				if s, ok := e.(string); ok {
+					out = append(out, s)
+				}
+			}
+			return out
+		case string:
+			if t != "" {
+				return []string{t}
+			}
+		}
+	}
+	return nil
 }

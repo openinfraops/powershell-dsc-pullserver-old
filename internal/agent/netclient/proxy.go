@@ -55,13 +55,30 @@ func isLocal(host string) bool {
 	return !strings.Contains(host, ".")
 }
 
-// wildcardMatch matches host against a pattern that may start with `*` (e.g.
-// "*.example.com"); otherwise it does an exact, case-insensitive match.
+// wildcardMatch matches host against a pattern that may be a `*.` wildcard
+// (e.g. "*.example.com"); otherwise it is an exact, case-insensitive match. A
+// wildcard requires a dot boundary (review S6): `*example.com` matches only
+// "example.com", never "badexample.com", and `*.example.com` matches
+// "example.com" and its subdomains but not an unrelated suffix.
 func wildcardMatch(host, pattern string) bool {
 	host = strings.ToLower(host)
 	pattern = strings.ToLower(pattern)
-	if strings.HasPrefix(pattern, "*") {
-		return strings.HasSuffix(host, strings.TrimPrefix(pattern, "*"))
+	if host == pattern {
+		return true
 	}
-	return host == pattern
+	if !strings.HasPrefix(pattern, "*") {
+		return false
+	}
+	suffix := strings.TrimPrefix(pattern, "*")
+	if suffix == "" {
+		return true // "*" matches everything
+	}
+	if strings.HasPrefix(suffix, ".") {
+		// "*.example.com" -> suffix ".example.com". Match a subdomain or the bare
+		// domain, never a bare unrelated suffix.
+		bare := strings.TrimPrefix(suffix, ".")
+		return strings.HasSuffix(host, suffix) || host == bare
+	}
+	// A bare "*example.com" is only an exact match (no dot boundary, S6).
+	return host == suffix
 }

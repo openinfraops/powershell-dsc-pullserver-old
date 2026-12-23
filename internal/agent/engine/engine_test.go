@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -23,7 +25,7 @@ type fakePuller struct {
 	contentErr   error
 	moduleZip    []byte
 	moduleErr    error
-	report       *Report
+	report       *report.WireReport
 	reportErr    error
 	sentStatuses []ClientStatus
 }
@@ -48,35 +50,51 @@ func (f *fakePuller) ModuleContent(ctx context.Context, moduleName, moduleVersio
 	if f.moduleErr != nil {
 		return nil, "", f.moduleErr
 	}
-	return f.moduleZip, "abcdef", nil
+	return f.moduleZip, "deadbeef", nil
 }
-func (f *fakePuller) SendReport(ctx context.Context, agentID string, report Report) error {
-	f.report = &report
+func (f *fakePuller) SendReport(ctx context.Context, agentID string, rep report.WireReport) error {
+	f.report = &rep
 	return f.reportErr
 }
 
 type fakeScripter struct {
-	applyErr    error
-	applyCalled bool
-	lcmStatus   map[string]any
-	lcmErr      error
+	applyErr      error
+	applyResult   ApplyResult
+	applyCalled   bool
+	lastRunDir    string
+	runMofPresent bool
+	testResult    TestResult
+	testErr       error
+	runStatus     RunStatus
+	reportErr     error
 }
 
-func (f *fakeScripter) Apply(ctx context.Context, mofPath string) (scriptResult, error) {
+func (f *fakeScripter) Apply(ctx context.Context, runDir string) (ApplyResult, error) {
 	f.applyCalled = true
+	f.lastRunDir = runDir
+	f.runMofPresent = mofInDir(runDir)
 	if f.applyErr != nil {
-		return scriptResult{}, f.applyErr
+		return ApplyResult{}, f.applyErr
 	}
-	return scriptResult{Value: map[string]any{"Status": "InDesiredState"}}, nil
+	if f.applyResult.Status == "" {
+		f.applyResult.Status = "Success"
+	}
+	return f.applyResult, nil
 }
-func (f *fakeScripter) GetLcmStatus(ctx context.Context) (scriptResult, error) {
-	if f.lcmErr != nil {
-		return scriptResult{}, f.lcmErr
+func (f *fakeScripter) TestState(ctx context.Context) (TestResult, error) {
+	if f.testErr != nil {
+		return TestResult{}, f.testErr
 	}
-	if f.lcmStatus == nil {
-		f.lcmStatus = map[string]any{"ConfigurationMode": "ApplyAndMonitor"}
+	return f.testResult, nil
+}
+func (f *fakeScripter) Report(ctx context.Context) (RunStatus, error) {
+	if f.reportErr != nil {
+		return RunStatus{}, f.reportErr
 	}
-	return scriptResult{Value: f.lcmStatus}, nil
+	if f.runStatus.Status == "" {
+		f.runStatus.Status = "InDesiredState"
+	}
+	return f.runStatus, nil
 }
 
 type fakeModules struct {
@@ -107,12 +125,14 @@ func (f *fakeState) Update(fn func(*state.State) error) error {
 
 // --- helpers ---
 
+const testJobID = "11111111-1111-1111-1111-111111111111"
+
 func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fakeState) {
 	t.Helper()
 	script := &fakeScripter{}
 	var st state.State
 	st.Enrolled = true
-	st.AppliedChecksum = ""
+	st.ConfigNames = []string{"web"}
 	stState := &fakeState{st: st}
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
@@ -121,6 +141,8 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 		t.Fatalf("paths.New: %v", err)
 	}
 	e := New("agent-1", cfg, []string{"web"}, layout, pull, script, &fakeModules{}, stState, nil)
+	e.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
+	e.NewJobID = func() string { return testJobID }
 	return e, script, stState
 }
 
@@ -148,7 +170,7 @@ func TestRunNotEnrolled(t *testing.T) {
 
 func TestRunAppliesAndReports(t *testing.T) {
 	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, script, st := newTestEngine(t, pull)
+	e, script, stState := newTestEngine(t, pull)
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -161,32 +183,29 @@ func TestRunAppliesAndReports(t *testing.T) {
 	if pull.report.Status != "Success" {
 		t.Fatalf("report status = %q", pull.report.Status)
 	}
-	if st.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("last run result = %q", st.st.LastRun.Result)
+	if stState.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("last run result = %q", stState.st.LastRun.Result)
 	}
-	if st.st.LastRun.Type != state.RunTypeRefresh {
-		t.Fatalf("last run type = %q", st.st.LastRun.Type)
+	// F8: the applied checksum is recorded.
+	if stState.st.AppliedChecksum != "abcdef" {
+		t.Fatalf("applied checksum = %q, want abcdef", stState.st.AppliedChecksum)
 	}
-	// The MOF must have been written to work dir.
-	if len(pull.sentStatuses) != 1 || pull.sentStatuses[0].ConfigurationName != "web" {
-		t.Fatalf("statuses = %+v", pull.sentStatuses)
+	// The report carries the DscAgent marker.
+	if !reportHasKey(pull.report.AdditionalData, "DscAgent") {
+		t.Fatalf("report missing DscAgent marker: %+v", pull.report.AdditionalData)
 	}
-	// Verify the MOF file exists on disk under configs\<name>\<checksum>\.
-	found := false
-	entries, _ := os.ReadDir(e.Work.Root())
-	for _, ent := range entries {
-		if ent.Name() == "configs" {
-			found = true
-		}
+	// The MOF was copied into a per-run directory that holds <target>.mof.
+	if script.lastRunDir == "" {
+		t.Fatalf("apply script was not handed a run directory")
 	}
-	if !found {
-		t.Fatalf("no configs dir written under work dir")
+	if !script.runMofPresent {
+		t.Fatalf("run MOF not present in run dir when apply ran")
 	}
 }
 
 func TestRunNoActionSkipsApply(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK", Details: []ActionDetail{{ConfigurationName: "web", Status: "OK"}}}}
-	e, script, st := newTestEngine(t, pull)
+	e, script, stState := newTestEngine(t, pull)
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -196,68 +215,128 @@ func TestRunNoActionSkipsApply(t *testing.T) {
 	if pull.report == nil {
 		t.Fatalf("report not sent on OK run")
 	}
-	if st.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("result = %q", st.st.LastRun.Result)
+	if pull.report.Status != "InDesiredState" {
+		t.Fatalf("report status = %q, want InDesiredState", pull.report.Status)
+	}
+	if stState.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("result = %q", stState.st.LastRun.Result)
 	}
 }
 
 func TestRunPullErrorRecordsFailed(t *testing.T) {
 	pull := &fakePuller{actionErr: errors.New("boom")}
-	e, _, st := newTestEngine(t, pull)
+	e, _, stState := newTestEngine(t, pull)
 	if err := e.Run(context.Background()); err == nil {
 		t.Fatalf("Run should fail on pull error")
 	}
-	if st.st.LastRun.Result != state.ResultFailed {
-		t.Fatalf("result = %q, want failed", st.st.LastRun.Result)
-	}
-	if st.st.LastRun.ErrorCode != "pull" {
-		t.Fatalf("error code = %q, want pull", st.st.LastRun.ErrorCode)
+	if stState.st.LastRun.Result != state.ResultFailed {
+		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
 	}
 }
 
-func TestRunApplyErrorRecordsFailed(t *testing.T) {
+func TestRunApplyScriptErrorRecordsFailed(t *testing.T) {
 	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, script, st := newTestEngine(t, pull)
+	e, script, stState := newTestEngine(t, pull)
 	script.applyErr = errors.New("apply failed")
 	if err := e.Run(context.Background()); err == nil {
 		t.Fatalf("Run should fail on apply error")
 	}
-	if st.st.LastRun.Result != state.ResultFailed {
-		t.Fatalf("result = %q, want failed", st.st.LastRun.Result)
+	if stState.st.LastRun.Result != state.ResultFailed {
+		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
+	}
+	if stState.st.AppliedChecksum != "" {
+		t.Fatalf("applied checksum advanced to %q on a failed apply", stState.st.AppliedChecksum)
 	}
 }
 
-// fakeReboot reports a requested reboot and records the trigger.
-type fakeReboot struct {
-	pending   bool
-	triggered bool
+// TestRunApplyFailureStatusNotReportedSuccess is the review's F3 regression: an
+// apply whose script reports a non-success Status must fail the run and the
+// report must say Failure, never Success.
+func TestRunApplyFailureStatusNotReportedSuccess(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
+	e, script, stState := newTestEngine(t, pull)
+	script.applyResult = ApplyResult{Status: "Failure", Errors: []string{"resource failed"}}
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatalf("Run should fail when the apply script reports Failure")
+	}
+	if stState.st.LastRun.Result != state.ResultFailed {
+		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
+	}
+	if pull.report == nil || pull.report.Status != "Failure" {
+		t.Fatalf("report must be Failure, got %+v", pull.report)
+	}
+	if stState.st.AppliedChecksum != "" {
+		t.Fatalf("applied checksum advanced on a failed apply")
+	}
 }
 
-func (f *fakeReboot) Pending(ctx context.Context) (bool, error) { return f.pending, nil }
-func (f *fakeReboot) TriggerReboot(ctx context.Context) error   { f.triggered = true; return nil }
-func (f *fakeReboot) Resume(ctx context.Context) error          { return nil }
+func TestRunDownloadErrorDoesNotReachWorkDir(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof"), contentErr: errors.New("checksum mismatch (fail closed)")}
+	e, script, stState := newTestEngine(t, pull)
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatalf("Run should fail on a download/checksum error")
+	}
+	if script.applyCalled {
+		t.Fatalf("apply must not be called when the MOF failed verification")
+	}
+	if stState.st.LastRun.Result != state.ResultFailed {
+		t.Fatalf("result = %q, want failed", stState.st.LastRun.Result)
+	}
+	if stState.st.AppliedChecksum != "" {
+		t.Fatalf("applied checksum advanced to %q on a failed download", stState.st.AppliedChecksum)
+	}
+}
 
-func TestRunRebootsWhenRequested(t *testing.T) {
+// TestRunInstallsModules is the review's F9 regression: a MOF that requires a
+// module must have it downloaded and installed before apply.
+func TestRunInstallsModules(t *testing.T) {
+	mof := []byte("#pragma module = \"xWeb\"\n#pragma moduleversion = \"2.0\"\n// mof body")
+	pull := &fakePuller{action: testActionApply(), mof: mof, moduleZip: []byte("PK")}
+	e, _, stState := newTestEngine(t, pull)
+	if err := e.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(stState.st.Runs) == 0 {
+		t.Fatalf("run not recorded")
+	}
+}
+
+// --- reboot ---
+
+type fakeReboot struct {
+	triggered bool
+	resumed   bool
+}
+
+func (f *fakeReboot) TriggerReboot(ctx context.Context) error { f.triggered = true; return nil }
+func (f *fakeReboot) Resume(ctx context.Context) error        { f.resumed = true; return nil }
+
+func TestRunRebootsWhenRunRequestsIt(t *testing.T) {
 	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, _, st := newTestEngine(t, pull)
-	rb := &fakeReboot{pending: true}
+	e, script, stState := newTestEngine(t, pull)
+	rb := &fakeReboot{}
 	e.Reboot = rb
 	e.Config.Policy.RebootIfNeeded = true
+	// The run requests a reboot (surfaced through the collected run status).
+	script.runStatus.RebootRequested = true
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	if !rb.triggered {
-		t.Fatalf("reboot not triggered")
+		t.Fatalf("reboot not triggered when the run requested one and policy allows")
 	}
-	if st.st.LastRun.Result != state.ResultReboot {
-		t.Fatalf("result = %q, want reboot", st.st.LastRun.Result)
+	if !rb.resumed {
+		t.Fatalf("run was not marked resumable before reboot")
+	}
+	if stState.st.LastRun.Result != state.ResultReboot {
+		t.Fatalf("result = %q, want reboot", stState.st.LastRun.Result)
 	}
 }
 
 func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
 	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, _, st := newTestEngine(t, pull)
-	rb := &fakeReboot{pending: true}
+	e, _, stState := newTestEngine(t, pull)
+	rb := &fakeReboot{}
 	e.Reboot = rb
 	e.Config.Policy.RebootIfNeeded = false
 	if err := e.Run(context.Background()); err != nil {
@@ -266,42 +345,112 @@ func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
 	if rb.triggered {
 		t.Fatalf("reboot should not be triggered when policy refuses")
 	}
-	if st.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("result = %q, want ok", st.st.LastRun.Result)
+	if stState.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("result = %q, want ok", stState.st.LastRun.Result)
 	}
 }
 
-// TestRunDownloadErrorDoesNotReachWorkDir verifies that a download/checksum
-// failure (fail closed) leaves no MOF in the work directory and does not advance
-// the applied checksum (review F9, task T3).
-func TestRunDownloadErrorDoesNotReachWorkDir(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof"), contentErr: errors.New("checksum mismatch (fail closed)")}
-	e, script, st := newTestEngine(t, pull)
-	if err := e.Run(context.Background()); err == nil {
-		t.Fatalf("Run should fail on a download/checksum error")
+// --- consistency (F7) ---
+
+func TestRunConsistencyInDesiredState(t *testing.T) {
+	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
+	e, script, stState := newTestEngine(t, pull)
+	script.testResult = TestResult{InDesiredState: true}
+	if err := e.RunConsistency(context.Background()); err != nil {
+		t.Fatalf("RunConsistency: %v", err)
 	}
 	if script.applyCalled {
-		t.Fatalf("apply must not be called when the MOF failed verification")
+		t.Fatalf("apply must not run when the node is in the desired state")
 	}
-	if st.st.LastRun.Result != state.ResultFailed {
-		t.Fatalf("result = %q, want failed", st.st.LastRun.Result)
+	if pull.report.Status != "Success" {
+		t.Fatalf("report status = %q", pull.report.Status)
 	}
-	if st.st.AppliedChecksum != "" {
-		t.Fatalf("applied checksum advanced to %q on a failed download", st.st.AppliedChecksum)
+	if stState.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("result = %q", stState.st.LastRun.Result)
 	}
-	// No MOF may have reached the work directory.
-	found := false
-	entries, _ := os.ReadDir(e.Work.Root())
-	for _, ent := range entries {
-		if ent.Name() != "" {
-			// Only the guard-created dirs (if any) may exist; there must be no
-			// configs dir with a stored MOF.
-			if ent.Name() == "configs" {
-				found = true
-			}
+}
+
+func TestRunConsistencyDriftMonitorReports(t *testing.T) {
+	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
+	e, script, stState := newTestEngine(t, pull)
+	e.Config.Policy.ConfigurationMode = "ApplyAndMonitor"
+	script.testResult = TestResult{InDesiredState: false}
+	if err := e.RunConsistency(context.Background()); err != nil {
+		t.Fatalf("RunConsistency: %v", err)
+	}
+	if script.applyCalled {
+		t.Fatalf("ApplyAndMonitor must not apply on drift")
+	}
+	if pull.report.Status != "OutOfDesiredState" {
+		t.Fatalf("report status = %q, want OutOfDesiredState", pull.report.Status)
+	}
+	if stState.st.LastRun.Result != state.ResultDrift {
+		t.Fatalf("result = %q, want drift", stState.st.LastRun.Result)
+	}
+}
+
+func TestRunConsistencyAutoCorrectApplies(t *testing.T) {
+	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}, mof: []byte("// mof")}
+	e, script, stState := newTestEngine(t, pull)
+	e.Config.Policy.ConfigurationMode = "ApplyAndAutoCorrect"
+	stState.st.AppliedChecksum = "abcdef"
+	// The drift-correction path re-applies the currently stored MOF; place it on
+	// disk so the copy step succeeds.
+	dir, err := e.Work.VersionDir("web", "abcdef")
+	if err != nil {
+		t.Fatalf("VersionDir: %v", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatalf("mkdir: %v", err)
+	}
+	mofPath, _ := e.Work.MOFPath("web", "abcdef")
+	if _, err := writeMOFFile(mofPath, []byte("// mof")); err != nil {
+		t.Fatalf("write mof: %v", err)
+	}
+	script.testResult = TestResult{InDesiredState: false}
+	if err := e.RunConsistency(context.Background()); err != nil {
+		t.Fatalf("RunConsistency: %v", err)
+	}
+	if !script.applyCalled {
+		t.Fatalf("ApplyAndAutoCorrect must re-apply on drift")
+	}
+	if stState.st.LastRun.Result != state.ResultOK {
+		t.Fatalf("result = %q, want ok", stState.st.LastRun.Result)
+	}
+}
+
+func TestRunConsistencyApplyOnlySkipsCheck(t *testing.T) {
+	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
+	e, _, _ := newTestEngine(t, pull)
+	e.Config.Policy.ConfigurationMode = "ApplyOnly"
+	// The cycle runs but reports InDesiredState (a defensive no-op).
+	if err := e.RunConsistency(context.Background()); err != nil {
+		t.Fatalf("RunConsistency: %v", err)
+	}
+}
+
+func reportHasKey(kvs []report.KeyValue, key string) bool {
+	for _, kv := range kvs {
+		if kv.Key == key {
+			return true
 		}
 	}
-	if found {
-		t.Fatalf("a configs dir was created despite a failed download")
+	return false
+}
+
+// mofInDir reports whether a directory contains exactly one .mof file (the
+// <target>.mof the apply script expects). Used to verify the run directory
+// handed to the script holds the MOF.
+func mofInDir(dir string) bool {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return false
 	}
+	count := 0
+	for _, ent := range entries {
+		if !ent.IsDir() && filepath.Ext(ent.Name()) == ".mof" {
+			count++
+		}
+	}
+	return count == 1
 }

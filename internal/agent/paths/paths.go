@@ -99,6 +99,16 @@ func (l *Layout) RunMOF(jobID string) (string, error) {
 	return filepath.Join(dir, l.TargetMOFName()), nil
 }
 
+// RunMOFWithinDir is the target MOF file path inside an already-resolved per-run
+// directory. It lets the engine hand an absolute run directory to the apply
+// script while keeping the file name (and thus the path) owned by the layout.
+func (l *Layout) RunMOFWithinDir(runDir string) (string, error) {
+	if runDir == "" {
+		return "", fmt.Errorf("paths: empty run dir")
+	}
+	return filepath.Join(filepath.Clean(runDir), l.TargetMOFName()), nil
+}
+
 // ModuleCacheDir is where module zips are staged during install:
 //
 //	modules\cache

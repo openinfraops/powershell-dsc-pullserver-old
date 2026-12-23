@@ -26,7 +26,9 @@ type platformManager struct {
 }
 
 func newPlatformManager() Manager {
-	return &platformManager{run: psrun.New(lcmScriptTimeout)}
+	r := psrun.New(lcmScriptTimeout)
+	r.SetScriptDir(scriptDir)
+	return &platformManager{run: r}
 }
 
 // lcmScriptTimeout bounds one LCM script invocation. A meta-configuration

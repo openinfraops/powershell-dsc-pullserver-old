@@ -13,6 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
@@ -91,6 +92,9 @@ func (a *App) newEnrolFlow() (*enrol.Flow, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The LCM manager writes its embedded scripts into the protected directory
+	// (review S2), so a local user cannot replace them between hash-verify and run.
+	lcm.SetScriptDir(a.protectedScriptDir())
 	return &enrol.Flow{
 		Registrar: client,
 		LCM:       a.lcmManager(),
@@ -98,6 +102,13 @@ func (a *App) newEnrolFlow() (*enrol.Flow, error) {
 		Hostname:  hostname,
 		AgentVers: version.Short(),
 	}, nil
+}
+
+// protectedScriptDir returns the directory the embedded PowerShell scripts are
+// written to before execution (review S2). It lives under the agent data
+// directory, which is hardened to SYSTEM/Administrators only.
+func (a *App) protectedScriptDir() string {
+	return filepath.Join(filepath.Dir(a.ConfigPath), "scripts")
 }
 
 // newEngine builds the engine and all of its dependencies from the config file
@@ -122,8 +133,11 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		return nil, err
 	}
 
-	// The executor for the embedded PowerShell scripts (WP6).
+	// The executor for the embedded PowerShell scripts (WP6). The scripts are
+	// written into the agent's protected directory so a local user cannot replace
+	// a script between verification and execution (review S2).
 	runner := psrun.New(15 * time.Minute)
+	runner.SetScriptDir(a.protectedScriptDir())
 
 	// The on-disk layout (brief §7.4). The MOF target node name is the machine
 	// host name. VERIFY(T9): whether this server's MOFs need <computername>.mof or
@@ -132,7 +146,6 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	if err != nil {
 		return nil, fmt.Errorf("run: build work layout: %w", err)
 	}
-	modRoot := filepath.Join(filepath.Dir(a.ConfigPath), "modules")
 
 	eng := engine.New(
 		st.AgentID,
@@ -141,24 +154,29 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		work,
 		engine.NewPuller(client),
 		engine.NewScripter(runner),
-		modules.NewInstaller(modRoot, false),
+		modules.NewInstaller(psModuleRoot(), cfg.Policy.AllowModuleOverwrite),
 		stStore,
 		logger,
 	)
+	eng.AgentVers = version.Short()
 	// Wire reboot detection/triggering (WP9).
-	eng.Reboot = &rebootHandler{detector: reboot.NewDetector(), logger: logger}
+	eng.Reboot = &rebootHandler{logger: logger}
 	return eng, nil
 }
 
-// rebootHandler adapts the reboot package (detect + trigger + resume) to the
-// engine's RebootHandler interface.
-type rebootHandler struct {
-	detector reboot.Detector
-	logger   *logx.Logger
+// psModuleRoot is the PowerShell module path the LCM reads modules from. The
+// server's MOFs require modules here, so the agent installs to the system
+// location (review F9) rather than a private cache. VERIFY(T10): the exact path
+// on Server 2016/2019/2022/2025 and that the LCM finds modules installed there.
+func psModuleRoot() string {
+	return `C:\Program Files\WindowsPowerShell\Modules`
 }
 
-func (h *rebootHandler) Pending(ctx context.Context) (bool, error) {
-	return h.detector.Pending(ctx)
+// rebootHandler adapts the reboot package (trigger + resume) to the engine's
+// RebootHandler interface. The engine decides whether to reboot from the run's
+// own requested-reboot flag (S5); it never consults the OS pending-reboot state.
+type rebootHandler struct {
+	logger *logx.Logger
 }
 
 func (h *rebootHandler) TriggerReboot(ctx context.Context) error {

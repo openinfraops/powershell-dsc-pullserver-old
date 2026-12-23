@@ -5,9 +5,12 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/scripts"
 )
 
 // typeFileCmd returns a command that prints path verbatim, so the Runner can
@@ -83,7 +86,7 @@ func TestAllowedArgPassesToScript(t *testing.T) {
 func TestRunValidReportScript(t *testing.T) {
 	r := New(0)
 	r.SetCommand(fakeCmd(`{"Status":"OK"}`))
-	res, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"json"}})
+	res, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"-Json"}})
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -95,7 +98,7 @@ func TestRunValidReportScript(t *testing.T) {
 func TestNonJSONStdoutIsError(t *testing.T) {
 	r := New(0)
 	r.SetCommand(fakeCmd("not json at all"))
-	_, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"json"}})
+	_, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"-Json"}})
 	if err == nil {
 		t.Fatalf("Run should fail on non-JSON stdout")
 	}
@@ -107,8 +110,91 @@ func TestNonJSONStdoutIsError(t *testing.T) {
 func TestEmptyStdoutIsError(t *testing.T) {
 	r := New(0)
 	r.SetCommand(fakeCmd(""))
-	_, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"json"}})
+	_, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"-Json"}})
 	if err == nil {
 		t.Fatalf("Run should fail on empty stdout")
+	}
+}
+
+// --- review S3: argument value validation ---
+
+func TestValuePatternAcceptsAbsolutePath(t *testing.T) {
+	meta, _ := scripts.Lookup("apply")
+	if err := checkArgs(meta, []string{"-RunDir", `C:\ProgramData\DscAgent\work\run\abc`, "-Force"}); err != nil {
+		t.Fatalf("valid path rejected: %v", err)
+	}
+}
+
+func TestValuePatternRejectsShellValue(t *testing.T) {
+	meta, _ := scripts.Lookup("apply")
+	// A value with a shell metacharacter must be rejected (S3).
+	if err := checkArgs(meta, []string{"-RunDir", "C:\\x;calc.exe"}); err == nil {
+		t.Fatalf("value with ';' must be rejected")
+	}
+}
+
+func TestValuePatternRejectsUnvalidatedPathForm(t *testing.T) {
+	meta, _ := scripts.Lookup("apply")
+	if err := checkArgs(meta, []string{"-RunDir", "relative\\path"}); err == nil {
+		t.Fatalf("non-absolute path must be rejected")
+	}
+}
+
+func TestValueSwitchRequiresValue(t *testing.T) {
+	meta, _ := scripts.Lookup("apply")
+	if err := checkArgs(meta, []string{"-RunDir"}); err == nil {
+		t.Fatalf("a value switch with no value must be rejected")
+	}
+}
+
+func TestBareValueRejectedWhenNotDeclared(t *testing.T) {
+	meta, _ := scripts.Lookup("report")
+	if err := checkArgs(meta, []string{"bogus"}); err == nil {
+		t.Fatalf("an undeclared bare value must be rejected")
+	}
+}
+
+func TestLcmBareActionStillAllowed(t *testing.T) {
+	meta, _ := scripts.Lookup("lcm")
+	if err := checkArgs(meta, []string{"get"}); err != nil {
+		t.Fatalf("declared bare action 'get' must be allowed: %v", err)
+	}
+}
+
+// --- review S2: scripts written to the protected directory ---
+
+func TestScriptWrittenToProtectedDir(t *testing.T) {
+	dir := t.TempDir()
+	r := New(0)
+	r.SetScriptDir(dir)
+	r.SetCommand(fakeCmd(`{"Status":"OK"}`))
+	if _, err := r.Run(context.Background(), Script{Name: "report", Args: []string{"-Json"}}); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "report.ps1")); err != nil {
+		t.Fatalf("script not written to protected dir: %v", err)
+	}
+}
+
+func TestOnDiskHashMismatchIsIntegrityError(t *testing.T) {
+	dir := t.TempDir()
+	r := New(0)
+	r.SetScriptDir(dir)
+	// Write the correct script, then tamper with it on disk so the verify step
+	// (re-read + re-hash) fails closed (S2).
+	meta, _ := scripts.Lookup("report")
+	data, err := scripts.Load("report")
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	path := filepath.Join(dir, "report.ps1")
+	if err := os.WriteFile(path, data, 0o600); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if err := os.WriteFile(path, append([]byte("tampered"), data...), 0o600); err != nil {
+		t.Fatalf("tamper: %v", err)
+	}
+	if err := r.verifyOnDisk(meta.Name, path); err == nil {
+		t.Fatalf("verifyOnDisk must fail on a tampered script")
 	}
 }
