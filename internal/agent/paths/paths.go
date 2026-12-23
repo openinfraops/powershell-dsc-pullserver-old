@@ -78,6 +78,17 @@ func (l *Layout) MOFPath(name, checksum string) (string, error) {
 	return filepath.Join(dir, l.TargetMOFName()), nil
 }
 
+// MetaPath is the per-version audit record stored next to the MOF (brief §7.4):
+//
+//	configs\<name>\<checksum>\meta.json
+func (l *Layout) MetaPath(name, checksum string) (string, error) {
+	dir, err := l.VersionDir(name, checksum)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "meta.json"), nil
+}
+
 // RunDir is the per-run apply directory handed to Start-DscConfiguration:
 //
 //	run\<jobId>

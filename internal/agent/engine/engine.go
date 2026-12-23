@@ -463,47 +463,59 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	if err != nil {
 		return fmt.Errorf("download config %q: %w", configName, err)
 	}
+	// A single job id is shared by every step of this apply attempt: it is the
+	// per-run dir name and the audit record id (R5). Pre-declared so even a
+	// write/module failure records which job tried and failed.
+	jobID := e.newJobID()
 	// The checksum was verified by the adapter (fail closed); store the MOF.
 	if _, err := e.writeMof(configName, checksum, mof); err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return err
 	}
 	// Install any modules the MOF requires (F9). A module failure keeps the
 	// previous applied configuration and reports; it does not apply.
 	if err := e.installModules(ctx, configName, mof); err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return err
 	}
 
 	// Copy the verified MOF into the per-run directory and apply that copy (no
 	// gap between check and use, brief 7.4). start less the mofName is resolved
 	// by the layout so no server text reaches the command line (S7).
-	runDir, err := e.Work.RunDir(e.newJobID())
+	runDir, err := e.Work.RunDir(jobID)
 	if err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return err
 	}
 	if err := e.Guard.Ensure(runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return err
 	}
 	if _, err := e.copyMofToRunDir(configName, checksum, runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return err
 	}
 	defer e.removeRunDir(runDir)
 
 	res, err := e.Script.Apply(ctx, runDir)
 	if err != nil {
-		e.recordApplyFailure(st, configName, checksum, err)
+		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return fmt.Errorf("apply config %q: %w", configName, err)
 	}
 	// F3: a non-success apply result is a failure, never a silent success.
 	if !isApplySuccess(res.Status) {
 		failErr := fmt.Errorf("status %q", nonEmpty(res.Status, "unknown"))
-		e.recordApplyFailure(st, configName, checksum, failErr)
+		e.recordApplyFailure(st, configName, checksum, jobID, failErr)
 		return fmt.Errorf("apply config %q: %w", configName, failErr)
 	}
+
+	// On a successful apply the previous applied version is superseded (R5) and
+	// this version is recorded as applied.
+	previous := st.Configs[configName].Checksum
+	if previous != "" && previous != checksum {
+		e.markMofMetaSuperseded(configName, previous)
+	}
+	e.markMofMetaApplied(configName, checksum, jobID)
 
 	// F8: only a successful apply advances the per-config checksum, clears the
 	// recorded failure and stamps the time (R1).
@@ -521,13 +533,15 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 }
 
 // recordApplyFailure records a per-config failure after a download: the failed
-// checksum and an escaped error (rule 8). It leaves the applied Checksum
-// untouched so a failed apply never silently "succeeds" (R1, F8).
-func (e *Engine) recordApplyFailure(st *state.State, configName, checksum string, cause error) {
+// checksum and an escaped error (rule 8), and the version's meta.json is marked
+// failed (R5). It leaves the applied Checksum untouched so a failed apply never
+// silently "succeeds" (R1, F8).
+func (e *Engine) recordApplyFailure(st *state.State, configName, checksum, jobID string, cause error) {
 	cs := st.Configs[configName]
 	cs.LastFailedChecksum = checksum
 	cs.LastError = logx.Escape(cause.Error())
 	st.Configs[configName] = cs
+	e.markMofMetaFailed(configName, checksum, jobID, cause)
 	_ = e.State.Update(func(s *state.State) error {
 		c := s.Configs[configName]
 		c.LastFailedChecksum = checksum
@@ -767,7 +781,9 @@ func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
 // writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
 // path to the stored file. The write is atomic (temp file then rename) so a
 // partial or failed write never leaves a corrupt MOF in the configuration
-// directory (brief §7.4).
+// directory (brief §7.4). It also records the per-version meta.json (R5): the
+// audit entry is best-effort (a record failure never fails the apply), but on a
+// healthy filesystem it is written alongside the MOF.
 func (e *Engine) writeMof(configName, checksum string, mof []byte) (string, error) {
 	dir, err := e.Work.VersionDir(configName, checksum)
 	if err != nil {
@@ -780,7 +796,18 @@ func (e *Engine) writeMof(configName, checksum string, mof []byte) (string, erro
 	if err != nil {
 		return "", err
 	}
-	return writeMOFFile(path, mof)
+	stored, err := writeMOFFile(path, mof)
+	if err != nil {
+		return "", err
+	}
+	if err := e.writeMofMeta(configName, checksum, mof); err != nil {
+		e.warn("meta", "could not write meta.json", map[string]any{
+			"config_name": configName,
+			"checksum":    checksum,
+			"error":       err.Error(),
+		})
+	}
+	return stored, nil
 }
 
 // copyMofToRunDir copies the stored MOF into the per-run directory as

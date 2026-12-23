@@ -43,6 +43,13 @@ func TestLayoutPaths(t *testing.T) {
 	if mof != ver+sep+"localhost.mof" {
 		t.Fatalf("MOFPath = %q, want %s", mof, ver+sep+"localhost.mof")
 	}
+	meta, err := l.MetaPath("web", "abc")
+	if err != nil {
+		t.Fatalf("MetaPath: %v", err)
+	}
+	if meta != ver+sep+"meta.json" {
+		t.Fatalf("MetaPath = %q, want %s", meta, ver+sep+"meta.json")
+	}
 	run, err := l.RunDir("11111111-1111-1111-1111-111111111111")
 	if err != nil {
 		t.Fatalf("RunDir: %v", err)
@@ -74,10 +81,16 @@ func TestLayoutRejectsUnsafeComponents(t *testing.T) {
 		if _, err := l.MOFPath(name, "abc"); err == nil {
 			t.Errorf("MOFPath(name=%q) = nil, want error", name)
 		}
+		if _, err := l.MetaPath(name, "abc"); err == nil {
+			t.Errorf("MetaPath(name=%q) = nil, want error", name)
+		}
 	}
 	for _, cs := range []string{"..", "a b", "a&b", "a?b", "a=b", "../../etc"} {
 		if _, err := l.VersionDir("web", cs); err == nil {
 			t.Errorf("VersionDir(checksum=%q) = nil, want error", cs)
+		}
+		if _, err := l.MetaPath("web", cs); err == nil {
+			t.Errorf("MetaPath(checksum=%q) = nil, want error", cs)
 		}
 	}
 	if _, err := l.RunDir("not-a-guid"); err == nil {
