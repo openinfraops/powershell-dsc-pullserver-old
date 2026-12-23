@@ -79,6 +79,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					// request is not browser-driven and is exempt.
 					if fromCookie && isStateChangingMethod(r.Method) {
 						if !verifySameOriginRequest(w, r) {
+							RecordAuthRejection(AuthRejectCrossOrigin)
 							return
 						}
 					}
@@ -103,6 +104,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					var isActiveBool bool
 					err := dbConn.QueryRow("SELECT is_active FROM users WHERE id = ?", userId).Scan(&isActiveBool)
 					if err != nil || !isActiveBool {
+						RecordAuthRejection(AuthRejectInactiveUser)
 						http.Error(w, "User not found or inactive", http.StatusUnauthorized)
 						return
 					}
@@ -113,6 +115,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					next.ServeHTTP(w, r)
 					return
 				}
+				RecordAuthRejection(AuthRejectInvalidAPIToken)
 				http.Error(w, "Invalid or expired API token", http.StatusUnauthorized)
 				return
 			}

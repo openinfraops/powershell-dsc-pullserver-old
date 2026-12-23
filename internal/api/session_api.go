@@ -96,7 +96,7 @@ func SessionRefreshHandler(db *sql.DB) http.HandlerFunc {
 		// idle window and the current role. Preserve the SAML markers so a
 		// SAML-derived session stays revocable at runtime.
 		idleMin := appCfg.WebUI.SessionIdleMinutesValue()
-		newExp := now.Add(time.Duration(idleMin) * time.Minute)
+		newExp := auth.SessionExpiry(now, authTime, appCfg)
 		newClaims := jwt.MapClaims{
 			"sub":       sub,
 			"exp":       newExp.Unix(),

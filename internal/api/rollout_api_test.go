@@ -359,7 +359,7 @@ func TestRolloutOverview_ProgressAndGateCountersAgree(t *testing.T) {
 	}
 	var resp struct {
 		Groups []struct {
-			ID int64 `json:"id"`
+			ID   int64 `json:"id"`
 			Gate struct {
 				AppliedMembers   int `json:"applied_members"`
 				ValidatedMembers int `json:"validated_members"`
@@ -600,8 +600,8 @@ func TestRolloutOverview_ApproveJSONFields(t *testing.T) {
 	}
 	var resp struct {
 		Groups []struct {
-			ID   int64     `json:"id"`
-			Gate gateJSON  `json:"gate"`
+			ID   int64    `json:"id"`
+			Gate gateJSON `json:"gate"`
 		} `json:"groups"`
 	}
 	if err := json.Unmarshal(w(userToken).Body.Bytes(), &resp); err != nil {
@@ -644,4 +644,3 @@ func auditHasAction(t *testing.T, db *sql.DB, action string) bool {
 	}
 	return n > 0
 }
-

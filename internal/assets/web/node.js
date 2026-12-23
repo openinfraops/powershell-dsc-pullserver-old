@@ -1,17 +1,3 @@
-// rc3: deployment status of a node relative to the current target configuration
-// (config_apply_state). Distinct from the last report result.
-function deploymentBadge(a) {
-    const s = String((a && a.config_apply_state) || '').toLowerCase();
-    const label = {
-        applied: ['Applied', 'badge-success'],
-        pending: ['Update pending', 'badge-warning'],
-        failed: ['Failed', 'badge-danger'],
-        unknown: ['Unknown', 'badge-secondary']
-    }[s] || null;
-    if (!label) return '';
-    return '<span class="badge ' + label[1] + '">Deployment: ' + label[0] + '</span>';
-}
-
 function renderNodeActionBlock() {
     const nodeId = getNodeIdFromUrl();
     if (!nodeId || !state.agent) return '';
@@ -565,8 +551,7 @@ function fillAgentInfo() {
     }
     $('#agent-rereg-block').html(renderReregBlock());
     $('#agent-maintenance-block').html(renderMaintenanceBlock());
-    // rc3: deployment status of the node relative to the current target config.
-    $('#agent-deployment').html(deploymentBadge(state.agent));
+    $('#agent-deployment').html(window.Deployment.details(state.agent.deployment));
     if (Array.isArray(state.agent.configurations) && state.agent.configurations.length > 0) {
         let html = `<strong>Associated configuration${state.agent.configurations.length > 1 ? 's' : ''}:</strong> ` +
             state.agent.configurations.map(c => `<span class="badge badge-info mr-1">${escapeHtml(c)}</span>`).join(' ');

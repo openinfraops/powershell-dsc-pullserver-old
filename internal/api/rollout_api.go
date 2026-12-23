@@ -63,6 +63,17 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 				approvedBy = ""
 				approvedReason = ""
 			}
+			// A force or an approval is reported only while it is in effect. The
+			// columns keep their last value after it expires (new version, closed
+			// ring), which must not be presented as the current situation.
+			forcedVersion, forcedAt := gate.ForcedVersion, gate.ForcedAt
+			if gate.State != store.GateStateForcedOpen {
+				forcedVersion, forcedAt, forcedBy, forcedReason = "", "", "", ""
+			}
+			approvedVersion, approvedAt := gate.ApprovedVersion, gate.ApprovedAt
+			if gate.State != store.GateStateOpen || approvedVersion != gate.Version {
+				approvedVersion, approvedAt, approvedBy, approvedReason = "", "", "", ""
+			}
 			policy, _ := s.GetRolloutPolicy(g.ID)
 			progress, _ := s.ComputeGroupProgress(g.ID)
 			deps, _ := s.ListGroupDependencies(g.ID)
@@ -89,10 +100,10 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					"total_members":     gate.TotalMembers,
 					"blocking_reason":   gate.BlockingReason,
 					"missing_nodes":     missingNodes,
-					"forced_version":    gate.ForcedVersion,
+					"forced_version":    forcedVersion,
 					"forced_by":         forcedBy,
 					"forced_reason":     forcedReason,
-					"forced_at":         gate.ForcedAt,
+					"forced_at":         forcedAt,
 					"frozen_manually":   gate.FrozenManually,
 					// Version-scoped deployment window (Partie B.1): the version whose
 					// member set is currently pinned. Empty = no open window.
@@ -100,9 +111,9 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					// Item 6 — manual promotion approval. approval_pending is derived
 					// (the ring is waiting for an administrator to release it); the
 					// approved_by/approved_reason are administrator-only (R8).
-					"approved_version": gate.ApprovedVersion,
+					"approved_version": approvedVersion,
 					"approved_by":      approvedBy,
-					"approved_at":      gate.ApprovedAt,
+					"approved_at":      approvedAt,
 					"approved_reason":  approvedReason,
 					"approval_pending": gate.State == store.GateStateManualWait,
 				},

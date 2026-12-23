@@ -59,6 +59,16 @@ func isExpiredError(err error) bool {
 	return errors.Is(err, jwt.ErrTokenExpired)
 }
 
+// SessionExpiry returns the expiry of a console token issued at now for a session
+// started at authTime: the idle window, never beyond the absolute maximum.
+func SessionExpiry(now, authTime time.Time, appCfg *config.AppConfig) time.Time {
+	exp := now.Add(time.Duration(appCfg.WebUI.SessionIdleMinutesValue()) * time.Minute)
+	if maxExp := authTime.Add(time.Duration(appCfg.WebUI.SessionMaxHoursValue()) * time.Hour); exp.After(maxExp) {
+		return maxExp
+	}
+	return exp
+}
+
 // SessionTimesOfClaims returns the exp and auth_time (the absolute session
 // start, set at login) of a validated token, plus the absolute maximum expiry
 // (auth_time + session_max_hours). A token issued before this release has no

@@ -28,9 +28,9 @@ func TestConfigApplyState(t *testing.T) {
 		{"CK", "CK", false, ConfigApplyStateFailed},
 		{"OLD", "CK", true, ConfigApplyStatePending},
 		{"OLD", "CK", false, ConfigApplyStatePending},
-		{"CK", "", true, ConfigApplyStateUnknown},  // no target linked
-		{"", "", true, ConfigApplyStateUnknown},    // no checksum, no target
-		{"", "CK", true, ConfigApplyStatePending},  // target exists, not reported
+		{"CK", "", true, ConfigApplyStateUnknown}, // no target linked
+		{"", "", true, ConfigApplyStateUnknown},   // no checksum, no target
+		{"", "CK", true, ConfigApplyStatePending}, // target exists, not reported
 	}
 	for _, c := range cases {
 		if got := configApplyState(c.reported, c.target, c.ok); got != c.want {
@@ -114,7 +114,15 @@ func TestBackfillConfigApplyState(t *testing.T) {
 	rolloutSeedAgent(t, db, "a2", "n2", "cfg", "", "Success")
 	// a3: no config, no applied checksum -> unknown.
 	rolloutSeedAgent(t, db, "a3", "n3", "", "", "Success")
+	// a4: target applied but the last report failed -> failed.
+	rolloutSeedAgent(t, db, "a4", "n4", "cfg", ck, "Failure")
+	// a5: pre-enrolled -> unknown, whatever is linked.
+	rolloutSeedAgent(t, db, "a5", "n5", "cfg", "", "waiting_for_registration")
 
+	// Same order as InitDB: the checksums are filled first.
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("backfill mof_sha256: %v", err)
+	}
 	if err := BackfillConfigApplyState(db, "sqlite"); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
@@ -122,6 +130,8 @@ func TestBackfillConfigApplyState(t *testing.T) {
 		"a1": ConfigApplyStateApplied,
 		"a2": ConfigApplyStatePending,
 		"a3": ConfigApplyStateUnknown,
+		"a4": ConfigApplyStateFailed,
+		"a5": ConfigApplyStateUnknown,
 	} {
 		if got := readApplyState(t, db, id); got != want {
 			t.Errorf("%s config_apply_state = %q, want %q", id, got, want)

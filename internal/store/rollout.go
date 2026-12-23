@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -222,12 +223,6 @@ func repairMofSHA256(q checksumExecer, configName string) string {
 	return h
 }
 
-// mofSHA256Hex returns the uppercase hex sha256 of a MOF blob. It delegates to
-// the single MofSHA256 helper so the format used everywhere never diverges.
-func mofSHA256Hex(mof []byte) string {
-	return MofSHA256(mof)
-}
-
 // configApplyState derives the deployment status of a node from the checksum it
 // just reported versus the current target. It is the single source of truth for
 // the applied|pending|failed|unknown transition (see the 0003 migration header):
@@ -240,7 +235,7 @@ func configApplyState(reportedChecksum, target string, reportedOK bool) string {
 	if strings.TrimSpace(target) == "" {
 		return ConfigApplyStateUnknown
 	}
-	if reportedChecksum == target {
+	if strings.EqualFold(strings.TrimSpace(reportedChecksum), target) {
 		if reportedOK {
 			return ConfigApplyStateApplied
 		}
@@ -261,6 +256,11 @@ func AgentConfigName(database *sql.DB, agentID string) string {
 // linked configuration, or its node name as the fallback (the same fallback the
 // GetDscAction path uses).
 func agentConfigName(database *sql.DB, agentID string) string {
+	return agentConfigNameExec(database, agentID)
+}
+
+// agentConfigNameExec is agentConfigName on a database handle or a transaction.
+func agentConfigNameExec(database checksumExecer, agentID string) string {
 	var name string
 	// The "first linked configuration" is a row-limit query: LIMIT 1 on SQLite,
 	// TOP 1 on SQL Server (no LIMIT keyword in T-SQL).
@@ -290,6 +290,14 @@ type groupMember struct {
 // numerator (so a ring never hangs on a node that is deliberately frozen, gone,
 // or simply not enrolled yet).
 func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) {
+	return listRingMembers(database, groupID, false)
+}
+
+// listRingMembers returns the members of a ring that are neither in the trash nor
+// in maintenance. Pre-enrolled nodes are included only on request: they never
+// count for progression, but they must stay part of the ring version so that an
+// enrolment does not look like a new version (see currentGroupVersion).
+func listRingMembers(database *sql.DB, groupID int64, includePreEnrolled bool) ([]groupMember, error) {
 	assigns, err := ListGroupMembers(database, groupID)
 	if err != nil {
 		return nil, err
@@ -317,7 +325,7 @@ func activeGroupMembers(database *sql.DB, groupID int64) ([]groupMember, error) 
 		if m, ok := maintenance.(int64); ok && m != 0 {
 			continue
 		}
-		if !agentEnrolled(state) {
+		if !includePreEnrolled && !agentEnrolled(state) {
 			continue
 		}
 		out = append(out, groupMember{AgentID: a.AgentID, NodeName: a.NodeName})
@@ -742,11 +750,9 @@ ON CONFLICT(group_id) DO UPDATE SET gate_enabled = excluded.gate_enabled, promot
 	return err
 }
 
-// GetGroupGate reads the materialized gate state, or a default open gate when
-// no row exists yet.
 // gateTimeExpr returns the SELECT projection for a timestamp column so it reads
 // back as either "" (NULL) or a uniform "2006-01-02 15:04:05" string. A plain
-// COALESCE(col, '') on a SQL Server DATETIME2 column converts the '' to
+// COALESCE to an empty string on a SQL Server DATETIME2 column yields
 // 1900-01-01 (and scanning a time.Time into a string was non-deterministic), so
 // only the MSSQL variant needs an explicit NVARCHAR projection.
 func gateTimeExpr(driver, col string) string {
@@ -756,6 +762,8 @@ func gateTimeExpr(driver, col string) string {
 	return "COALESCE(" + col + ", '')"
 }
 
+// GetGroupGate reads the materialized gate state, or a default open gate when
+// no row exists yet.
 func GetGroupGate(database *sql.DB, groupID int64) (GroupGate, error) {
 	driver := currentDriver()
 	var g GroupGate
@@ -1531,9 +1539,14 @@ func evaluateOrphanGate(database *sql.DB) (GateDecision, error) {
 
 // currentGroupVersion returns a stable identifier for the current configuration
 // snapshot of a group (the concatenation of each member's current checksum). It
-// is used to scope a forced open to a specific release.
+// is used to scope a forced open or an approval to a specific release.
+//
+// Pre-enrolled members are included, so a node that enrols does not change the
+// version (which would cancel an active approval or force and re-pin the
+// deployment window). The entries are sorted so the version does not depend on
+// the order in which the members are read.
 func currentGroupVersion(database *sql.DB, groupID int64) string {
-	members, err := activeGroupMembers(database, groupID)
+	members, err := listRingMembers(database, groupID, true)
 	if err != nil {
 		return ""
 	}
@@ -1542,6 +1555,7 @@ func currentGroupVersion(database *sql.DB, groupID int64) string {
 		configName := agentConfigName(database, m.AgentID)
 		parts = append(parts, configName+":"+currentChecksumForConfig(database, configName))
 	}
+	sort.Strings(parts)
 	h := sha256.Sum256([]byte(strings.Join(parts, "|")))
 	return strings.ToUpper(hex.EncodeToString(h[:]))
 }
@@ -1879,7 +1893,8 @@ func servedMembersSinceApproval(database *sql.DB, driver string, groupID int64, 
 	for _, m := range members {
 		configName := m.configName
 		if strings.TrimSpace(configName) == "" {
-			configName = m.agentID
+			// Same fallback as everywhere else: the node name, not the agent id.
+			configName = agentConfigName(database, m.agentID)
 		}
 		target := currentChecksumForConfig(database, configName)
 		if target == "" || m.servedChecksum == "" || !strings.EqualFold(m.servedChecksum, target) {
@@ -2034,7 +2049,20 @@ func ensureGroupGateRefreshed(database *sql.DB, driver string, groupID int64, gr
 		g.BlockingReason = dec.Reason
 		g.Percent = dec.Percent
 	}
-	_ = setGroupGateState(database, driver, g)
+	// A ring whose dependencies are no longer satisfied loses its approval: it
+	// must be approved again once they recover. A freeze, the global pause or an
+	// evaluation error does not revoke it.
+	revoked := ""
+	if dec.State == GateStateClosed && g.ApprovedVersion != "" {
+		revoked = g.ApprovedVersion
+		g.ApprovedVersion, g.ApprovedBy, g.ApprovedAt, g.ApprovedReason = "", "", "", ""
+	}
+	if err := setGroupGateState(database, driver, g); err == nil && revoked != "" {
+		reason := "approval revoked: " + dec.Reason
+		_ = RecordGateEvent(database, driver, groupID, GateEventApprovalRevoked, reason, "system", revoked, dec.Percent)
+		_ = InsertAudit(database, driver, "system", "rollout.gate.unapprove", "group",
+			fmt.Sprintf("Manual promotion approval revoked for group id=%d version=%s: %s", groupID, revoked, dec.Reason), "")
+	}
 	return dec, nil
 }
 

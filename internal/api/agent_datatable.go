@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,27 +16,28 @@ import (
 // agentDTRow is the row returned to DataTable for the Nodes page (without the
 // heavy/unnecessary fields for a list).
 type agentDTRow struct {
-	AgentID               string  `json:"agent_id"`
-	NodeName              string  `json:"node_name"`
-	LCMVersion            *string `json:"lcm_version,omitempty"`
-	RegistrationType      *string `json:"registration_type,omitempty"`
-	State                 *string `json:"state,omitempty"`
-	ConfigApplyState      *string `json:"config_apply_state,omitempty"`
-	ConfigApplyCheckedAt  *string `json:"config_apply_checked_at,omitempty"`
-	CertificateThumbprint *string `json:"certificate_thumbprint,omitempty"`
-	CertificateNotAfter   *string `json:"certificate_notafter,omitempty"`
-	LastCommunication     string  `json:"last_communication"`
-	HasErrorLastReport    bool    `json:"has_error_last_report"`
-	NeedsRecompile        bool    `json:"needs_recompile"`
-	RebootPending         bool    `json:"reboot_pending"`
-	RebootPendingSince    *string `json:"reboot_pending_since,omitempty"`
-	RebootRequestedBy     *string `json:"reboot_requested_by,omitempty"`
-	RebootLoop            bool    `json:"reboot_loop"`
-	RebootRequestCount    int     `json:"reboot_request_count"`
-	Persistent            bool    `json:"persistent"`
-	GroupName             string  `json:"group_name"`
-	DeletedAt             *string `json:"deleted_at,omitempty"`
-	DeletedBy             *string `json:"deleted_by,omitempty"`
+	AgentID               string                `json:"agent_id"`
+	NodeName              string                `json:"node_name"`
+	LCMVersion            *string               `json:"lcm_version,omitempty"`
+	RegistrationType      *string               `json:"registration_type,omitempty"`
+	State                 *string               `json:"state,omitempty"`
+	ConfigApplyState      *string               `json:"config_apply_state,omitempty"`
+	ConfigApplyCheckedAt  *string               `json:"config_apply_checked_at,omitempty"`
+	Deployment            *store.DeploymentInfo `json:"deployment,omitempty"`
+	CertificateThumbprint *string               `json:"certificate_thumbprint,omitempty"`
+	CertificateNotAfter   *string               `json:"certificate_notafter,omitempty"`
+	LastCommunication     string                `json:"last_communication"`
+	HasErrorLastReport    bool                  `json:"has_error_last_report"`
+	NeedsRecompile        bool                  `json:"needs_recompile"`
+	RebootPending         bool                  `json:"reboot_pending"`
+	RebootPendingSince    *string               `json:"reboot_pending_since,omitempty"`
+	RebootRequestedBy     *string               `json:"reboot_requested_by,omitempty"`
+	RebootLoop            bool                  `json:"reboot_loop"`
+	RebootRequestCount    int                   `json:"reboot_request_count"`
+	Persistent            bool                  `json:"persistent"`
+	GroupName             string                `json:"group_name"`
+	DeletedAt             *string               `json:"deleted_at,omitempty"`
+	DeletedBy             *string               `json:"deleted_by,omitempty"`
 }
 
 // agentDTResponse is the JSON response expected by DataTable in serverSide mode.
@@ -371,6 +373,16 @@ func (f *agentsDataTableFlow) queryRows() bool {
 	if err := rows.Err(); err != nil {
 		http.Error(f.w, "DB query error", http.StatusInternalServerError)
 		return false
+	}
+	rows.Close()
+	statuses, err := store.DeploymentStatuses(f.db, time.Now().UTC(), store.DefaultSilentAfter)
+	if err != nil {
+		slog.Error("nodes list: deployment status", "error", err)
+	}
+	for i := range data {
+		if d, ok := statuses[data[i].AgentID]; ok {
+			data[i].Deployment = &d
+		}
 	}
 	f.data = data
 	return true

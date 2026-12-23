@@ -1,6 +1,10 @@
 package config
 
-import "github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+import (
+	"fmt"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+)
 
 type HTTPConfig struct {
 	Port        int    `json:"port"`
@@ -230,6 +234,20 @@ func (h HTTPConfig) ClientCertValidationEnabled() bool {
 		return true
 	}
 	return *h.EnableClientCertValidation
+}
+
+// validateSession checks the console session settings (0 or absent = default).
+func (h HTTPConfig) validateSession() error {
+	if m := h.SessionIdleMinutes; m != 0 && (m < 5 || m > 1440) {
+		return fmt.Errorf("web_ui.session_idle_minutes must be between 5 and 1440, got %d", m)
+	}
+	if m := h.SessionMaxHours; m != 0 && (m < 1 || m > 168) {
+		return fmt.Errorf("web_ui.session_max_hours must be between 1 and 168, got %d", m)
+	}
+	if h.SessionIdleMinutesValue() > h.SessionMaxHoursValue()*60 {
+		return fmt.Errorf("web_ui.session_idle_minutes (%d) must not exceed web_ui.session_max_hours (%d h)", h.SessionIdleMinutesValue(), h.SessionMaxHoursValue())
+	}
+	return nil
 }
 
 // SessionIdleMinutesValue returns the effective console session idle lifetime in

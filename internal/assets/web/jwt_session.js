@@ -17,12 +17,16 @@
 
     var THROTTLE_MS = 5 * 60 * 1000;   // once per 5 minutes of activity
     var WARN_LEAD_MS = 5 * 60 * 1000;  // warn 5 minutes before expiry
+    var RETRY_MS = 30 * 1000;          // after a failed renewal, wait before retrying
+    var TICK_MS = 30 * 1000;           // how often the expiry is re-checked
 
     var state = {
         expiresAt: 0,    // ms epoch
         maxExpiresAt: 0, // ms epoch
         idleMs: 0,       // idle window (session_idle_minutes) in ms
         lastRefresh: 0,  // ms epoch of the last successful renewal
+        lastAttempt: 0,  // ms epoch of the last renewal attempt (success or not)
+        pending: null,   // promise of the renewal in progress, if any
         hasActivity: false,
         modalShown: false,
         banner: null
@@ -87,23 +91,29 @@
     }
 
     // ---- warning banner ----
-    function showBanner(min) {
+    // final = the absolute maximum is what ends the session: renewing cannot help.
+    function showBanner(min, final) {
+        var text = final
+            ? 'Your session ends in ' + min + ' min. You will have to sign in again; save your work.'
+            : 'Your session expires in ' + min + ' min';
+        if (state.banner && state.banner.getAttribute('data-final') !== String(final)) { hideBanner(); }
         if (state.banner && document.body && document.body.contains(state.banner)) {
-            var span = state.banner.querySelector('span');
-            if (span) { span.textContent = 'Your session expires in ' + min + ' min'; }
+            state.banner.querySelector('span').textContent = text;
             return;
         }
         var b = document.createElement('div');
         b.id = 'session-expiry-banner';
+        b.setAttribute('data-final', String(final));
         b.style.cssText = 'position:fixed;top:0;left:0;right:0;background:#fff3cd;color:#856404;padding:8px 16px;text-align:center;z-index:99998;font-family:inherit;';
         var span = document.createElement('span');
-        span.textContent = 'Your session expires in ' + min + ' min';
+        span.textContent = text;
         var btn = document.createElement('button');
         btn.type = 'button';
         btn.textContent = 'Stay signed in';
         btn.className = 'btn btn-sm btn-outline-warning ml-2';
         btn.addEventListener('click', function () { refreshSession()['catch'](function () {}); });
-        b.appendChild(span); b.appendChild(btn);
+        b.appendChild(span);
+        if (!final) { b.appendChild(btn); }
         (document.body || document.documentElement).appendChild(b);
         state.banner = b;
     }
@@ -113,14 +123,25 @@
     }
     function updateWarning() {
         if (!state.expiresAt) { return; }
-        if (!state.hasActivity) { hideBanner(); return; } // do not warn an idle tab
         var rem = remainingMs();
-        if (shouldWarn(rem)) { showBanner(Math.max(1, Math.ceil(rem / 60000))); }
-        else { hideBanner(); }
+        if (rem <= 0) { hideBanner(); showExpiredModal(); return; }
+        if (!state.hasActivity) { hideBanner(); return; } // do not warn an idle tab
+        if (shouldWarn(rem)) {
+            var final = state.maxExpiresAt > 0 && state.maxExpiresAt <= state.expiresAt;
+            showBanner(Math.max(1, Math.ceil(rem / 60000)), final);
+        } else { hideBanner(); }
     }
 
     // ---- refresh ----
     function refreshSession() {
+        if (state.pending) { return state.pending; } // one renewal at a time
+        state.lastAttempt = nowMs();
+        var done = function () { state.pending = null; };
+        state.pending = requestRefresh();
+        state.pending.then(done, done);
+        return state.pending;
+    }
+    function requestRefresh() {
         return window.fetch('/api/v1/session/refresh', { method: 'POST', credentials: 'same-origin' })
             .then(function (r) {
                 if (r.status === 401) { showExpiredModal(); }
@@ -141,7 +162,9 @@
     function onActivity() {
         state.hasActivity = true;
         if (state.expiresAt && remainingMs() > 0) {
-            if (shouldRenew(nowMs(), state.lastRefresh, remainingMs(), state.idleMs)) {
+            var capped = state.maxExpiresAt > 0 && state.maxExpiresAt <= state.expiresAt;
+            if (!capped && !state.pending && nowMs() - state.lastAttempt >= RETRY_MS &&
+                shouldRenew(nowMs(), state.lastRefresh, remainingMs(), state.idleMs)) {
                 refreshSession()['catch'](function () {});
             }
         }
@@ -150,6 +173,9 @@
     ['click', 'keypress', 'keydown', 'submit'].forEach(function (ev) {
         document.addEventListener(ev, onActivity, true);
     });
+
+    // Re-check the expiry without any user activity. This never renews.
+    window.setInterval(updateWarning, TICK_MS);
 
     // Public: user_session.js calls setSessionTimes when it loads /api/v1/my so
     // this module knows the expiry for the banner/renewal logic.

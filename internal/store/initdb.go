@@ -64,21 +64,22 @@ func InitDB(cfg *config.DBConfig) {
 		os.Exit(1)
 	}
 
+	// rc3 item 8: backfill configuration_model.mof_sha256 for rows created before
+	// the column existed (or by a write path that missed it). Run in Go so SQLite
+	// and SQL Server give identical results (SQLite has no SHA-256); idempotent,
+	// never blocks startup (currentChecksumForConfig lazily repairs on first read).
+	// It must run BEFORE BackfillConfigApplyState, which reads mof_sha256.
+	if err := BackfillMofSHA256(database); err != nil {
+		logs.Errorf("[INITDB] Failed to backfill mof_sha256: %s", err.Error())
+		os.Exit(1)
+	}
+
 	// rc3 item 1: backfill agents.config_apply_state for rows that the migration
 	// created with the default and that have never been transitioned. It runs in
 	// Go because the current target checksum cannot be computed in pure SQL
 	// (SQLite has no SHA-256); it is idempotent and never blocks startup.
 	if err := BackfillConfigApplyState(database, cfg.Driver); err != nil {
 		logs.Errorf("[INITDB] Failed to backfill config_apply_state: %s", err.Error())
-		os.Exit(1)
-	}
-
-	// rc3 item 8: backfill configuration_model.mof_sha256 for rows created before
-	// the column existed (or by a write path that missed it). Run in Go so SQLite
-	// and SQL Server give identical results (SQLite has no SHA-256); idempotent,
-	// never blocks startup (currentChecksumForConfig lazily repairs on first read).
-	if err := BackfillMofSHA256(database); err != nil {
-		logs.Errorf("[INITDB] Failed to backfill mof_sha256: %s", err.Error())
 		os.Exit(1)
 	}
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -46,6 +47,11 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		statuses, err := store.DeploymentStatuses(database, time.Now().UTC(), store.DefaultSilentAfter)
+		if err != nil {
+			slog.Error("agents CSV: deployment status", "error", err)
+		}
+
 		// #nosec G701 -- query is composed from fixed fragments plus parameterized
 		// `?` placeholders (all user values travel in args); ORDER BY is a constant.
 		rows, err := database.Query(q, args...)
@@ -63,7 +69,7 @@ func ExportAgentsCSVHandler(dbConn *sql.DB) http.HandlerFunc {
 		cw := csv.NewWriter(w)
 		defer cw.Flush()
 		writeAgentsCSVHeader(cw)
-		writeAgentsCSVRows(cw, rows)
+		writeAgentsCSVRows(cw, rows, statuses)
 	}
 }
 
@@ -148,6 +154,10 @@ func writeAgentsCSVHeader(cw *csv.Writer) {
 		"state",
 		"config_apply_state",
 		"config_apply_checked_at",
+		"deployment_status",
+		"deployment_reason",
+		"last_report_status",
+		"last_report_at",
 		"registered_at",
 		"last_communication",
 		"certificate_notafter",
@@ -159,7 +169,7 @@ func writeAgentsCSVHeader(cw *csv.Writer) {
 
 // writeAgentsCSVRows streams the scanned agents as CSV rows, neutralizing any
 // spreadsheet-formula-leading character in every database-derived cell.
-func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows) {
+func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows, statuses map[string]store.DeploymentInfo) {
 	for rows.Next() {
 		var nodeName, agentID string
 		var lcmVersion, registrationType, state, configApplyState, configApplyCheckedAt, registeredAt, lastComm, certNotAfter, deletedAt, deletedBy *string
@@ -176,6 +186,10 @@ func writeAgentsCSVRows(cw *csv.Writer, rows *sql.Rows) {
 			neutralCSVFormula(deref(state)),
 			neutralCSVFormula(deref(configApplyState)),
 			neutralCSVFormula(deref(configApplyCheckedAt)),
+			statuses[agentID].Status,
+			neutralCSVFormula(statuses[agentID].Reason),
+			neutralCSVFormula(statuses[agentID].LastReportStatus),
+			statuses[agentID].LastReportAt,
 			neutralCSVFormula(deref(registeredAt)),
 			neutralCSVFormula(deref(lastComm)),
 			neutralCSVFormula(deref(certNotAfter)),

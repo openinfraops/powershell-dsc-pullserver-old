@@ -920,7 +920,7 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 }
 
 // TestMSSQL_NonEnrolledExcludedFromProgress verifies the item-5 "enrolled"
-// predicate (LOWER(COALESCE(state,'')) NOT IN ('waiting_for_registration',
+// predicate (LOWER(COALESCE(state,”)) NOT IN ('waiting_for_registration',
 // 'pending_enroll')) is valid on a real SQL Server and that a pre-enrolled member
 // is excluded from the ring denominator and surfaced via NotEnrolled instead.
 func TestMSSQL_NonEnrolledExcludedFromProgress(t *testing.T) {

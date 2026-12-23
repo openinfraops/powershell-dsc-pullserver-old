@@ -15,6 +15,10 @@ import (
 )
 
 // DscSettingsDTO is the JSON body exchanged with the admin API /api/v1/dsc/settings.
+//
+// The four pointer fields that no single page edits (quarantine, mutable SAML
+// NameID, global pause, refresh batch) keep their current value when a PUT omits
+// them: a client that does not know a field must never reset it.
 type DscSettingsDTO struct {
 	CertificateRotationEnabled  bool    `json:"certificate_rotation_enabled"`
 	CertificateRenewalDays      int     `json:"certificate_renewal_days"`
@@ -33,7 +37,7 @@ type DscSettingsDTO struct {
 	GroupDeploymentEnabled      bool    `json:"group_deployment_enabled"`
 	// QuarantineEnabled is the switch for node quarantine (F2): a tagless node is
 	// quarantined (never served) when on, and served as an Orphan when off.
-	QuarantineEnabled bool `json:"quarantine_enabled"`
+	QuarantineEnabled *bool `json:"quarantine_enabled"`
 	// QuarantineConfirmCount is the confirmation field required to turn the
 	// quarantine switch on when doing so would quarantine nodes: it must equal the
 	// number of active nodes that would be quarantined, or the API answers 409.
@@ -41,7 +45,7 @@ type DscSettingsDTO struct {
 	// SamlAllowMutableNameID is the SEC4/F15 escape hatch: when true, a SAML
 	// NameID whose format is mutable (emailAddress, unspecified or empty) is still
 	// accepted to bind a federated identity. Fresh default false (refuse).
-	SamlAllowMutableNameID bool `json:"saml_allow_mutable_nameid"`
+	SamlAllowMutableNameID *bool `json:"saml_allow_mutable_nameid"`
 	// SamlAllowMutableConfirmCount is the confirmation field required to turn the
 	// escape hatch OFF while SAML accounts are bound with a mutable format: it
 	// must equal the number of such accounts, or the API answers 409.
@@ -49,10 +53,10 @@ type DscSettingsDTO struct {
 	// GroupDeploymentPaused is the global deploy-by-group pause (Partie B.2): when
 	// true the rollout is suspended for every ring (a clean stop) without opening
 	// the gate.
-	GroupDeploymentPaused bool `json:"group_deployment_paused"`
+	GroupDeploymentPaused *bool `json:"group_deployment_paused"`
 	// RolloutMembershipRefreshBatch is the per-tick membership cache batch the
 	// rollout monitor re-resolves (Partie B.2 config, stored in the database).
-	RolloutMembershipRefreshBatch int `json:"rollout_membership_refresh_batch"`
+	RolloutMembershipRefreshBatch *int `json:"rollout_membership_refresh_batch"`
 }
 
 // normalizePersistentRegex validates the "persistent" name rule (#2). Returns the
@@ -121,10 +125,10 @@ func (f *dscSettingsFlow) handleGet() {
 		DriftMaxResourcesPerReport:    settings.DriftMaxResourcesPerReport,
 		RegistrationValidationMode:    settings.RegistrationValidationMode,
 		GroupDeploymentEnabled:        settings.GroupDeploymentEnabled,
-		QuarantineEnabled:             settings.QuarantineEnabled,
-		SamlAllowMutableNameID:        settings.SamlAllowMutableNameID,
-		GroupDeploymentPaused:         store.GroupDeploymentPaused(f.db),
-		RolloutMembershipRefreshBatch: store.RolloutMembershipRefreshBatch(f.db),
+		QuarantineEnabled:             &settings.QuarantineEnabled,
+		SamlAllowMutableNameID:        &settings.SamlAllowMutableNameID,
+		GroupDeploymentPaused:         config.Ptr(store.GroupDeploymentPaused(f.db)),
+		RolloutMembershipRefreshBatch: config.Ptr(store.RolloutMembershipRefreshBatch(f.db)),
 	})
 }
 
@@ -143,11 +147,28 @@ func (f *dscSettingsFlow) handlePut() {
 		http.Error(f.w, "Failed to load current DSC settings", http.StatusInternalServerError)
 		return
 	}
+	f.keepOmitted(&req, current)
 	enabling, ok := f.applyConfirmChecks(&req, current)
 	if !ok {
 		return
 	}
 	f.savePut(&req, current, regexVal, nonPersistRegexVal, enabling)
+}
+
+// keepOmitted fills the fields absent from the request with their current value.
+func (f *dscSettingsFlow) keepOmitted(req *DscSettingsDTO, current store.DscSettings) {
+	if req.QuarantineEnabled == nil {
+		req.QuarantineEnabled = &current.QuarantineEnabled
+	}
+	if req.SamlAllowMutableNameID == nil {
+		req.SamlAllowMutableNameID = &current.SamlAllowMutableNameID
+	}
+	if req.GroupDeploymentPaused == nil {
+		req.GroupDeploymentPaused = config.Ptr(store.GroupDeploymentPaused(f.db))
+	}
+	if req.RolloutMembershipRefreshBatch == nil {
+		req.RolloutMembershipRefreshBatch = config.Ptr(store.RolloutMembershipRefreshBatch(f.db))
+	}
 }
 
 // decodePut decodes the JSON body. It writes a response and returns false on a
@@ -218,7 +239,7 @@ func (f *dscSettingsFlow) validatePut(req *DscSettingsDTO) (regexVal, nonPersist
 		http.Error(f.w, "drift_max_resources_per_report must be > 0", http.StatusBadRequest)
 		return nil, nil, false
 	}
-	if req.RolloutMembershipRefreshBatch < 0 {
+	if req.RolloutMembershipRefreshBatch != nil && *req.RolloutMembershipRefreshBatch < 0 {
 		http.Error(f.w, "rollout_membership_refresh_batch must be >= 0", http.StatusBadRequest)
 		return nil, nil, false
 	}
@@ -233,7 +254,7 @@ func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current store.
 	// F2 â€” turning the quarantine switch on is destructive to tagless nodes:
 	// they stop being served immediately. Ask for an explicit confirmation that
 	// matches the number of nodes that would be quarantined.
-	enabling = req.QuarantineEnabled && !current.QuarantineEnabled
+	enabling = *req.QuarantineEnabled && !current.QuarantineEnabled
 	if enabling {
 		wouldQuarantine, qErr := store.CountWouldQuarantineAgents(f.db)
 		if qErr != nil {
@@ -255,7 +276,7 @@ func (f *dscSettingsFlow) applyConfirmChecks(req *DscSettingsDTO, current store.
 	// any account, but it refuses later logins whose NameID format is mutable.
 	// Ask for an explicit confirmation that matches the number of SAML accounts
 	// currently bound with a mutable format, so the operator sees the impact.
-	disablingMutable := !req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
+	disablingMutable := !*req.SamlAllowMutableNameID && current.SamlAllowMutableNameID
 	if disablingMutable {
 		affected, mErr := store.CountMutableSAMLNameIDUsers(f.db)
 		if mErr != nil {
@@ -298,8 +319,8 @@ func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current store.DscSettings
 		DriftMaxResourcesPerReport:  req.DriftMaxResourcesPerReport,
 		RegistrationValidationMode:  req.RegistrationValidationMode,
 		GroupDeploymentEnabled:      req.GroupDeploymentEnabled,
-		QuarantineEnabled:           req.QuarantineEnabled,
-		SamlAllowMutableNameID:      req.SamlAllowMutableNameID,
+		QuarantineEnabled:           *req.QuarantineEnabled,
+		SamlAllowMutableNameID:      *req.SamlAllowMutableNameID,
 		LegacyImported:              true,
 	}); err != nil {
 		http.Error(f.w, "Failed to save DSC settings", http.StatusInternalServerError)
@@ -315,29 +336,31 @@ func (f *dscSettingsFlow) savePut(req *DscSettingsDTO, current store.DscSettings
 			return
 		}
 	}
-	_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.enable", "dsc_settings",
-		fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
-		auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
-	if !req.QuarantineEnabled && current.QuarantineEnabled {
+	if enabling {
+		_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.enable", "dsc_settings",
+			fmt.Sprintf("Quarantine switch enabled (confirm_count=%d)", req.QuarantineConfirmCount),
+			auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
+	}
+	if !*req.QuarantineEnabled && current.QuarantineEnabled {
 		_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "quarantine.disable", "dsc_settings",
 			"Quarantine switch disabled", auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// SEC4/F15 â€” a change to the mutable-NameID escape hatch is audited as a
 	// settings update (admin only, enforced at the routing level). Turning it
 	// from 1 to 0 does not unbind anyone, but the audit records the change.
-	if req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
+	if *req.SamlAllowMutableNameID != current.SamlAllowMutableNameID {
 		_ = store.InsertAudit(database, driver, currentUserEmail(f.r, database), "settings.update", "dsc_settings",
-			fmt.Sprintf("saml_allow_mutable_nameid set to %v", req.SamlAllowMutableNameID),
+			fmt.Sprintf("saml_allow_mutable_nameid set to %v", *req.SamlAllowMutableNameID),
 			auth.ClientIP(f.r, config.Current.WebUI.TrustedProxies))
 	}
 	// Partie B.2: persist the global pause and the membership refresh batch
 	// directly (they are NOT part of the DscSettings struct/column list, so
 	// they are updated via their own dedicated setters).
-	if err := store.SetGroupDeploymentPaused(database, driver, req.GroupDeploymentPaused); err != nil {
+	if err := store.SetGroupDeploymentPaused(database, driver, *req.GroupDeploymentPaused); err != nil {
 		http.Error(f.w, "Failed to save rollout pause", http.StatusInternalServerError)
 		return
 	}
-	if err := store.SetRolloutMembershipRefreshBatch(database, driver, req.RolloutMembershipRefreshBatch); err != nil {
+	if err := store.SetRolloutMembershipRefreshBatch(database, driver, *req.RolloutMembershipRefreshBatch); err != nil {
 		http.Error(f.w, "Failed to save membership refresh batch", http.StatusInternalServerError)
 		return
 	}

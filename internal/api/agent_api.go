@@ -46,6 +46,20 @@ func (f *agentsFlow) handleStats() {
 		return
 	}
 
+	// One status per node (C6): these counters add up to the number of nodes. The
+	// older keys above are kept for API compatibility only.
+	statuses, err := store.DeploymentStatuses(database, time.Now().UTC(), store.DefaultSilentAfter)
+	if err != nil {
+		slog.Error("agent stats: deployment status", "error", err)
+	}
+	deployment := map[string]int{}
+	for _, s := range store.AllDeploymentStatuses {
+		deployment["deployment_"+s] = 0
+	}
+	for _, d := range statuses {
+		deployment["deployment_"+d.Status]++
+	}
+
 	// Certificate counters (expired / expiring within X days), driver-aware.
 	isMSSQL := store.IsMSSQL(config.Current.Database.Driver)
 	expr := certNotAfterExpr(config.Current.Database.Driver)
@@ -74,7 +88,7 @@ func (f *agentsFlow) handleStats() {
 	}
 
 	f.w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(f.w).Encode(map[string]int{
+	_ = json.NewEncoder(f.w).Encode(mergeCounters(deployment, map[string]int{
 		"compliant":      compliant,
 		"failed":         failed,
 		"pending_enroll": pendingEnroll,
@@ -85,7 +99,16 @@ func (f *agentsFlow) handleStats() {
 		"reboot_pending": rebootPending,
 		"reboot_loop":    rebootLoop,
 		"quarantined":    quarantined,
-	})
+	}))
+}
+
+// mergeCounters adds the entries of b to a (every counter stays a flat integer, so
+// existing clients that decode the response as map[string]int keep working).
+func mergeCounters(a, b map[string]int) map[string]int {
+	for k, v := range b {
+		a[k] = v
+	}
+	return a
 }
 
 // handleCount writes the count of active nodes for the ?count=1 option.
@@ -261,6 +284,16 @@ func (f *agentsFlow) handleList() {
 		if a, ok := f.scanAgentRow(rows); ok {
 			agents = append(agents, a)
 		}
+	}
+	rows.Close()
+	if statuses, err := store.DeploymentStatuses(f.db, time.Now().UTC(), store.DefaultSilentAfter); err == nil {
+		for i := range agents {
+			if d, ok := statuses[agents[i].AgentId]; ok {
+				agents[i].Deployment = d
+			}
+		}
+	} else {
+		slog.Error("agent list: deployment status", "error", err)
 	}
 	f.w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(f.w).Encode(agents)

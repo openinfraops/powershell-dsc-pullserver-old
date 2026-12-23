@@ -436,8 +436,8 @@
         if (approvedEl) {
             if (gate.approval_pending) {
                 approvedEl.textContent = 'Waiting for approval';
-            } else if (gate.approved_by) {
-                approvedEl.textContent = gate.approved_by + ' (' + (gate.approved_reason || '') + ')';
+            } else if (gate.approved_version) {
+                approvedEl.textContent = (gate.approved_by || 'yes') + (gate.approved_reason ? ' (' + gate.approved_reason + ')' : '');
             } else {
                 approvedEl.textContent = 'no';
             }
@@ -556,7 +556,7 @@
         const state = gate && gate.state;
         const manualWait = state === 'manual_wait';
         const open = state === 'open';
-        const approved = open && !!gate.approved_by && !gate.forced_by;
+        const approved = open && !!gate.approved_version;
         return { approve: manualWait, unapprove: approved };
     }
 

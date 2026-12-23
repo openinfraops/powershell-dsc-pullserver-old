@@ -14,12 +14,12 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/buildinfo"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/monitor"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 )
 
 // MetricsHandler returns the GET /metrics endpoint (Prometheus text format).
@@ -347,6 +347,7 @@ func writeAuthMetrics(b *strings.Builder) {
 		auth.AuthRejectMissing, auth.AuthRejectExpired, auth.AuthRejectInvalidSig,
 		auth.AuthRejectInactiveUser, auth.AuthRejectSamlRevoked, auth.AuthRejectMaxExceeded,
 		auth.AuthRejectAPITokenRefusal, auth.AuthRejectCrossOrigin,
+		auth.AuthRejectInvalidAPIToken,
 	}
 	writeMetricHeader(b, "auth_rejections_total", "Total authentication rejections by reason.", "counter")
 	for _, r := range reasons {

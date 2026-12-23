@@ -3,7 +3,9 @@ package api
 import (
 	"encoding/json"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
+	"log/slog"
 	"net/http"
+	"time"
 )
 
 // AgentByIdAPIHandler returns the info of a given agent. The store is injected at
@@ -35,6 +37,13 @@ func AgentByIdAPIHandler(s *store.NodeStore) http.HandlerFunc {
 		tags, err := store.GetAgentTags(s.DB(), agentId)
 		if err == nil && len(tags) > 0 {
 			a.Tags = tags
+		}
+		if statuses, err := store.DeploymentStatuses(s.DB(), time.Now().UTC(), store.DefaultSilentAfter); err == nil {
+			if d, ok := statuses[agentId]; ok {
+				a.Deployment = d
+			}
+		} else {
+			slog.Error("node: deployment status", "error", err)
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(a)

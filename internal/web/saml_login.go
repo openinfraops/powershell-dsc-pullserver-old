@@ -351,9 +351,8 @@ func (f *samlLoginFlow) issueSession() bool {
 	// SAML sessions follow the same idle lifetime / absolute maximum as the
 	// password login (item 7), so a role change is picked up at the next renewal.
 	now := time.Now()
-	idleMin := f.appCfg.WebUI.SessionIdleMinutesValue()
 	authTime := now.Unix()
-	expiresAt := now.Add(time.Duration(idleMin) * time.Minute).Unix()
+	expiresAt := auth.SessionExpiry(now, now, f.appCfg).Unix()
 	claims := jwt.MapClaims{
 		"sub":       f.email,
 		"exp":       expiresAt,

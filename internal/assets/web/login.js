@@ -6,7 +6,11 @@
 // the console root for an empty input) or null when the target is unsafe.
 function safeNext(raw) {
     if (raw == null || raw === '') { return '/web'; }
-    var s = String(raw);
+    // Validate the decoded form, but return the original: decoding it again would
+    // corrupt an encoded filter value (%26, %23...).
+    var original = String(raw);
+    var s = original;
+    if (s.indexOf('/web') !== 0) { return null; }
     try { s = decodeURIComponent(s); } catch (e) { return null; }
     if (s.indexOf('/web') !== 0) { return null; }
     if (s.indexOf('://') !== -1) { return null; }
@@ -14,7 +18,7 @@ function safeNext(raw) {
     if (s.indexOf('\\') !== -1) { return null; }
     if (s.toLowerCase().indexOf('javascript:') !== -1) { return null; }
     if (s.indexOf('..') !== -1) { return null; }
-    return s;
+    return original;
 }
 
 // Test hook (node --test + jsdom): exposes the pure next-validator synchronously

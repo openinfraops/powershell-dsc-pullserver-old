@@ -119,7 +119,14 @@ func UpdateConfigurationModel(db *sql.DB, cm *schema.ConfigurationModel) error {
 	if _, err := bumpConfigRevisionTx(tx); err != nil {
 		return err
 	}
+	var oldName string
+	if err := tx.QueryRow(`SELECT name FROM configuration_model WHERE id = ?`, cm.ID).Scan(&oldName); err != nil && err != sql.ErrNoRows {
+		return err
+	}
 	if _, err := tx.Exec(`UPDATE configuration_model SET name = ?, uploaded_by = ?, mof_file = ?, mof_sha256 = ? WHERE id = ?`, cm.Name, cm.UploadedBy, cm.MofFile, MofSHA256(cm.MofFile), cm.ID); err != nil {
+		return err
+	}
+	if err := refreshConfigTargetsTx(tx, oldName, cm.Name); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -137,7 +144,14 @@ func DeleteConfigurationModel(db *sql.DB, id int64) error {
 	if _, err := bumpConfigRevisionTx(tx); err != nil {
 		return err
 	}
+	var name string
+	if err := tx.QueryRow(`SELECT name FROM configuration_model WHERE id = ?`, id).Scan(&name); err != nil && err != sql.ErrNoRows {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM configuration_model WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := refreshConfigTargetsTx(tx, name); err != nil {
 		return err
 	}
 	return tx.Commit()

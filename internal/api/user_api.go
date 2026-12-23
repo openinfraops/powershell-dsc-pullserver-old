@@ -317,7 +317,7 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 		idleMin := appCfg.WebUI.SessionIdleMinutesValue()
 		maxHours := appCfg.WebUI.SessionMaxHoursValue()
 		authTime := now.Unix()
-		expiresAt := now.Add(time.Duration(idleMin) * time.Minute).Unix()
+		expiresAt := auth.SessionExpiry(now, now, appCfg).Unix()
 		claims := jwt.MapClaims{
 			"sub":       req.Username,
 			"exp":       expiresAt,
