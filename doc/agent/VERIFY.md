@@ -21,6 +21,8 @@ machine.
 | V-012 | 5 | The agent certificate (RSA, Client Auth + Server Auth EKUs) is accepted by the pull server for mTLS and by the LCM. | Lab: enrol with the generated cert and confirm the server binds the thumbprint and the LCM completes the handshake. | |
 | V-013 | 5 | The certstore produces a non-exportable private key (legacy CSP / CNG) on Windows, not an exportable software key. | Lab: generate a cert and inspect the key container with `certutil -store My`; confirm `PrivateKeyExportable=False`. | |
 | V-014 | 5 | The scheduler's refresh/consistency cadence and single-run lock behave correctly against real LCM timings (no overlapping pulls, a hung run is bounded by the timeout and does not block the next cycle). | Lab: run the service with a deliberately slow run and confirm the next cycle still fires. | |
+| V-015 | 6 | The embedded PowerShell scripts run under `-ExecutionPolicy Bypass` and produce JSON-only stdout that parses, and their embedded SHA-256 hashes match (any edit to a `.ps1` must update `scripts.hashes`). | Lab: run `dsc-agent` on a node, confirm `lcm.ps1` prints LCM status JSON and `report.ps1` prints a report JSON. | |
+| V-016 | 6 | PowerShell's rejection of non-allow-listed arguments and non-JSON stdout is honoured during a real run (a malicious/errant script cannot be invoked and stdout is never parsed as JSON). | Lab: attempt `dsc-agent run` with a script arg outside the allow-list; confirm it is refused before any process starts. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.

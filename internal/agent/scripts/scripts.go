@@ -1,0 +1,119 @@
+// Package scripts embeds the .ps1 scripts (go:embed) plus their expected
+// SHA-256 hashes (WP6).
+package scripts
+
+import (
+	"crypto/sha256"
+	"embed"
+	"encoding/hex"
+	"fmt"
+	"sort"
+)
+
+//go:embed *.ps1
+var content embed.FS
+
+// Script identifies an embedded PowerShell script.
+type Script struct {
+	// Name is the script's short name (e.g. "lcm"), also used as a log/trace
+	// label and as the validation key.
+	Name string
+	// Filename is the embedded .ps1 file name (e.g. "lcm.ps1").
+	Filename string
+	// Path is the canonical name you pass to Load (e.g. "lcm").
+	Path string
+	// PermittedArgs are the allow-listed arguments for this script (WP6):
+	// psrun rejects any argument not in this list.
+	PermittedArgs []string
+}
+
+// scripts is the registry of embedded scripts. Order is deterministic.
+var scripts = []Script{
+	{
+		Name:          "lcm",
+		Filename:      "lcm.ps1",
+		Path:          "lcm",
+		PermittedArgs: []string{"apply", "test", "get"},
+	},
+	{
+		Name:          "apply",
+		Filename:      "apply.ps1",
+		Path:          "apply",
+		PermittedArgs: []string{"force", "mof", "module"},
+	},
+	{
+		Name:          "report",
+		Filename:      "report.ps1",
+		Path:          "report",
+		PermittedArgs: []string{"json"},
+	},
+}
+
+// Load returns the contents of a script by its Path. It verifies the bytes
+// against the embedded SHA-256 hash, so a tampered or corrupted script is
+// rejected. It is the only way psrun reads a script.
+func Load(path string) ([]byte, error) {
+	meta, ok := lookup(path)
+	if !ok {
+		return nil, fmt.Errorf("scripts: unknown script %q", path)
+	}
+	data, err := content.ReadFile(meta.Filename)
+	if err != nil {
+		return nil, fmt.Errorf("scripts: read %s: %w", meta.Filename, err)
+	}
+	want, ok := hashes[meta.Filename]
+	if !ok {
+		return nil, fmt.Errorf("scripts: no hash registered for %s", meta.Filename)
+	}
+	sum := sha256.Sum256(data)
+	if hex.EncodeToString(sum[:]) != want {
+		return nil, fmt.Errorf("scripts: %s hash mismatch (possible tampering)", meta.Filename)
+	}
+	return data, nil
+}
+
+// Lookup returns the script metadata for a path, if present.
+func Lookup(path string) (Script, bool) {
+	return lookup(path)
+}
+
+func lookup(path string) (Script, bool) {
+	for _, s := range scripts {
+		if s.Path == path {
+			return s, true
+		}
+	}
+	return Script{}, false
+}
+
+// Names lists the loadable script paths, sorted.
+func Names() []string {
+	out := make([]string, 0, len(scripts))
+	for _, s := range scripts {
+		out = append(out, s.Path)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// All returns a copy of the registered scripts.
+func All() []Script {
+	out := make([]Script, len(scripts))
+	copy(out, scripts)
+	return out
+}
+
+// hashes holds the expected SHA-256 of each embedded script, in lowercase hex.
+// It is kept in sync with the actual .ps1 files; a mismatch causes Load to fail
+// (WP6). Regenerate with: Get-FileHash internal/agent/scripts/*.ps1 -Algorithm SHA256.
+var hashes = map[string]string{
+	"lcm.ps1":    "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
+	"apply.ps1":  "f5aef161bd67a5b6be69b3392a9216bf48dfc0fdd5a09ef2f0e6a15a482f8944",
+	"report.ps1": "9bd24bd1791ae5e72489c12d19043b8e95c20a62e6c1b2ed6ae0b17800f0a596",
+}
+
+// hashFor computes the lowercase hex SHA-256 of data (tests).
+func hashFor(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
