@@ -32,3 +32,11 @@
 -- configuration linked, or never reported a checksum, e.g. pre-enrolled).
 ALTER TABLE agents ADD COLUMN config_apply_state TEXT NOT NULL DEFAULT 'unknown';
 ALTER TABLE agents ADD COLUMN config_apply_checked_at TIMESTAMP NULL;
+
+-- configuration_model: item 8 stores the SHA-256 of each MOF at publication so
+-- the gate reads (currentChecksumForConfig) and the GetDscAction comparison stop
+-- re-reading and re-hashing the blob on every evaluation / node poll. Nullable,
+-- no default, no index (lookups go through the existing name index). Backfilled
+-- in Go right after Migrate (see BackfillMofSHA256); a NULL/empty value is
+-- lazily repaired on first read by currentChecksumForConfig.
+ALTER TABLE configuration_model ADD COLUMN mof_sha256 TEXT NULL;

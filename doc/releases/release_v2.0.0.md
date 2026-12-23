@@ -233,6 +233,18 @@ are in fact pending. That is the intended fix (see `doc/dscpull/rollout.md`, the
 recorded whether or not the global rollout switch is on, and a startup backfill
 fills the column from the stored `applied_config_checksum`.
 
+**MOF checksums are stored at publication (2.0.0-rc3).** The same migration
+`0003_v2_0_0_config_apply_state` adds `configuration_model.mof_sha256`. Each MOF's
+SHA-256 is computed once when it is published (upload, edit, revert, repository
+synchronisation) and stored, so the rollout gate evaluation and the `GetDscAction`
+comparison read the stored hash instead of re-reading and re-hashing the blob on
+every evaluation and every node poll. This removes a per-node blob read/hash from
+the hot path (the `/api/v1/rollout` response the maintainer measured around 300 ms
+on 26 nodes / 5 groups). Existing rows are backfilled in Go at startup
+(idempotent); a row whose checksum is missing is lazily repaired on first read.
+`ConfigurationContent` still hashes the bytes it serves so the header always
+matches the body. Downgrade to rc2 is unaffected: it ignores the extra column.
+
 **Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
 or later. To upgrade from an older version, first upgrade to the most recent
 v1.16.x release, then to 2.0.0. `go-dsc-pull migrate` (and the server at start-up)

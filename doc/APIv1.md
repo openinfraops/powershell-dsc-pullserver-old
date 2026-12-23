@@ -522,10 +522,10 @@ Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
 - Create a configuration model (admin only).
 
 ### GET `/api/v1/configuration_models`
-- List all models.
+- List all models. Each model object includes `mof_sha256` (2.0.0-rc3), the uppercase SHA-256 of the stored MOF, computed once at publication so the rollout gate and `GetDscAction` do not re-read and re-hash the blob on every evaluation/node poll.
 
 ### GET `/api/v1/configuration_models/{id}`
-- Get model details.
+- Get model details. The object includes `mof_sha256` as above.
 
 ### GET `/api/v1/configuration_models/{id}/detail`
 - Readable by any authenticated user. Returns the model plus its full version history (all versions sharing the same `original_name`).

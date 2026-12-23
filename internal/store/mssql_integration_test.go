@@ -43,6 +43,7 @@ import (
 
 	_ "github.com/microsoft/go-mssqldb"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // mssqlTestConfig is read from the environment. Missing password → test skips.
@@ -1025,4 +1026,76 @@ func TestMSSQL_BackfillConfigApplyState(t *testing.T) {
 	assertApply("a1", ConfigApplyStateApplied)
 	assertApply("a2", ConfigApplyStatePending)
 	assertApply("a3", ConfigApplyStateUnknown)
+}
+
+// TestMSSQL_BackfillMofSHA256 verifies the item-8 mof_sha256 backfill on a real
+// SQL Server: rows without the column value are filled with the correct SHA-256,
+// and a second run changes nothing (spec §8.4).
+func TestMSSQL_BackfillMofSHA256(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	// seed a configuration row the way pre-item-8 code did (no mof_sha256).
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('base', 'test', ?)`, []byte("document")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	var got string
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE name = 'base'`).Scan(&got); err != nil {
+		t.Fatalf("read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("document")); got != want {
+		t.Fatalf("mof_sha256 = %q, want %q", got, want)
+	}
+
+	// Idempotent.
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("second backfill: %v", err)
+	}
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE name = 'base'`).Scan(&got); err != nil {
+		t.Fatalf("re-read mof_sha256: %v", err)
+	}
+	if got != MofSHA256([]byte("document")) {
+		t.Fatalf("second backfill changed mof_sha256 to %q", got)
+	}
+}
+
+// TestMSSQL_WritePathSetsMofSHA256 verifies the store write paths (insert and
+// update) persist mof_sha256 on a real SQL Server (spec §8.4).
+func TestMSSQL_WritePathSetsMofSHA256(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	name := "cfg"
+	cm := &schema.ConfigurationModel{Name: name, UploadedBy: "admin", OriginalName: &name, MofFile: []byte("v1")}
+	if err := CreateConfigurationModel(db, cm); err != nil {
+		t.Fatalf("CreateConfigurationModel: %v", err)
+	}
+	var id int64
+	if err := db.QueryRow(`SELECT id FROM configuration_model WHERE name = ?`, name).Scan(&id); err != nil {
+		t.Fatalf("read id: %v", err)
+	}
+	var got string
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE id = ?`, id).Scan(&got); err != nil {
+		t.Fatalf("read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("v1")); got != want {
+		t.Fatalf("insert mof_sha256 = %q, want %q", got, want)
+	}
+
+	// Update rewrites both the blob and the checksum.
+	cm.ID = id
+	cm.MofFile = []byte("v2")
+	if err := UpdateConfigurationModel(db, cm); err != nil {
+		t.Fatalf("UpdateConfigurationModel: %v", err)
+	}
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE id = ?`, id).Scan(&got); err != nil {
+		t.Fatalf("re-read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("v2")); got != want {
+		t.Fatalf("update mof_sha256 = %q, want %q", got, want)
+	}
 }

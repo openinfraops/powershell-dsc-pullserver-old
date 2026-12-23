@@ -55,7 +55,7 @@ func ImportCompiledConfigurationsAndAssign(database *sql.DB, compiled []service.
 				}
 				previousID = existingID
 			}
-			if _, err := tx.Exec(`INSERT INTO configuration_model (name, original_name, previous_id, uploaded_by, mof_file) VALUES (?, ?, ?, ?, ?)`, name, name, previousID, "configuration_repo", config.Data); err != nil {
+			if _, err := tx.Exec(`INSERT INTO configuration_model (name, original_name, previous_id, uploaded_by, mof_file, mof_sha256) VALUES (?, ?, ?, ?, ?, ?)`, name, name, previousID, "configuration_repo", config.Data, MofSHA256(config.Data)); err != nil {
 				return 0, err
 			}
 			// A pre-enrolled node does not move to pending_apply when receiving

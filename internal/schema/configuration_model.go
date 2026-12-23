@@ -15,5 +15,10 @@ type ConfigurationModel struct {
 	UploadDate   time.Time  `json:"upload_date"`
 	UploadedBy   string     `json:"uploaded_by"`
 	MofFile      []byte     `json:"mof_file"`
-	LastUsage    *time.Time `json:"last_usage,omitempty"`
+	// MofSHA256 is the uppercase hex SHA-256 of MofFile, stored at publication
+	// (migration 0003, item 8) so the gate read path and GetDscAction stop
+	// re-reading/re-hashing the blob. Nullable in the DB; a NULL/empty value is
+	// lazily repaired on first read (see currentChecksumForConfig).
+	MofSHA256  string     `json:"mof_sha256,omitempty"`
+	LastUsage  *time.Time `json:"last_usage,omitempty"`
 }

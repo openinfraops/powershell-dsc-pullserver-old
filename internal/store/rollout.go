@@ -118,17 +118,24 @@ type GateDecision struct {
 	Percent   float64
 }
 
+// checksumExecer is satisfied by both *sql.DB and *sql.Tx, so the checksum
+// lookup (and its lazy repair) can run on the report transaction or on the
+// direct database handle without duplicating the logic.
+type checksumExecer interface {
+	QueryRow(query string, args ...interface{}) *sql.Row
+	Exec(query string, args ...interface{}) (sql.Result, error)
+}
+
 // currentChecksumForConfig returns the sha256 hex of the current MOF for a
-// configuration name, or "" when the configuration does not exist.
+// configuration name, or "" when the configuration does not exist. It reads the
+// stored mof_sha256 column (item 8) so the blob is not re-read and re-hashed on
+// every gate evaluation and node poll; a NULL/empty column is lazily repaired
+// from the blob (once — the repair writes the column back).
 func currentChecksumForConfig(database *sql.DB, configName string) string {
 	if strings.TrimSpace(configName) == "" {
 		return ""
 	}
-	var mof []byte
-	if err := database.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&mof); err != nil {
-		return ""
-	}
-	return mofSHA256Hex(mof)
+	return currentChecksumForConfigExec(database, configName)
 }
 
 // currentChecksumForConfigTx is currentChecksumForConfig scoped to an existing
@@ -140,20 +147,46 @@ func currentChecksumForConfigTx(tx *sql.Tx, configName string) string {
 	if strings.TrimSpace(configName) == "" {
 		return ""
 	}
-	var mof []byte
-	if err := tx.QueryRow(`SELECT mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&mof); err != nil {
-		return ""
-	}
-	return mofSHA256Hex(mof)
+	return currentChecksumForConfigExec(tx, configName)
 }
 
-// mofSHA256Hex returns the uppercase hex sha256 of a MOF blob, matching the
-// format currentChecksumForConfig returns today. This is the single format used
-// for gate checksums so the value stored on configuration_model and the value
-// used for gating can never diverge.
+// currentChecksumForConfigExec reads mof_sha256 from configuration_model (by
+// lower-cased name) and returns it; when the column is NULL/empty it reads the
+// blob once, hashes it with the single MofSHA256 helper, writes it back and
+// logs a single warn. The hash is returned even if the write-back fails so the
+// caller never re-reads the blob again on the same evaluation.
+func currentChecksumForConfigExec(q checksumExecer, configName string) string {
+	var stored sql.NullString
+	if err := q.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&stored); err != nil {
+		return ""
+	}
+	if stored.Valid && stored.String != "" {
+		return stored.String
+	}
+	return repairMofSHA256(q, configName)
+}
+
+// repairMofSHA256 computes and persists mof_sha256 for a configuration whose
+// column is NULL/empty (a row created before item 8, or a write path that was
+// missed). It is the lazy safety net of the item-8 backfill.
+func repairMofSHA256(q checksumExecer, configName string) string {
+	var id int64
+	var mof []byte
+	if err := q.QueryRow(`SELECT id, mof_file FROM configuration_model WHERE LOWER(name) = LOWER(?)`, configName).Scan(&id, &mof); err != nil {
+		return ""
+	}
+	h := MofSHA256(mof)
+	if _, err := q.Exec(`UPDATE configuration_model SET mof_sha256 = ? WHERE id = ? AND (mof_sha256 IS NULL OR mof_sha256 = '')`, h, id); err != nil {
+		return h
+	}
+	logs.Warnf("mof_sha256 missing for configuration %s, repaired", configName)
+	return h
+}
+
+// mofSHA256Hex returns the uppercase hex sha256 of a MOF blob. It delegates to
+// the single MofSHA256 helper so the format used everywhere never diverges.
 func mofSHA256Hex(mof []byte) string {
-	sum := sha256.Sum256(mof)
-	return strings.ToUpper(hex.EncodeToString(sum[:]))
+	return MofSHA256(mof)
 }
 
 // configApplyState derives the deployment status of a node from the checksum it

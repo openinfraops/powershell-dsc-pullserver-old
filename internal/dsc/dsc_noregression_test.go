@@ -87,6 +87,7 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 			upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			uploaded_by TEXT NOT NULL,
 			mof_file BLOB NOT NULL,
+			mof_sha256 TEXT NULL,
 			last_usage TIMESTAMP
 		)`,
 		`CREATE TABLE agent_tags (agent_id TEXT)`,

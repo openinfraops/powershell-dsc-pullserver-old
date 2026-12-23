@@ -140,6 +140,7 @@ Versioned MOF configuration files.
 | upload_date    | TIMESTAMP | Upload timestamp (default now)              |
 | uploaded_by    | TEXT      | User who uploaded (not null)                |
 | mof_file       | BLOB      | MOF content                                 |
+| mof_sha256     | TEXT      | **v2.0.0-rc3.** Uppercase SHA-256 of `mof_file`, computed once at publication (migration `0003`) so the rollout gate and `GetDscAction` compare against the stored hash instead of re-reading/re-hashing the blob. Nullable, no default, no index; backfilled in Go at startup (idempotent), a NULL/empty value is lazily repaired on first read. |
 | last_usage     | TIMESTAMP | Last time the MOF was applied (nullable)    |
 
 Indexes (MSSQL): `idx_configuration_model_name` on `name`, `idx_configuration_model_original_name` on `original_name`.

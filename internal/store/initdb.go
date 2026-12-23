@@ -73,6 +73,15 @@ func InitDB(cfg *config.DBConfig) {
 		os.Exit(1)
 	}
 
+	// rc3 item 8: backfill configuration_model.mof_sha256 for rows created before
+	// the column existed (or by a write path that missed it). Run in Go so SQLite
+	// and SQL Server give identical results (SQLite has no SHA-256); idempotent,
+	// never blocks startup (currentChecksumForConfig lazily repairs on first read).
+	if err := BackfillMofSHA256(database); err != nil {
+		logs.Errorf("[INITDB] Failed to backfill mof_sha256: %s", err.Error())
+		os.Exit(1)
+	}
+
 	// Complete the API-token migration: revoke any token that still lacks a
 	// token_sha256 digest. The legacy bcrypt verification path is retired, so
 	// such tokens can never be validated; deactivating them makes the cutover

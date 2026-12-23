@@ -70,6 +70,7 @@ func setupDSCIntegrationDB(t *testing.T) *sql.DB {
 		upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		uploaded_by TEXT NOT NULL,
 		mof_file BLOB NOT NULL,
+		mof_sha256 TEXT NULL,
 		last_usage TIMESTAMP
 	)`)
 
@@ -361,6 +362,55 @@ func TestGetDscAction_PreservesReportFailure(t *testing.T) {
 	}
 	if hasErr != 1 {
 		t.Fatalf("expected has_error_last_report=1, got %d", hasErr)
+	}
+}
+
+// TestGetDscAction_StoredHashUsed verifies the item-8 read path: when
+// configuration_model.mof_sha256 is populated, the GetDscAction comparison uses
+// it (matching the checksum the node sends) and returns OK. Unlike
+// TestGetDscAction_Success_OK (which seeds the config without the column and so
+// exercises the blob fallback), this proves the column is the value compared.
+func TestGetDscAction_StoredHashUsed(t *testing.T) {
+	database := setupDSCIntegrationDB(t)
+	testutil.InjectShared(t, database, true)
+
+	cert := testutil.GenDSCClientCert(t)
+	thumb := thumbprintOf(t, cert)
+	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
+		dscAgentID, dscNodeName, thumb, "compliant")
+	testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`,
+		dscAgentID, dscConfigName)
+
+	mof := []byte("instance of MSFT_RoleResource as $ref { ResourceID = \"[xWebSite]demo\"; };")
+	sum := sha256.Sum256(mof)
+	checksum := strings.ToUpper(hex.EncodeToString(sum[:]))
+	// Populate the stored checksum column (item 8) so the comparison reads it.
+	testutil.MustExec(t, database, `INSERT INTO configuration_model (name, mof_file, mof_sha256, uploaded_by) VALUES (?, ?, ?, ?)`,
+		dscConfigName, mof, checksum, "test")
+
+	body := fmt.Sprintf(`{"ClientStatus":[{"ConfigurationName":%q,"Checksum":%q,"ChecksumAlgorithm":"SHA-256"}]}`,
+		dscConfigName, checksum)
+
+	req := httptest.NewRequest(http.MethodPost,
+		"/PSDSCPullServer.svc/Nodes(AgentId='"+dscAgentID+"')/GetDscAction",
+		strings.NewReader(body))
+	req.TLS = &tls.ConnectionState{PeerCertificates: []*x509.Certificate{cert}}
+
+	rec := httptest.NewRecorder()
+	GetDscActionNodeHandlerWithId(store.NewNodeStore(database, ""), rec, req, dscAgentID)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
+	}
+	var resp schema.DscActionResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatalf("decode GetDscAction response: %v", err)
+	}
+	if resp.NodeStatus != "OK" {
+		t.Fatalf("expected NodeStatus OK, got %q", resp.NodeStatus)
+	}
+	if len(resp.Details) != 1 || resp.Details[0].Status != "OK" {
+		t.Fatalf("unexpected details: %+v", resp.Details)
 	}
 }
 

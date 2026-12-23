@@ -29,6 +29,7 @@ func setupConfigurationModelDownloadDB(t *testing.T) *sql.DB {
 		previous_id INTEGER,
 		uploaded_by TEXT,
 		mof_file BLOB,
+		mof_sha256 TEXT,
 		upload_date TIMESTAMP,
 		last_usage TIMESTAMP
 	)`)
