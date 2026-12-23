@@ -24,9 +24,11 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -KeyFile .\registration.key
 ```
 
 `install.ps1` lays down the binary and scripts into
-`C:\Program Files\DscAgent`, writes a default `config.json` if none exists, calls
-`dsc-agent install` (which creates/reconfigures the `DscAgent` service and applies
-the data-directory ACLs) and starts the service. It is idempotent.
+`C:\Program Files\DscAgent`, writes the **default config template** if none exists
+(never overwriting an operator's `config.json`), calls
+`dsc-agent install` (which creates/reconfigures the `DscAgent` service, applies
+the data-directory ACLs and writes a default config when none exists) and starts
+the service. It is idempotent.
 
 To **upgrade**: stop the service, copy the new `dsc-agent.exe` over the old one,
 run `install.ps1` again, then start the service. The agent never replaces its own
@@ -142,6 +144,13 @@ in the state file. Before each apply the MOF is copied into a per-run directory
 re-hashed; a mismatch raises Event ID 1700 and a report entry
 (`AdditionalData` key `DscAgentIntegrity`). Retention keeps the last
 `mof_retention` versions (default 3).
+
+The applied checksum is also **signed with the agent certificate key** and the
+signature is stored in the state file; at each cycle it is re-verified, so a
+**substituted state file** (a checksum swapped out to match a tampered MOF) is
+also an integrity failure and triggers the re-download repair. The signer uses
+the agent's private key (the portable software key today; the Windows
+non-exportable `LocalMachine\My` key is a spike-gated item).
 
 **Documented limit:** these protections detect accidents and naive tampering.
 A local administrator, or code running as SYSTEM, can still alter the MOF, the
