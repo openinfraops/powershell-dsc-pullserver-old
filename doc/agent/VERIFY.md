@@ -26,6 +26,8 @@ machine.
 | V-017 | 7 | The engine pulls, applies and reports end-to-end against the pull server: GetDscAction → ConfigurationContent → apply → GetLcmStatus → SendReport, with the checksum/ACL on the applied MOF verified. | Lab: enrol a node, force a config change, confirm the agent applies it and the report appears in the server UI. | |
 | V-018 | 7 | A module zip is downloaded, checksum-verified, installed with zip-slip protection and visible to the LCM via `$env:PSModulePath`. | Lab: publish a module on the server and confirm the agent installs it under the modules root and the LCM resolves it. | |
 | V-019 | 7 | The scheduled refresh/consistency cycle drives the engine (not just a placeholder loop) and records `last_run` in state. | Lab: start the service, wait a cycle, and confirm `dsc-agent status` shows a recent run and the server receives reports. | |
+| V-020 | 8 | Neutralising the LCM (RefreshMode=Push, ConfigurationMode=ApplyOnly) stops it pulling/auto-applying and is restored to the original settings on service stop. | Lab: start/stop the service and compare `Get-DscLocalConfigurationManager` before/after. | |
+| V-021 | 8 | The LCM read script parses real `Get-DscLocalConfigurationManager` output (PascalCase fields) into the Settings model, including `RefreshFrequencyMins`/`ConfigurationModeFrequencyMins`. | Lab: run the read script and inspect the parsed `Settings` via `dsc-agent diagnose`. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.

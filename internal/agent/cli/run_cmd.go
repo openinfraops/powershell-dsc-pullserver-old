@@ -9,6 +9,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/sched"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/svc"
@@ -38,6 +39,19 @@ func (a *App) runService(ctx context.Context) error {
 	defer closeLogger()
 
 	logger.Info("svc", "service started", nil)
+
+	// Neutralise the LCM so the agent is the sole actor (WP8). Restore it on
+	// shutdown. A neutralise failure is logged but not fatal: the agent can still
+	// run, it just races with the LCM which keeps pulling.
+	lcmMgr := lcm.NewManager()
+	if err := lcmMgr.Neutralise(ctx); err != nil {
+		logger.Warn("svc", "lcm neutralise failed", map[string]any{"error": err.Error()})
+	}
+	defer func() {
+		if err := lcmMgr.Restore(context.Background()); err != nil {
+			logger.Warn("svc", "lcm restore failed", map[string]any{"error": err.Error()})
+		}
+	}()
 
 	// Build the run dependencies from the config and state file.
 	engine, err := a.newEngine(logger)
