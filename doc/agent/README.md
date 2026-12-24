@@ -16,35 +16,57 @@ format. It neutralises the LCM so there is a single actor, and can restore it.
 
 ## Install
 
-The first-version install is scripted:
+One thing must be true on a node: **the LCM is neutral before the agent registers.**
+Registering replaces the certificate the server knows for the node, and the agent
+does nothing while the LCM is not neutral. Only the deployment neutralises the LCM,
+with `dsc-agent lcm neutralise`; the service never does.
+
+### With `install.ps1`
+
+Write a `config.json` for your site (see [Configuration](#configuration)), then, in a
+64-bit PowerShell as an administrator:
 
 ```powershell
-# From a release package (install.ps1 sits next to dsc-agent.exe):
-powershell -ExecutionPolicy Bypass -File install.ps1 -KeyFile .\registration.key
+powershell -ExecutionPolicy Bypass -File install.ps1 -ConfigTemplate .\site.json -KeyFile .\registration.key
 ```
 
-`install.ps1` lays down the binary and scripts into
-`C:\Program Files\DscAgent`, writes the **default config template** if none exists
-(never overwriting an operator's `config.json`), calls
-`dsc-agent install` (which creates/reconfigures the `DscAgent` service, applies
-the data-directory ACLs and writes a default config when none exists) and starts
-the service. It is idempotent.
+- `-ConfigTemplate` is mandatory when the node has no `config.json`. An existing
+  `config.json` is never overwritten. There is no built-in server URL.
+- Without `-KeyFile` (or the variable `DSC_AGENT_KEY`) the node is not enrolled and
+  the command to run is printed.
+- The script checks everything it can before it changes anything, and stops at the
+  first failure. If the LCM cannot be neutralised, the node is not enrolled and the
+  service is not started.
 
-To **upgrade**: stop the service, copy the new `dsc-agent.exe` over the old one,
-run `install.ps1` again, then start the service. The agent never replaces its own
-binary.
+To **upgrade**, run `install.ps1` again next to the new `dsc-agent.exe`. The agent
+never replaces its own binary.
 
-### Manual install
+### With another tool (GPO, Ansible, SCCM)
 
-```
-dsc-agent install            # create/update the service + ACLs
-dsc-agent enroll             # attempt registration (retries in the background)
-```
+Run the same steps, in this order, and stop when one exits with a code other than 0:
 
-`uninstall` stops and removes the service and the Event Log source, keeps data
-unless `--purge`, **restores the LCM** to its previous settings unless
-`--keep-lcm-neutral` is given, and removes the agent certificate only with
-`--remove-cert`.
+1. write `C:\ProgramData\DscAgent\config.json` (UTF-8), and check it with
+   `dsc-agent config validate`;
+2. copy `dsc-agent.exe` to `C:\Program Files\DscAgent\` (stop the service first when
+   it exists);
+3. `dsc-agent install`: creates or updates the service, the directories and their
+   ACLs. Without a valid `config.json` it changes nothing;
+4. `dsc-agent lcm neutralise`: saves the current LCM settings in the state file, makes
+   the LCM inert and reads it back. It exits with 0 only when the LCM is neutral;
+5. `dsc-agent enroll --key-file <path>`: refuses to run, without reading the key, when
+   the LCM is not neutral;
+6. `sc.exe start DscAgent` (or the service module of your tool).
+
+### Uninstall
+
+`dsc-agent uninstall` stops and removes the service and the Event Log source, puts the
+saved LCM settings back unless `--keep-lcm-neutral` is given, keeps the data unless
+`--purge` is given, and removes the agent certificate only with `--remove-cert`.
+
+`lcm restore` and `uninstall` print what was restored and what is left to you. The
+registration key cannot be read back from the LCM, so it is never restored; file
+shares, partial configurations and legacy download managers are listed but not
+restored. When a restore fails, the saved settings are printed.
 
 ## Configuration
 
@@ -85,13 +107,13 @@ The config file is `C:\ProgramData\DscAgent\config.json` (overridable with
 
 ```
 dsc-agent version
-dsc-agent config show|set <key> <value>|validate
+dsc-agent config show|set <key> <value>|validate [<path>]
 dsc-agent enroll [--key-file <path>] [--cancel]
 dsc-agent status
 dsc-agent diagnose
 dsc-agent lcm show|neutralise|restore
 dsc-agent logs --tail <n>
-dsc-agent install [--purge]
+dsc-agent install
 dsc-agent uninstall [--purge] [--keep-lcm-neutral] [--remove-cert]
 dsc-agent run                 # the service entrypoint (not run by hand)
 ```
@@ -102,9 +124,11 @@ dsc-agent run                 # the service entrypoint (not run by hand)
   self-check) and prints one JSON document with `{ id, status ok|warn|fail|unknown,
   summary, details, duration_ms }` per check.
 - `logs --tail N` prints the last N JSON log lines.
-- `lcm neutralise` records the previous LCM settings in the state file first;
-  `lcm restore` re-applies them (works offline), and `uninstall` does the same
-  unless `--keep-lcm-neutral`.
+- `status` also prints what the last check of the LCM saw. While it is `not_neutral`
+  or `unreadable`, the service does nothing: no registration, no cycle, no report. It
+  resumes by itself at the next cycle once the LCM is neutral.
+- `lcm neutralise` records the previous LCM settings in the state file first and never
+  overwrites them; `lcm restore` re-applies them (works offline) and reads them back.
 
 ## Logging
 
@@ -129,7 +153,7 @@ go there.
 | 1202 | drift detected |
 | 1300 | reboot requested |
 | 1301 | reboot performed |
-| 1400 | LCM no longer neutral |
+| 1400 | LCM not or no longer neutral |
 | 1500 | certificate rotated |
 | 1501 | certificate problem |
 | 1600 | server unreachable (rate limited) |

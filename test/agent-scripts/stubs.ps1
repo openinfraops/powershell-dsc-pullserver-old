@@ -11,6 +11,8 @@
 #   DSC_STUB_RUN    success (default) | failure | reboot | stale | none | throw
 #   DSC_STUB_TEST   ok (default) | drift | throw
 #   DSC_STUB_LCM    pull (default) | share | neutral | incomplete | refuse | throw
+#   DSC_STUB_SERVICE  running: the service exists and runs (install.ps1)
+#   DSC_STUB_FAIL   arguments at which the fake dsc-agent fails (install.ps1)
 #   DSC_STUB_ERROR  text of the resource error (default "resource failed")
 # ASCII only; works with Windows PowerShell 5.1 and PowerShell 7.
 
@@ -172,4 +174,23 @@ function global:Set-DscLocalConfigurationManager {
     if ($mof.Count -ne 1) { throw 'stub: want exactly one meta.mof' }
     Copy-Item -LiteralPath $mof[0].FullName -Destination (Join-Path (Get-StubSetting 'DSC_STUB_DIR' '.') 'applied.meta.mof')
     if ((Get-StubSetting 'DSC_STUB_LCM' 'pull') -eq 'refuse') { throw 'stub: the LCM refused the meta-configuration' }
+}
+
+# Service cmdlets for install.ps1 (they do not exist off Windows).
+if ($env:OS -ne 'Windows_NT') {
+    function global:Get-Service {
+        [CmdletBinding()]
+        param([string]$Name)
+        if ((Get-StubSetting 'DSC_STUB_SERVICE' '') -eq 'running') { return [pscustomobject]@{ Name = $Name; Status = 'Running' } }
+    }
+    function global:Stop-Service {
+        [CmdletBinding()]
+        param([string]$Name, [switch]$Force)
+        Add-StubCall 'Stop-Service'
+    }
+    function global:Start-Service {
+        [CmdletBinding()]
+        param([string]$Name)
+        Add-StubCall 'Start-Service'
+    }
 }

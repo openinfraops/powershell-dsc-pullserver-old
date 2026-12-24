@@ -13,6 +13,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
@@ -45,6 +46,9 @@ type App struct {
 	RemoveFile func(string) error
 	// Executable returns the absolute path to the running dsc-agent binary.
 	Executable func() (string, error)
+
+	// Install creates or updates the service. When nil, installer.Install is used.
+	Install func(installer.Options) error
 
 	// LogProblem records a non-fatal logging problem (e.g. a log directory that
 	// cannot be written), so `dsc-agent status` can report it (brief §7.5). It is

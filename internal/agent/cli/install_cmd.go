@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -20,20 +21,17 @@ func (a *App) runInstall(args []string) int {
 		a.errorf("install: %v", err)
 		return 1
 	}
-	// Write the default configuration template only when none exists (brief
-	// WP11 / V-037); never overwrite an operator's config. The agent must be
-	// installable before the operator supplies the real server_url.
-	created, err := config.EnsureDefaultConfig(a.ConfigPath)
-	if err != nil {
-		a.errorf("install: write default config: %v", err)
+	// The agent never invents a server: without a valid configuration nothing is
+	// changed on the node (F12).
+	if _, err := config.Load(a.ConfigPath); err != nil {
+		if os.IsNotExist(err) {
+			a.errorf("install: %s is missing; write it first. Nothing was changed.", a.ConfigPath)
+		} else {
+			a.errorf("install: %s is not valid: %v. Nothing was changed.", a.ConfigPath, err)
+		}
 		return 1
 	}
-	if created {
-		fmt.Fprintf(a.Stdout, "wrote default config %s (edit server_url before enrolling)\n", a.ConfigPath)
-	} else {
-		fmt.Fprintf(a.Stdout, "config %s already exists\n", a.ConfigPath)
-	}
-	if err := installer.Install(a.installOptions(exe)); err != nil {
+	if err := a.installService(a.installOptions(exe)); err != nil {
 		a.errorf("install: %v", err)
 		return 1
 	}
@@ -117,4 +115,12 @@ func (a *App) installOptions(exe string) installer.Options {
 		WorkDir:    filepath.Join(dataDir, "work"),
 		LogDir:     filepath.Join(dataDir, "logs"),
 	}
+}
+
+// installService creates or updates the service. It is injectable for tests.
+func (a *App) installService(opts installer.Options) error {
+	if a.Install != nil {
+		return a.Install(opts)
+	}
+	return installer.Install(opts)
 }
