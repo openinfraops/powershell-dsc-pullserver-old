@@ -225,7 +225,7 @@ func (e *Engine) resume(ctx context.Context, st *state.State) error {
 	var out outcome
 	if !e.waitLCMIdle(ctx) {
 		// The reboot stays noted: tried again at the next cycle.
-		out = outcome{checksum: recordedChecksum(st), entry: observedEntry(nil, nil)}
+		out = outcome{checksum: recordedChecksum(st), entry: report.ObservedEntry(nil, nil)}
 		out.fail("lcm_busy", errLCMBusy.Error())
 	} else {
 		a, err := e.applyStored(ctx, st, name, checksum)
@@ -240,7 +240,7 @@ func (e *Engine) resume(ctx context.Context, st *state.State) error {
 		if a != nil {
 			out = e.attemptOutcome(st, a)
 		} else {
-			out = outcome{checksum: recordedChecksum(st), entry: observedEntry(nil, nil)}
+			out = outcome{checksum: recordedChecksum(st), entry: report.ObservedEntry(nil, nil)}
 		}
 		out.errors = append(out.errors, at.errors...)
 		if err != nil {

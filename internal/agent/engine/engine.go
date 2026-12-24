@@ -73,6 +73,9 @@ type Scripter interface {
 // ApplyResult is what the apply script returned.
 type ApplyResult = apply.ScriptResult
 
+// Resource is one resource of a check, as the script returns it.
+type Resource = report.Resource
+
 // TestResult is the outcome of a consistency check that ran.
 type TestResult struct {
 	InDesiredState             bool
@@ -288,15 +291,14 @@ func (e *Engine) refuseSeveral(ctx context.Context, st *state.State, jobID strin
 	out := outcome{checksum: recordedChecksum(st)}
 	out.fail("multiple_configurations", "the server returned several configurations for this node; the agent supports one")
 	if out.checksum != "" {
-		out.entry = observedEntry(nil, nil)
+		out.entry = report.ObservedEntry(nil, nil)
 	}
 	e.warn("apply", "several configurations are bound to this node, nothing is done", nil)
-	res := report.Result{JobId: jobID, OperationType: "Initial"}
+	in := report.RunInput{JobID: jobID, OperationType: report.OperationRefresh, Warnings: []string{report.WarnMultipleConfigs}}
 	if runType == state.RunTypeConsistency {
-		res.OperationType = "Consistency"
+		in.OperationType = report.OperationConsistency
 	}
-	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "multiple-configurations-unsupported"})
-	if err := e.sendReport(ctx, st, e.buildReport(st, start, res, &out)); err != nil {
+	if err := e.sendReport(ctx, st, e.buildReport(st, start, in, &out)); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
 	return e.recordOutcome(st, out)
@@ -327,7 +329,7 @@ type outcome struct {
 	ok     bool
 	errors []string
 	// entry is nil when nothing was ever applied: StatusData is then [].
-	entry    statusEntry
+	entry    report.StatusEntry
 	checksum string // checksum of the entry
 	result   string // local last_run.result
 	code     string // local last_run.error_code
@@ -374,14 +376,14 @@ func (e *Engine) attemptOutcome(st *state.State, a *apply.Result) outcome {
 		out.fail("apply_failed", "")
 	}
 	out.errors = escapeAll(a.Script.Errors)
-	entry, err := decodeStatusEntry(a.Script.StatusData)
+	entry, err := report.DecodeStatusEntry(a.Script.StatusData)
 	if err != nil {
 		e.warn("report", "malformed status entry", map[string]any{"error": logx.Escape(err.Error())})
 		out.fail("malformed_status", err.Error())
 		out.checksum = recordedChecksum(st)
 	}
 	if entry == nil {
-		entry = observedEntry(nil, nil)
+		entry = report.ObservedEntry(nil, nil)
 	}
 	out.entry = entry
 	return out
@@ -389,23 +391,23 @@ func (e *Engine) attemptOutcome(st *state.State, a *apply.Result) outcome {
 
 // idleOutcome is the outcome of a run that applied nothing: the health of the
 // node as the last DSC run left it, unless a later consistency check passed. The
-// entry has the recorded checksum and no resource (withoutResources says why).
+// entry has the recorded checksum and no resource (WithoutResources says why).
 func (e *Engine) idleOutcome(ctx context.Context, st *state.State) outcome {
 	out := outcome{ok: true, checksum: recordedChecksum(st), result: state.ResultOK}
-	entry := observedEntry(nil, nil)
+	entry := report.ObservedEntry(nil, nil)
 	run, err := e.Script.Report(ctx)
 	if err != nil {
 		e.warn("report", "cannot read the last DSC run", map[string]any{"error": logx.Escape(err.Error())})
 		out.fail("status_unreadable", "the last DSC run cannot be read: "+err.Error())
 	} else {
-		decoded, derr := decodeStatusEntry(run.StatusData)
+		decoded, derr := report.DecodeStatusEntry(run.StatusData)
 		if derr != nil {
 			e.warn("report", "malformed status entry", map[string]any{"error": logx.Escape(derr.Error())})
 			out.fail("malformed_status", derr.Error())
 		} else if decoded != nil {
-			entry = decoded.withoutResources()
+			entry = decoded.WithoutResources()
 		}
-		if run.Status != "" && run.Status != report.StatusSuccess && !checkedSince(st, entry.startDate()) {
+		if run.Status != "" && run.Status != report.StatusSuccess && !checkedSince(st, entry.StartDate()) {
 			out.fail("last_run_failed", "")
 			out.errors = append(out.errors, escapeAll(run.Errors)...)
 		}
@@ -472,10 +474,10 @@ func (e *Engine) checkOutcome(ctx context.Context, st *state.State, at *applyAtt
 	if err != nil {
 		// "Could not check" is not a drift: nothing is corrected.
 		out.fail("check_failed", "the consistency check could not run: "+err.Error())
-		out.entry = observedEntry(nil, nil)
+		out.entry = report.ObservedEntry(nil, nil)
 		return out
 	}
-	out.entry = observedEntry(test.ResourcesInDesiredState, test.ResourcesNotInDesiredState)
+	out.entry = report.ObservedEntry(test.ResourcesInDesiredState, test.ResourcesNotInDesiredState)
 	if test.InDesiredState {
 		e.recordCheckPassed(st)
 		return out
@@ -780,61 +782,50 @@ func unknownActionStatuses(details []ActionDetail) map[string]bool {
 
 // buildRunReport builds the report of a refresh.
 func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, out *outcome, at applyAttempts, unknownStatuses []string) report.WireReport {
-	res := report.Result{JobId: jobID, OperationType: "Initial"}
+	in := report.RunInput{JobID: jobID, OperationType: report.OperationRefresh}
 	// Mark the report so the operator can see that the agent refused to act on an
 	// action status it does not know (review B3). The value itself is in the log.
 	for _, v := range unknownStatuses {
 		e.warn("apply", "unknown action status", map[string]any{"status": v})
 	}
 	if len(unknownStatuses) > 0 {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "unknown-action-status"})
+		in.Warnings = append(in.Warnings, report.WarnUnknownStatus)
 	}
 	// A stored MOF that failed integrity and could not be re-downloaded is a
 	// tamper/accident the operator must see (brief 7.4, R6).
 	if at.repairFailures > 0 {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity"})
+		in.Integrity = append(in.Integrity, "stored-mof-integrity")
 	}
-	return e.buildReport(st, start, res, out)
+	return e.buildReport(st, start, in, out)
 }
 
 // buildConsistencyReport builds the report of a consistency run.
 func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start time.Time, out *outcome, at applyAttempts) report.WireReport {
-	res := report.Result{JobId: jobID, OperationType: "Consistency"}
+	in := report.RunInput{JobID: jobID, OperationType: report.OperationConsistency}
 	for _, name := range at.integrity {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
+		in.Integrity = append(in.Integrity, "stored-mof-integrity:"+name)
 	}
-	return e.buildReport(st, start, res, out)
+	return e.buildReport(st, start, in, out)
 }
 
-// buildReport turns the outcome into the wire report, adding the DscAgent marker
-// (and the lcm-to-agent-switch event on the first report).
-func (e *Engine) buildReport(st *state.State, start time.Time, res report.Result, out *outcome) report.WireReport {
+// buildReport completes the input with the outcome and the state, and builds the
+// report.
+func (e *Engine) buildReport(st *state.State, start time.Time, in report.RunInput, out *outcome) report.WireReport {
 	if e.rebootLoop(st) {
 		out.fail("reboot_loop", fmt.Sprintf("the configuration still asks for a reboot after %d reboots, the agent stopped rebooting", maxReboots))
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "reboot-loop"})
+		in.Warnings = append(in.Warnings, report.WarnRebootLoop)
 	}
-	res.Status = report.StatusFailed
-	if out.ok {
-		res.Status = report.StatusSuccess
-	}
+	in.Start, in.End = start, e.Now()
+	in.OK, in.Errors = out.ok, out.errors
+	in.Entry, in.EntryChecksum = out.entry, out.checksum
+	in.AppliedChecksum = recordedChecksum(st)
 	// Only a reboot that an apply of the agent asked for, never the flag of the last
 	// DSC run: that one stays true after the reboot (F11).
-	res.RebootRequested = st.Reboot != nil
-	res.Errors = out.errors
-	if out.entry != nil {
-		data, err := encodeStatusEntry(out.entry, res.Status, out.checksum, res.RebootRequested)
-		if err != nil {
-			e.warn("report", "cannot encode the status entry", map[string]any{"error": err.Error()})
-			res.Status = report.StatusFailed
-		}
-		res.StatusData = data
-	}
-	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgent", Value: e.AgentVers})
-	if !st.ReportedSwitch {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentEvent", Value: "lcm-to-agent-switch"})
-		st.ReportedSwitch = true
-	}
-	return report.Map(res, "", recordedChecksum(st), start, e.Now())
+	in.Reboot = st.Reboot != nil
+	in.AgentVersion = e.AgentVers
+	in.FirstReport = !st.ReportedSwitch
+	st.ReportedSwitch = true
+	return report.NewRunReport(in)
 }
 
 // deliverReport sends the report to the server.
