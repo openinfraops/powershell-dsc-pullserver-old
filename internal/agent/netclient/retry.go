@@ -20,7 +20,7 @@ func newBackoff(o RetryOptions) backoff {
 		max:    o.MaxBackoff,
 		jitter: o.Jitter,
 		// #nosec G404 -- spreads the delays between agents, it protects nothing
-		rng:    rand.New(rand.NewSource(time.Now().UnixNano())),
+		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
 	}
 }
 
