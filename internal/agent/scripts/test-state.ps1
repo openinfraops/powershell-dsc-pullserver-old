@@ -1,35 +1,46 @@
-# test-state.ps1 - run the consistency check and report whether the node is in
-# the desired state as JSON on stdout. The agent calls this for the consistency
-# cycle (WP7 / review F7). It never hard-codes the result; the answer comes from
-# Test-DscConfiguration. Only one JSON object is written to stdout.
+# test-state.ps1 - run the consistency check and report it as one JSON object.
+# Keys: InDesiredState, ResourcesInDesiredState, ResourcesNotInDesiredState.
+# When the check cannot run there is no JSON and the exit code is 1: "could not
+# check" must never look like "out of state".
 param(
     [switch]$Json
 )
 
 $ErrorActionPreference = 'Stop'
 
-$result = [pscustomobject]@{
-    InDesiredState = $false
-    Errors         = @()
-    StatusData     = @()
+# >>> shared: resource-list
+function ConvertTo-ResourceList($items, [bool]$inState) {
+    # Callers wrap the call in @() so that zero or one resource is still a JSON
+    # array. "return ,$out" is avoided: Windows PowerShell 5.1 can print such an
+    # array as {"value":[...],"Count":n}.
+    foreach ($r in @($items)) {
+        if ($null -eq $r) { continue }
+        $state = $inState
+        if ($null -ne $r.InDesiredState) { $state = [bool]$r.InDesiredState }
+        [ordered]@{
+            ResourceId = [string]$r.ResourceId; ResourceName = [string]$r.ResourceName
+            InstanceName = [string]$r.InstanceName; ModuleName = [string]$r.ModuleName
+            ConfigurationName = [string]$r.ConfigurationName
+            InDesiredState = $state; StateChanged = [bool]$r.StateChanged
+            RebootRequested = [bool]$r.RebootRequested; Error = [string]$r.Error
+        }
+    }
 }
+# <<< shared: resource-list
 
 try {
-    $test = Test-DscConfiguration -Detailed -ErrorAction Stop
-    if ($null -ne $test) {
-        $result.InDesiredState = [bool]$test.InDesiredState
-        if ($test.ResourcesInDesiredState) { $result.StatusData += @($test.ResourcesInDesiredState) }
-        if ($test.ResourcesNotInDesiredState) { $result.StatusData += @($test.ResourcesNotInDesiredState) }
-    } else {
-        $result.Errors += 'Test-DscConfiguration returned no result'
-    }
+    # Stream 3 (warnings) would reach stdout and break the JSON.
+    $test = Test-DscConfiguration -Detailed -ErrorAction Stop 3>$null
+    if ($null -eq $test) { throw 'no result' }
 } catch {
-    [Console]::Error.WriteLine("test-state: $($_.Exception.Message)")
-    $result.Errors += $_.Exception.Message
+    [Console]::Error.WriteLine("test-state: Test-DscConfiguration failed: $($_.Exception.Message)")
+    exit 1
 }
 
-if ($Json) {
-    Write-Output (ConvertTo-Json -Compress -InputObject $result)
-} else {
-    Write-Output ("test-state inDesiredState=" + $result.InDesiredState)
+$out = [ordered]@{
+    InDesiredState             = [bool]$test.InDesiredState
+    ResourcesInDesiredState    = @(ConvertTo-ResourceList $test.ResourcesInDesiredState $true)
+    ResourcesNotInDesiredState = @(ConvertTo-ResourceList $test.ResourcesNotInDesiredState $false)
 }
+Write-Output (ConvertTo-Json -Compress -Depth 5 -InputObject $out)
+exit 0

@@ -215,9 +215,9 @@ func All() []Script {
 // (WP6). Regenerate with: Get-FileHash internal/agent/scripts/*.ps1 -Algorithm SHA256.
 var hashes = map[string]string{
 	"lcm.ps1":                   "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
-	"apply.ps1":                 "459b4c7b33b205321a657147bd7de1f70cdbe4ca8c35ed5042d8925d859dcc44",
-	"report.ps1":                "30fd43c0774e8e57dfa1a246aded09da069ac70ac4fa021fc785fcd4b2ded21d",
-	"test-state.ps1":            "d5e0e8b5daf3c1f103ed66b924ffa656431c478f02354a37f79b59e3ebb34cc1",
+	"apply.ps1":                 "d62e9584c4a7894874c5061fc79bf3a0ca4462492c2e832eefdf9c0c0c1f01d2",
+	"report.ps1":                "571180765471a777b5e0da62628f55901032f6152fcf2cb45f20464f60c479d5",
+	"test-state.ps1":            "cca41df0bb2ca8bf2920d17e737d331563b25a90f3fff9e3d91feec68d8fac54",
 	"get-lcm-settings.ps1":      "48781221cbd16bbeaeb82568e9dadc40ff3de1300629cf33b5895626de334b79",
 	"set-lcm-agent-mode.ps1":    "8039fb1bb5491444fbd35bddb56acfa1e94fdb26112e7e3380604a33c8e8909f",
 	"restore-lcm-mode.ps1":      "099b1c4ffe7194b0d9fe1b08642e7d2278cdc7acb22ac7ce4b8bfda3e3e5bf75",

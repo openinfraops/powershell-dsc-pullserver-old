@@ -63,11 +63,10 @@ type Scripter interface {
 	// the real run result. It never fabricates success: a non-zero exit or a
 	// non-success Status is surfaced (review F3).
 	Apply(ctx context.Context, runDir string) (ApplyResult, error)
-	// TestState runs the consistency check and reports whether the node is in the
-	// desired state (review F7).
+	// TestState runs the consistency check. An error means that the check could not
+	// run, which is not the same as a drift.
 	TestState(ctx context.Context) (TestResult, error)
-	// Report collects the last run status for the SendReport payload, including
-	// the per-resource StatusData (review F4).
+	// Report returns the last DSC run of the node.
 	Report(ctx context.Context) (RunStatus, error)
 }
 
@@ -76,21 +75,22 @@ type ApplyResult struct {
 	Status          string
 	RebootRequested bool
 	Errors          []string
-	StatusData      []string
+	// StatusData is empty or holds one entry, a JSON string (see status_entry.go).
+	StatusData []string
 }
 
-// TestResult is the outcome of a consistency check.
+// TestResult is the outcome of a consistency check that ran.
 type TestResult struct {
-	InDesiredState bool
-	Errors         []string
+	InDesiredState             bool
+	ResourcesInDesiredState    []Resource
+	ResourcesNotInDesiredState []Resource
 }
 
-// RunStatus is the collected last-run status used to build a report.
+// RunStatus is the last DSC run as the node reports it. Status is empty when the
+// history is empty.
 type RunStatus struct {
 	JobId           string
 	Status          string
-	StartTime       string
-	EndTime         string
 	RebootRequested bool
 	Errors          []string
 	StatusData      []string
@@ -202,7 +202,7 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 	jobID := e.newJobID()
 	st.LastRun.Type = runType
 	st.LastRun.Start = start
-	st.LastRun.Checksum = checksumForRun(st)
+	st.LastRun.Checksum = recordedChecksum(&st)
 	st.LastRun.Result = state.ResultOK
 	st.LastRun.ErrorCode = ""
 
@@ -260,11 +260,11 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		e.warn("pull", "server returned no configuration details", nil)
 	}
 
-	appliedAny, repairFailures, applyFailures, refused, unknownStatuses := e.applyRequested(ctx, st, action)
+	at := e.applyRequested(ctx, st, action)
+	out := e.refreshOutcome(ctx, st, at)
 
-	// Report the run (always report, even when nothing was applied, so the server
-	// sees an InDesiredState/progress heartbeat).
-	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, repairFailures, applyFailures, unknownStatuses)
+	// Always report, even when nothing was applied, so the server sees the node.
+	rep := e.buildRunReport(st, jobID, start, out, at, unknownStatusValues(action.Details))
 	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
@@ -274,23 +274,145 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	if e.shouldReboot(rep) {
 		st.LastRun.Result = state.ResultReboot
 	}
-	st.LastRun.Checksum = checksumForRun(*st)
+	return e.recordOutcome(st, out)
+}
 
-	// A failed apply or an unrepaired integrity mismatch is a failed run (F3).
-	// The report was already sent so the server sees a Failure; the error
-	// propagates so the run is not "validated".
-	if applyFailures > 0 || repairFailures > 0 {
-		st.LastRun.Result = state.ResultFailed
-		if refused {
-			// The server refused the request (quarantine/gate/trash/pending). The
-			// agent retries at the next cycle and never fakes a local failure (R4).
-			st.LastRun.ErrorCode = "server_refused"
-		} else if repairFailures > 0 {
-			// A stored MOF failed integrity and could not be re-downloaded: the
-			// local copy is untrusted and the node is not in a trusted state (R6).
-			st.LastRun.ErrorCode = "mof_integrity_failure"
+// applyAttempts collects what one run tried to apply.
+type applyAttempts struct {
+	// last is the last apply that reached Start-DscConfiguration, nil when none did.
+	last *attempt
+	// failures counts the configurations that could not be applied; a refusal by
+	// the server is not one of them.
+	failures int
+	// refused is set when the server refused a download (a 4xx: quarantine, gate,
+	// pending registration). It means "no new configuration", not a failed node.
+	refused bool
+	// repairFailures counts the stored MOFs that failed their integrity check and
+	// could not be replaced.
+	repairFailures int
+	// integrity holds the configurations whose stored MOF failed its check.
+	integrity []string
+	// errors are escaped texts for the Errors of the report.
+	errors []string
+}
+
+// attempt is one apply that reached Start-DscConfiguration.
+type attempt struct {
+	checksum string
+	ok       bool
+	result   ApplyResult
+}
+
+// outcome is what a run means: for the server (ok, errors, entry) and for the
+// local state (result, code). The wire status is only Success or Failure (F3).
+type outcome struct {
+	ok     bool
+	reboot bool
+	errors []string
+	// entry is nil when nothing was ever applied: StatusData is then [].
+	entry    statusEntry
+	checksum string // checksum of the entry
+	result   string // local last_run.result
+	code     string // local last_run.error_code
+}
+
+func (o *outcome) fail(code, text string) {
+	o.ok = false
+	o.result = state.ResultFailed
+	if o.code == "" {
+		o.code = code
+	}
+	if text != "" {
+		o.errors = append(o.errors, logx.Escape(text))
+	}
+}
+
+// refreshOutcome decides the outcome of a refresh from its attempts, or from the
+// last DSC run when nothing was applied.
+func (e *Engine) refreshOutcome(ctx context.Context, st *state.State, at applyAttempts) outcome {
+	var out outcome
+	if at.last != nil {
+		out = e.attemptOutcome(st, at.last)
+	} else {
+		out = e.idleOutcome(ctx, st)
+	}
+	out.errors = append(out.errors, at.errors...)
+	switch {
+	case at.repairFailures > 0:
+		// The local copy is not trusted and could not be replaced (R6).
+		out.ok, out.result, out.code = false, state.ResultFailed, "mof_integrity_failure"
+	case at.failures > 0:
+		out.fail("apply_failed", "")
+	case at.refused:
+		out.result, out.code = state.ResultFailed, "server_refused"
+	}
+	return out
+}
+
+// attemptOutcome is the outcome of an apply that reached Start-DscConfiguration.
+// The entry is always present and carries the attempted checksum.
+func (e *Engine) attemptOutcome(st *state.State, a *attempt) outcome {
+	out := outcome{ok: a.ok, reboot: a.result.RebootRequested, checksum: a.checksum, result: state.ResultOK}
+	if !a.ok {
+		out.fail("apply_failed", "")
+	}
+	out.errors = escapeAll(a.result.Errors)
+	entry, err := decodeStatusEntry(a.result.StatusData)
+	if err != nil {
+		e.warn("report", "malformed status entry", map[string]any{"error": logx.Escape(err.Error())})
+		out.fail("malformed_status", err.Error())
+		out.checksum = recordedChecksum(st)
+	}
+	if entry == nil {
+		entry = observedEntry(nil, nil)
+	}
+	out.entry = entry
+	return out
+}
+
+// idleOutcome is the outcome of a run that applied nothing: the health of the
+// node as the last DSC run left it, unless a later consistency check passed. The
+// entry has the recorded checksum and no resource (withoutResources says why).
+func (e *Engine) idleOutcome(ctx context.Context, st *state.State) outcome {
+	out := outcome{ok: true, checksum: recordedChecksum(st), result: state.ResultOK}
+	entry := observedEntry(nil, nil)
+	run, err := e.Script.Report(ctx)
+	if err != nil {
+		e.warn("report", "cannot read the last DSC run", map[string]any{"error": logx.Escape(err.Error())})
+		out.fail("status_unreadable", "the last DSC run cannot be read: "+err.Error())
+	} else {
+		decoded, derr := decodeStatusEntry(run.StatusData)
+		if derr != nil {
+			e.warn("report", "malformed status entry", map[string]any{"error": logx.Escape(derr.Error())})
+			out.fail("malformed_status", derr.Error())
+		} else if decoded != nil {
+			entry = decoded.withoutResources()
 		}
-		return fmt.Errorf("engine: %d configuration(s) failed to apply", applyFailures+repairFailures)
+		out.reboot = run.RebootRequested
+		if run.Status != "" && run.Status != report.StatusSuccess && !checkedSince(st, entry.startDate()) {
+			out.fail("last_run_failed", "")
+			out.errors = append(out.errors, escapeAll(run.Errors)...)
+		}
+	}
+	if failedCurrent(st) {
+		out.fail("last_run_failed", "")
+	}
+	if out.checksum != "" {
+		out.entry = entry
+	}
+	return out
+}
+
+// recordOutcome writes the outcome to the last run and returns an error when the
+// run failed, so the run is not taken for a validated one.
+func (e *Engine) recordOutcome(st *state.State, out outcome) error {
+	if st.LastRun.Result != state.ResultReboot {
+		st.LastRun.Result = out.result
+	}
+	st.LastRun.ErrorCode = out.code
+	st.LastRun.Checksum = recordedChecksum(st)
+	if out.result == state.ResultFailed {
+		return fmt.Errorf("engine: run failed (%s)", out.code)
 	}
 	return nil
 }
@@ -303,78 +425,63 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 		e.debug("consistency", "ApplyOnly: consistency check skipped", nil)
 		return nil
 	}
-
-	// Not yet pulled: no bound configuration. Report Success with no apply; this
-	// is a normal start, never a failure (R3).
-	if len(st.ConfigNames) == 0 {
-		rep := e.buildReport(ctx, st, jobID, start, report.Result{
-			JobId:         jobID,
-			OperationType: "Consistency",
-			Status:        "Success",
-		})
-		if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
-			return fmt.Errorf("engine: send report: %w", err)
-		}
-		st.LastRun.Result = state.ResultOK
-		return nil
-	}
-
-	test, err := e.Script.TestState(ctx)
-	if err != nil {
-		return fmt.Errorf("engine: test state: %w", err)
-	}
-
-	status := "Success"
-	var integrityFailures []string
-	if !test.InDesiredState {
-		switch e.Config.Policy.ConfigurationMode {
-		case "ApplyAndAutoCorrect":
-			// Re-apply the stored MOF of every bound configuration that has an
-			// applied checksum, after verifying the stored file hash (R3).
-			appliedAny, applyFailures, integ := e.correctDrift(ctx, st)
-			integrityFailures = integ
-			if applyFailures > 0 {
-				status = "Failure"
-			} else if appliedAny > 0 {
-				status = "Success"
-			} else {
-				status = "OutOfDesiredState"
-			}
-		default: // ApplyAndMonitor and anything else: report drift, do not fix (R3).
-			status = "OutOfDesiredState"
-		}
-	}
-
-	res := report.Result{
-		JobId:         jobID,
-		OperationType: "Consistency",
-		Status:        status,
-		Errors:        test.Errors,
-	}
-	for _, name := range integrityFailures {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
-	}
-	rep := e.buildReport(ctx, st, jobID, start, res)
+	var at applyAttempts
+	out := e.checkOutcome(ctx, st, &at)
+	rep := e.buildConsistencyReport(st, jobID, start, out, at)
 	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
-	if status == "OutOfDesiredState" {
-		st.LastRun.Result = state.ResultDrift
-	} else if status == "Failure" {
-		st.LastRun.Result = state.ResultFailed
-	} else {
-		st.LastRun.Result = state.ResultOK
-	}
-	st.LastRun.Checksum = checksumForRun(*st)
-	return nil
+	return e.recordOutcome(st, out)
 }
 
-// correctDrift re-applies the stored MOF of every bound configuration that has
-// an applied checksum, after verifying the stored file hash (R3). It returns how
-// many were applied, how many failed to apply, and the names whose stored MOF
-// failed the hash check (those are reported as DscAgentIntegrity, never applied
-// from a tampered copy; the re-download on a tamper is R6).
-func (e *Engine) correctDrift(ctx context.Context, st *state.State) (appliedAny, applyFailures int, integrityFailures []string) {
+// checkOutcome runs the consistency check and, in ApplyAndAutoCorrect, corrects a
+// drift. The attempts of the correction are left in at.
+func (e *Engine) checkOutcome(ctx context.Context, st *state.State, at *applyAttempts) outcome {
+	checksum := recordedChecksum(st)
+	out := outcome{ok: true, checksum: checksum, result: state.ResultOK}
+	if checksum == "" {
+		// Nothing was applied yet: there is nothing to check. A normal start is not
+		// a failure, but a first apply that failed still is.
+		if failedCurrent(st) {
+			out.fail("last_run_failed", "")
+		}
+		return out
+	}
+	test, err := e.Script.TestState(ctx)
+	if err != nil {
+		// "Could not check" is not a drift: nothing is corrected.
+		out.fail("check_failed", "the consistency check could not run: "+err.Error())
+		out.entry = observedEntry(nil, nil)
+		return out
+	}
+	out.entry = observedEntry(test.ResourcesInDesiredState, test.ResourcesNotInDesiredState)
+	if test.InDesiredState {
+		e.recordCheckPassed(st)
+		return out
+	}
+	if e.Config.Policy.ConfigurationMode != "ApplyAndAutoCorrect" {
+		// The server derives the drift from the resource lists; the node itself did
+		// not fail.
+		out.result = state.ResultDrift
+		return out
+	}
+	e.correctDrift(ctx, st, at)
+	if at.last != nil {
+		out = e.attemptOutcome(st, at.last)
+	}
+	out.errors = append(out.errors, at.errors...)
+	if at.failures > 0 {
+		out.fail("apply_failed", "")
+	}
+	if len(at.integrity) > 0 {
+		out.ok, out.result, out.code = false, state.ResultDrift, "mof_integrity_failure"
+	}
+	return out
+}
+
+// correctDrift re-applies the stored MOF of the applied configuration after
+// verifying it (R3). A MOF that is missing or altered is never applied.
+func (e *Engine) correctDrift(ctx context.Context, st *state.State, at *applyAttempts) {
 	for _, name := range st.ConfigNames {
 		checksum := st.Configs[name].Checksum
 		if checksum == "" {
@@ -382,30 +489,44 @@ func (e *Engine) correctDrift(ctx context.Context, st *state.State) (appliedAny,
 		}
 		if !e.storedMofMatches(name, checksum) {
 			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{"config_name": name})
-			integrityFailures = append(integrityFailures, name)
+			at.integrity = append(at.integrity, name)
+			at.errors = append(at.errors, "configuration "+name+": the stored MOF is missing or altered, the drift is not corrected")
 			continue
 		}
-		if err := e.applyStored(ctx, name, checksum); err != nil {
-			applyFailures++
-			e.info("apply", "stored config re-apply failed", map[string]any{
+		a, err := e.applyStored(ctx, st, name, checksum)
+		at.note(a, err)
+		if err != nil {
+			e.warn("apply", "apply failed: stored configuration", map[string]any{
 				"config_name": name,
-				"error":       err.Error(),
+				"error":       logx.Escape(err.Error()),
 			})
-			continue
 		}
-		appliedAny++
 	}
-	return
+}
+
+// note records an attempt (nil when the apply was never started) and its error.
+func (at *applyAttempts) note(a *attempt, err error) {
+	if a != nil {
+		at.last = a
+	}
+	if err == nil {
+		return
+	}
+	if serverRefused(err) {
+		at.refused = true
+		return
+	}
+	at.failures++
+	if a == nil || len(a.result.Errors) == 0 {
+		at.errors = append(at.errors, logx.Escape(err.Error()))
+	}
 }
 
 // storedMofMatches recomputes the SHA-256 of the stored MOF and compares it to
-// the recorded checksum. A non-SHA-256-hex checksum (a test fixture) cannot be
-// verified, so it is treated as a match. A mismatch or a missing file is false,
-// so the caller never applies from a tampered copy (R3).
+// the recorded checksum. A missing file never matches, so the caller never applies
+// from a tampered copy (R3). A checksum that is not a SHA-256 (a test fixture)
+// cannot be compared; the file must still be there.
 func (e *Engine) storedMofMatches(name, checksum string) bool {
-	if !isSHA256Hex(checksum) {
-		return true
-	}
 	path, err := e.Work.MOFPath(name, checksum)
 	if err != nil {
 		return false
@@ -414,57 +535,50 @@ func (e *Engine) storedMofMatches(name, checksum string) bool {
 	if err != nil {
 		return false
 	}
+	if !isSHA256Hex(checksum) {
+		return true
+	}
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:]) == checksum
 }
 
-// applyRequested downloads and applies each configuration the server wants, and
-// first repairs any stored MOF that failed its integrity check (R6). It returns
-// whether anything was applied, how many integrity repairs failed, how many
-// configurations failed to apply, whether any failure was a server refusal (4xx,
-// R4), and the distinct unknown action statuses seen (R2). A config whose stored
-// MOF is tampered is re-downloaded (the server's checksum is authoritative) and
-// re-applied; a failed repair is never applied from the tampered copy.
-func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (appliedAny bool, repairFailures, failures int, refused bool, unknown []string) {
-	appliedAny = false
-
-	// R6: first restore every config whose stored MOF no longer matches its
-	// recorded checksum. Re-applying re-downloads the authoritative MOF and
-	// writes a correct copy; a failed restore leaves the local copy untrusted.
+// applyRequested first repairs any stored MOF that failed its integrity check
+// (R6: the server's checksum is authoritative, so the MOF is downloaded and
+// applied again, never taken from the altered copy), then applies the
+// configurations the server wants.
+func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) applyAttempts {
+	var at applyAttempts
 	repaired := map[string]bool{}
 	for _, name := range e.storedIntegrityFailures(st) {
 		repaired[name] = true
-		if err := e.applyOne(ctx, st, name); err != nil {
-			repairFailures++
-			e.info("apply", "integrity repair failed", map[string]any{
+		at.integrity = append(at.integrity, name)
+		a, err := e.applyOne(ctx, st, name)
+		if a != nil {
+			at.last = a
+		}
+		if err != nil {
+			at.repairFailures++
+			at.errors = append(at.errors, logx.Escape(err.Error()))
+			e.warn("apply", "integrity repair failed", map[string]any{
 				"config_name": name,
-				"error":       err.Error(),
+				"error":       logx.Escape(err.Error()),
 			})
 		}
 	}
-
 	for _, d := range action.Details {
-		if repaired[d.ConfigurationName] {
-			// Already handled (repaired or a repair failed) above.
+		if repaired[d.ConfigurationName] || !e.shouldApply(d) {
 			continue
 		}
-		if !e.shouldApply(d) {
-			continue
-		}
-		if err := e.applyOne(ctx, st, d.ConfigurationName); err != nil {
-			failures++
-			if serverRefused(err) {
-				refused = true
-			}
-			e.info("apply", "configuration failed", map[string]any{
+		a, err := e.applyOne(ctx, st, d.ConfigurationName)
+		at.note(a, err)
+		if err != nil {
+			e.warn("apply", "apply failed", map[string]any{
 				"config_name": d.ConfigurationName,
-				"error":       err.Error(),
+				"error":       logx.Escape(err.Error()),
 			})
-			continue
 		}
-		appliedAny = true
 	}
-	return appliedAny, repairFailures, failures, refused, unknownStatusValues(action.Details)
+	return at
 }
 
 // unknownStatusValues returns the distinct unknown status values in the response,
@@ -480,13 +594,14 @@ func unknownStatusValues(details []ActionDetail) []string {
 }
 
 // applyOne downloads, verifies, installs modules for and applies one
-// configuration. On success it records the per-config applied checksum in state
+// configuration. The attempt is nil when Start-DscConfiguration was never reached.
+// On success it records the per-config applied checksum in state
 // (R1, F8). On failure at any step after the download it records the failed
 // checksum and an escaped error, leaving the applied Checksum untouched.
-func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) error {
+func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) (*attempt, error) {
 	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
 	if err != nil {
-		return fmt.Errorf("download config %q: %w", configName, err)
+		return nil, fmt.Errorf("download config %q: %w", configName, err)
 	}
 	// A single job id is shared by every step of this apply attempt: it is the
 	// per-run dir name and the audit record id (R5). Pre-declared so even a
@@ -495,13 +610,13 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	// The checksum was verified by the adapter (fail closed); store the MOF.
 	if _, err := e.writeMof(configName, checksum, mof); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
+		return nil, err
 	}
 	// Install any modules the MOF requires (F9). A module failure keeps the
 	// previous applied configuration and reports; it does not apply.
 	if err := e.installModules(ctx, configName, mof); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
+		return nil, err
 	}
 
 	// Copy the verified MOF into the per-run directory and apply that copy (no
@@ -510,15 +625,15 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	runDir, err := e.Work.RunDir(jobID)
 	if err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
+		return nil, err
 	}
 	if err := e.Guard.Ensure(runDir); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
+		return nil, err
 	}
 	if _, err := e.copyMofToRunDir(configName, checksum, runDir); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
+		return nil, err
 	}
 	defer e.removeRunDir(runDir)
 
@@ -527,19 +642,13 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	// run is never applied from that copy (R6).
 	if err := e.verifyRunCopy(configName, checksum, runDir); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return fmt.Errorf("verify run copy for %q: %w", configName, err)
+		return nil, fmt.Errorf("verify run copy for %q: %w", configName, err)
 	}
 
-	res, err := e.Script.Apply(ctx, runDir)
+	a, err := e.runApply(ctx, configName, checksum, runDir)
 	if err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return fmt.Errorf("apply config %q: %w", configName, err)
-	}
-	// F3: a non-success apply result is a failure, never a silent success.
-	if !isApplySuccess(res.Status) {
-		failErr := fmt.Errorf("status %q", nonEmpty(res.Status, "unknown"))
-		e.recordApplyFailure(st, configName, checksum, jobID, failErr)
-		return fmt.Errorf("apply config %q: %w", configName, failErr)
+		return a, err
 	}
 
 	// On a successful apply the previous applied version is superseded (R5) and
@@ -572,12 +681,27 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
 		return nil
 	}); err != nil {
-		return fmt.Errorf("record applied checksum: %w", err)
+		return a, fmt.Errorf("record applied checksum: %w", err)
 	}
 	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
 	e.pruneConfigVersions(configName, checksum)
-	return nil
+	return a, nil
+}
+
+// runApply hands the run directory to the apply script. Anything but the exact
+// status Success is a failure, never a silent success (F3).
+func (e *Engine) runApply(ctx context.Context, configName, checksum, runDir string) (*attempt, error) {
+	res, err := e.Script.Apply(ctx, runDir)
+	a := &attempt{checksum: checksum, result: res}
+	if err != nil {
+		return a, fmt.Errorf("apply config %q: %w", configName, err)
+	}
+	if res.Status != report.StatusSuccess {
+		return a, fmt.Errorf("apply config %q: status %q", configName, nonEmpty(res.Status, "unknown"))
+	}
+	a.ok = true
+	return a, nil
 }
 
 // recordApplyFailure records a per-config failure after a download: the failed
@@ -585,42 +709,73 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 // failed (R5). It leaves the applied Checksum untouched so a failed apply never
 // silently "succeeds" (R1, F8).
 func (e *Engine) recordApplyFailure(st *state.State, configName, checksum, jobID string, cause error) {
-	cs := st.Configs[configName]
-	cs.LastFailedChecksum = checksum
-	cs.LastError = logx.Escape(cause.Error())
-	st.Configs[configName] = cs
-	e.markMofMetaFailed(configName, checksum, jobID, cause)
-	_ = e.State.Update(func(s *state.State) error {
-		c := s.Configs[configName]
+	e.updateConfig(st, configName, func(c *state.ConfigState) {
 		c.LastFailedChecksum = checksum
 		c.LastError = logx.Escape(cause.Error())
-		s.Configs[configName] = c
-		return nil
 	})
+	e.markMofMetaFailed(configName, checksum, jobID, cause)
 }
 
 // applyStored copies the stored MOF for name/checksum into a fresh per-run
-// directory, applies it and removes that directory on every path (review B4).
-func (e *Engine) applyStored(ctx context.Context, name, checksum string) error {
-	runDir, err := e.Work.RunDir(e.newJobID())
+// directory, verifies the copy, applies it and removes that directory on every
+// path (review B4).
+func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksum string) (*attempt, error) {
+	jobID := e.newJobID()
+	runDir, err := e.Work.RunDir(jobID)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err := e.Guard.Ensure(runDir); err != nil {
-		return err
+		return nil, err
 	}
 	defer e.removeRunDir(runDir)
 	if _, err := e.copyMofToRunDir(name, checksum, runDir); err != nil {
-		return err
+		return nil, err
 	}
-	res, err := e.Script.Apply(ctx, runDir)
+	if err := e.verifyRunCopy(name, checksum, runDir); err != nil {
+		return nil, fmt.Errorf("verify run copy for %q: %w", name, err)
+	}
+	a, err := e.runApply(ctx, name, checksum, runDir)
 	if err != nil {
-		return fmt.Errorf("apply stored config %q: %w", name, err)
+		e.recordApplyFailure(st, name, checksum, jobID, err)
+		return a, err
 	}
-	if !isApplySuccess(res.Status) {
-		return fmt.Errorf("apply stored config %q: status %q", name, nonEmpty(res.Status, "unknown"))
+	e.clearFailure(st, name)
+	return a, nil
+}
+
+// clearFailure forgets the recorded failure of the applied configuration.
+func (e *Engine) clearFailure(st *state.State, name string) {
+	e.updateConfig(st, name, func(c *state.ConfigState) {
+		if c.LastFailedChecksum == c.Checksum {
+			c.LastFailedChecksum, c.LastError = "", ""
+		}
+	})
+}
+
+// recordCheckPassed notes that a check found the node in the desired state.
+func (e *Engine) recordCheckPassed(st *state.State) {
+	now := e.Now()
+	for _, name := range st.ConfigNames {
+		e.updateConfig(st, name, func(c *state.ConfigState) { c.CheckedAt = now })
+		e.clearFailure(st, name)
 	}
-	return nil
+}
+
+// updateConfig changes the state of one configuration in memory and on disk.
+func (e *Engine) updateConfig(st *state.State, name string, fn func(*state.ConfigState)) {
+	c := st.Configs[name]
+	fn(&c)
+	st.Configs[name] = c
+	if err := e.State.Update(func(s *state.State) error {
+		if s.Configs == nil {
+			s.Configs = map[string]state.ConfigState{}
+		}
+		s.Configs[name] = c
+		return nil
+	}); err != nil {
+		e.warn("state", "cannot save the state", map[string]any{"error": err.Error()})
+	}
 }
 
 // shouldApply reports whether a detail requires an apply. Only a
@@ -658,67 +813,61 @@ func unknownActionStatuses(details []ActionDetail) map[string]bool {
 	return seen
 }
 
-// buildRunReport builds the report for a refresh run (real run status data).
-// The Status is derived from the apply outcome (F3: a failed apply is never a
-// success); the collected run status supplies the per-resource StatusData, the
-// reboot flag and the errors (F4). The StatusData carries the MOF MetaData the
-// server reads to detect an applied configuration.
-func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, repairFailures, failures int, unknownStatuses []string) report.WireReport {
-	status := "Success"
-	if !appliedAny {
-		status = "InDesiredState"
-	}
-	if failures > 0 || repairFailures > 0 {
-		status = "Failure"
-	}
-
-	// Log warn-once per unknown action status and mark the report so the server
-	// operator can see the agent refused to apply on a value it does not know
-	// (review B3). The marker value is fixed; the actual value is in the log.
+// buildRunReport builds the report of a refresh.
+func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, out outcome, at applyAttempts, unknownStatuses []string) report.WireReport {
+	res := report.Result{JobId: jobID, OperationType: "Initial"}
+	// Mark the report so the operator can see that the agent refused to act on an
+	// action status it does not know (review B3). The value itself is in the log.
 	for _, v := range unknownStatuses {
 		e.warn("apply", "unknown action status", map[string]any{"status": v})
-	}
-
-	// Gather the real per-resource status (including the MOF MetaData). A missing
-	// report must not fabricate success, so its absence is logged, not guessed.
-	stR, err := e.Script.Report(ctx)
-	if err != nil {
-		e.info("report", "could not collect run status", map[string]any{"error": err.Error()})
-	}
-	res := report.Result{
-		JobId:           jobID,
-		OperationType:   "Initial",
-		Status:          status,
-		RebootRequested: stR.RebootRequested,
-		Errors:          stR.Errors,
-		StatusData:      stR.StatusData,
 	}
 	if len(unknownStatuses) > 0 {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "unknown-action-status"})
 	}
 	// A stored MOF that failed integrity and could not be re-downloaded is a
-	// tamper/accident the operator must see (brief §7.4, R6).
-	if repairFailures > 0 {
+	// tamper/accident the operator must see (brief 7.4, R6).
+	if at.repairFailures > 0 {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity"})
 	}
-	return e.buildReport(ctx, st, jobID, start, res)
+	return e.buildReport(st, start, res, out)
 }
 
-// buildReport turns an engine report.Result into the wire report, adding the
-// DscAgent marker (and the lcm-to-agent-switch event on the first report).
-func (e *Engine) buildReport(ctx context.Context, st *state.State, jobID string, start time.Time, res report.Result) report.WireReport {
-	if res.JobId == "" {
-		res.JobId = jobID
+// buildConsistencyReport builds the report of a consistency run.
+func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start time.Time, out outcome, at applyAttempts) report.WireReport {
+	res := report.Result{JobId: jobID, OperationType: "Consistency"}
+	for _, name := range at.integrity {
+		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
+	}
+	return e.buildReport(st, start, res, out)
+}
+
+// buildReport turns the outcome into the wire report, adding the DscAgent marker
+// (and the lcm-to-agent-switch event on the first report).
+func (e *Engine) buildReport(st *state.State, start time.Time, res report.Result, out outcome) report.WireReport {
+	res.Status = report.StatusFailed
+	if out.ok {
+		res.Status = report.StatusSuccess
+	}
+	res.RebootRequested = out.reboot
+	res.Errors = out.errors
+	if out.entry != nil {
+		data, err := encodeStatusEntry(out.entry, res.Status, out.checksum, out.reboot)
+		if err != nil {
+			e.warn("report", "cannot encode the status entry", map[string]any{"error": err.Error()})
+			res.Status = report.StatusFailed
+		}
+		res.StatusData = data
 	}
 	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgent", Value: e.AgentVers})
 	if !st.ReportedSwitch {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentEvent", Value: "lcm-to-agent-switch"})
+		st.ReportedSwitch = true
 		_ = e.State.Update(func(s *state.State) error {
 			s.ReportedSwitch = true
 			return nil
 		})
 	}
-	return report.Map(res, "", checksumForRun(*st), start, e.Now())
+	return report.Map(res, "", recordedChecksum(st), start, e.Now())
 }
 
 // deliverReport sends the report to the server.
@@ -776,13 +925,41 @@ func updateBoundConfigs(st *state.State, details []ActionDetail) {
 	}
 }
 
-// checksumForRun returns the checksum to record for a run: the applied checksum
-// of the only bound configuration when exactly one is bound, otherwise "" (R1).
-func checksumForRun(st state.State) string {
+// recordedChecksum returns the applied checksum of the bound configuration, or ""
+// when nothing was applied or when not exactly one configuration is bound.
+func recordedChecksum(st *state.State) string {
 	if len(st.ConfigNames) != 1 {
 		return ""
 	}
 	return st.Configs[st.ConfigNames[0]].Checksum
+}
+
+// checkedSince reports whether a consistency check passed after t.
+func checkedSince(st *state.State, t time.Time) bool {
+	if len(st.ConfigNames) != 1 {
+		return false
+	}
+	checked := st.Configs[st.ConfigNames[0]].CheckedAt
+	return !t.IsZero() && checked.After(t)
+}
+
+// failedCurrent reports whether the last apply of the current configuration
+// failed: its re-apply after a drift, or its very first apply.
+func failedCurrent(st *state.State) bool {
+	if len(st.ConfigNames) != 1 {
+		return false
+	}
+	c := st.Configs[st.ConfigNames[0]]
+	return c.LastFailedChecksum != "" && (c.Checksum == "" || c.LastFailedChecksum == c.Checksum)
+}
+
+// escapeAll escapes untrusted texts before they are put in a report.
+func escapeAll(in []string) []string {
+	out := make([]string, 0, len(in))
+	for _, s := range in {
+		out = append(out, logx.Escape(s))
+	}
+	return out
 }
 
 // shouldReboot decides whether a run must reboot. It only reboots when the run
@@ -955,17 +1132,6 @@ func newGUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// isApplySuccess reports whether an apply Status means the configuration is in
-// the desired/applyable state.
-func isApplySuccess(status string) bool {
-	switch nonEmpty(status, "") {
-	case "Success", "InDesiredState", "OK":
-		return true
-	default:
-		return false
-	}
 }
 
 // nonEmpty returns s, or def when s is empty.

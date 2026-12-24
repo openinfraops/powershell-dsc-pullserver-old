@@ -62,9 +62,9 @@ func TestUnknownStatusDoesNotApply(t *testing.T) {
 	if pull.contentCalls != 0 {
 		t.Fatalf("content calls = %d, want 0 for an unknown status", pull.contentCalls)
 	}
-	// No configuration was applied, so the run reports InDesiredState.
-	if pull.report == nil || pull.report.Status != "InDesiredState" {
-		t.Fatalf("report status = %q, want InDesiredState", pull.report.Status)
+	// Nothing was applied on a healthy node: the wire status is Success (F3).
+	if pull.report == nil || pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success", pull.report.Status)
 	}
 }
 

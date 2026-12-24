@@ -113,7 +113,7 @@ func (f *fakeScripter) Report(ctx context.Context) (RunStatus, error) {
 		return RunStatus{}, f.reportErr
 	}
 	if f.runStatus.Status == "" {
-		f.runStatus.Status = "InDesiredState"
+		f.runStatus.Status = "Success"
 	}
 	return f.runStatus, nil
 }
@@ -237,8 +237,8 @@ func TestRunNoActionSkipsApply(t *testing.T) {
 	if pull.report == nil {
 		t.Fatalf("report not sent on OK run")
 	}
-	if pull.report.Status != "InDesiredState" {
-		t.Fatalf("report status = %q, want InDesiredState", pull.report.Status)
+	if pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success", pull.report.Status)
 	}
 	if stState.st.LastRun.Result != state.ResultOK {
 		t.Fatalf("result = %q", stState.st.LastRun.Result)
@@ -339,8 +339,8 @@ func TestRunRebootsWhenRunRequestsIt(t *testing.T) {
 	rb := &fakeReboot{}
 	e.Reboot = rb
 	e.Config.Policy.RebootIfNeeded = true
-	// The run requests a reboot (surfaced through the collected run status).
-	script.runStatus.RebootRequested = true
+	// The apply requests a reboot.
+	script.applyResult = ApplyResult{Status: "Success", RebootRequested: true}
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
@@ -396,6 +396,7 @@ func TestRunConsistencyDriftMonitorReports(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, stState := newTestEngine(t, pull)
 	e.Config.Policy.ConfigurationMode = "ApplyAndMonitor"
+	stState.st.Configs["web"] = state.ConfigState{Checksum: "abcdef"}
 	script.testResult = TestResult{InDesiredState: false}
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)
@@ -403,8 +404,8 @@ func TestRunConsistencyDriftMonitorReports(t *testing.T) {
 	if script.applyCalled {
 		t.Fatalf("ApplyAndMonitor must not apply on drift")
 	}
-	if pull.report.Status != "OutOfDesiredState" {
-		t.Fatalf("report status = %q, want OutOfDesiredState", pull.report.Status)
+	if pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success (a monitored drift is not a failed node)", pull.report.Status)
 	}
 	if stState.st.LastRun.Result != state.ResultDrift {
 		t.Fatalf("result = %q, want drift", stState.st.LastRun.Result)
@@ -445,7 +446,7 @@ func TestRunConsistencyApplyOnlySkipsCheck(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, _, _ := newTestEngine(t, pull)
 	e.Config.Policy.ConfigurationMode = "ApplyOnly"
-	// The cycle runs but reports InDesiredState (a defensive no-op).
+	// The cycle runs but does nothing (a defensive no-op).
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)
 	}

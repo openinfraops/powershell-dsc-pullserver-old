@@ -10,6 +10,19 @@ assistant"). A task is **done** only when its acceptance line passes; **partial*
 means some of it works but part is stubbed or pending a Windows lab; **stubbed**
 means it is a placeholder. Nothing is marked done on a stub.
 
+## Corrections (specification version 2)
+
+One row per task of the correction specification.
+
+| Task | Status | What was done | Tests | What remains |
+|---|---|---|---|---|
+| F1, F1b | done | `apply.ps1` returns the same JSON keys on every path, checks that the run status belongs to this apply, reads it even when `Start-DscConfiguration` raised an error, skips the test when a reboot is requested, and tests with `-Detailed`. Stream 3 is redirected on every DSC cmdlet. | bench cases `apply: *` | V-041, V-042, V-043 on a real node. |
+| F2 | done | Scripts read the real properties of `Get-DscConfigurationStatus`. `adapt.go` refuses a non-zero exit code and a field of the wrong type. `engine/status_entry.go` sets `Status` and `CurrentChecksum`; an idle refresh sends empty resource lists. `ConfigState.CheckedAt` records the last check that passed. | `TestScriptOutputFeedsServer`, `TestFailedScriptReachesServer`, `TestWireStatusIsOnlySuccessOrFailure`, `TestScriptExitCodeIsNeverIgnored`, `TestScriptFieldOfWrongTypeIsAnError`, `TestSharedBlocksAreIdentical`, `TestReportErrorsAreEscaped` | V-042, V-043. |
+| F3 | done | `report.Map` fails closed. The outcome of a run is decided in one place (`refreshOutcome`, `checkOutcome`). A status of the last DSC run that cannot be read is a `Failure` (code `status_unreadable`); this case is not in the table of F3. | `TestWireStatusIsOnlySuccessOrFailure`, `TestMapFailsClosed` | None. |
+<!-- end of corrections -->
+
+## Phase A (T1-T5)
+
 | Task | Status | What was done | Tests added | What remains |
 |---|---|---|---|---|
 | T1 — names/URL safety | done | Created `internal/agent/names` (single source of truth for identifier shapes): `AgentID` (GUID), `ConfigName` (`^[A-Za-z0-9._-]{1,128}$`, no reserved device name, no trailing dot), `ModuleName`, `ModuleVersion`, `Checksum` (hex or base64), `JobID`, plus the typed `*names.Error`. dscpm validates every identifier at the request boundary (Register, GetDscAction, ConfigurationContent, ModuleContent, SendReport, CertificateRotation, GetReports). `names` is imported by `dscpm` and `paths`. | `names/names_test.go`: hostile table (`'`, `..`, `CON`, over-length, unicode/bidi tricks) for agent id, config name, module name/version, checksum, job id; typed-error assertion. | None. |

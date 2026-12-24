@@ -86,3 +86,52 @@ func TestNormalizeStableAcrossLineEndings(t *testing.T) {
 		t.Fatalf("normalised CRLF hash does not match the registered hash")
 	}
 }
+
+// sharedBlocks returns the marked blocks of a script by name.
+func sharedBlocks(t *testing.T, file string, text string) map[string]string {
+	t.Helper()
+	out := map[string]string{}
+	for {
+		_, rest, ok := strings.Cut(text, "# >>> shared: ")
+		if !ok {
+			return out
+		}
+		name, body, _ := strings.Cut(rest, "\n")
+		block, tail, ok := strings.Cut(body, "# <<< shared: "+name+"\n")
+		if !ok {
+			t.Fatalf("%s: block %q is not closed", file, name)
+		}
+		out[name] = block
+		text = tail
+	}
+}
+
+// TestSharedBlocksAreIdentical: scripts cannot share a file (each one is hashed
+// and run on its own), so the functions they share are copied between markers.
+func TestSharedBlocksAreIdentical(t *testing.T) {
+	need := map[string][]string{
+		"apply.ps1":      {"resource-list", "status-entry"},
+		"report.ps1":     {"resource-list", "status-entry"},
+		"test-state.ps1": {"resource-list"},
+	}
+	first := map[string]string{}
+	owner := map[string]string{}
+	for _, s := range All() {
+		data, err := content.ReadFile(s.Filename)
+		if err != nil {
+			t.Fatalf("read %s: %v", s.Filename, err)
+		}
+		blocks := sharedBlocks(t, s.Filename, string(normalize(data)))
+		for _, name := range need[s.Filename] {
+			if blocks[name] == "" {
+				t.Errorf("%s has no shared block %q", s.Filename, name)
+			}
+		}
+		for name, body := range blocks {
+			if prev, ok := first[name]; ok && prev != body {
+				t.Errorf("shared block %q differs between %s and %s", name, owner[name], s.Filename)
+			}
+			first[name], owner[name] = body, s.Filename
+		}
+	}
+}

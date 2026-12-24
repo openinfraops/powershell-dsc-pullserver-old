@@ -15,42 +15,31 @@ func sha256Hex(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func TestConsistencyAutoCorrectAppliesEveryStoredConfig(t *testing.T) {
-	mofA := []byte("// mof a")
-	mofB := []byte("// mof b")
-	csA := sha256Hex(mofA)
-	csB := sha256Hex(mofB)
-
+func TestConsistencyAutoCorrectAppliesStoredConfig(t *testing.T) {
+	mof := []byte("// mof a")
+	cs := sha256Hex(mof)
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
 		AgentID:     "agent-1",
-		ConfigNames: []string{"a", "b"},
-		Configs: map[string]state.ConfigState{
-			"a": {Checksum: csA},
-			"b": {Checksum: csB},
-		},
+		ConfigNames: []string{"a"},
+		Configs:     map[string]state.ConfigState{"a": {Checksum: cs}},
 	})
 	e.Config.Policy.ConfigurationMode = "ApplyAndAutoCorrect"
 	script.testResult = TestResult{InDesiredState: false}
-
-	if _, err := writeMOFFilePath(t, e, "a", csA, mofA); err != nil {
+	if _, err := writeMOFFilePath(t, e, "a", cs, mof); err != nil {
 		t.Fatalf("write mof a: %v", err)
 	}
-	if _, err := writeMOFFilePath(t, e, "b", csB, mofB); err != nil {
-		t.Fatalf("write mof b: %v", err)
-	}
-
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)
 	}
-	if script.applyCount != 2 {
-		t.Fatalf("apply count = %d, want 2 (one per stored config)", script.applyCount)
+	if script.applyCount != 1 {
+		t.Fatalf("apply count = %d, want 1", script.applyCount)
 	}
 	if pull.report == nil || pull.report.Status != "Success" {
-		t.Fatalf("report status = %q, want Success", pull.report.Status)
+		t.Fatalf("report = %+v, want Success", pull.report)
 	}
-	// No integrity warning should be present when the stored MOFs verify.
+	// No integrity warning should be present when the stored MOF verifies.
 	for _, kv := range pull.report.AdditionalData {
 		if kv.Key == "DscAgentIntegrity" {
 			t.Fatalf("unexpected DscAgentIntegrity marker: %+v", kv)
@@ -119,7 +108,7 @@ func TestConsistencyMonitorNeverApplies(t *testing.T) {
 	if script.applyCalled {
 		t.Fatalf("ApplyAndMonitor must never apply on drift")
 	}
-	if pull.report == nil || pull.report.Status != "OutOfDesiredState" {
-		t.Fatalf("report status = %q, want OutOfDesiredState", pull.report.Status)
+	if pull.report == nil || pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success (a monitored drift is not a failed node)", pull.report.Status)
 	}
 }

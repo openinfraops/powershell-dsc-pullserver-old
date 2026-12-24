@@ -52,6 +52,10 @@ type ConfigState struct {
 	Checksum string `json:"checksum"`
 	// AppliedAt is when the checksum was last recorded as applied.
 	AppliedAt time.Time `json:"applied_at"`
+	// CheckedAt is when a consistency check last found the applied configuration in
+	// the desired state. A check that passed after a failed DSC run means that the
+	// node is healthy again.
+	CheckedAt time.Time `json:"checked_at"`
 	// LastFailedChecksum is the checksum of the last MOF that failed to apply,
 	// when one is recorded.
 	LastFailedChecksum string `json:"last_failed_checksum,omitempty"`
