@@ -183,6 +183,21 @@ func thumbprint(c *x509.Certificate) string {
 	return strings.ToUpper(hex.EncodeToString(h[:]))
 }
 
+// ekuNames and ekuOIDNames name the extended key usages. They are tables because the
+// String method of x509.ExtKeyUsage does not exist in every Go version we build with.
+var (
+	ekuNames = map[x509.ExtKeyUsage]string{
+		x509.ExtKeyUsageAny:             "any",
+		x509.ExtKeyUsageServerAuth:      "serverAuth",
+		x509.ExtKeyUsageClientAuth:      "clientAuth",
+		x509.ExtKeyUsageCodeSigning:     "codeSigning",
+		x509.ExtKeyUsageEmailProtection: "emailProtection",
+		x509.ExtKeyUsageTimeStamping:    "timeStamping",
+		x509.ExtKeyUsageOCSPSigning:     "ocspSigning",
+	}
+	ekuOIDNames = map[string]string{"1.3.6.1.4.1.311.80.1": "documentEncryption"}
+)
+
 // describeEKUs renders the certificate's extended key usages.
 func describeEKUs(c *x509.Certificate) string {
 	if len(c.ExtKeyUsage) == 0 && len(c.UnknownExtKeyUsage) == 0 {
@@ -190,10 +205,19 @@ func describeEKUs(c *x509.Certificate) string {
 	}
 	var parts []string
 	for _, e := range c.ExtKeyUsage {
-		parts = append(parts, e.String())
+		name, ok := ekuNames[e]
+		if !ok {
+			name = fmt.Sprintf("usage:%d", int(e))
+		}
+		parts = append(parts, name)
 	}
 	for _, e := range c.UnknownExtKeyUsage {
-		parts = append(parts, e.String())
+		oid := e.String()
+		name, ok := ekuOIDNames[oid]
+		if !ok {
+			name = "oid:" + oid
+		}
+		parts = append(parts, name)
 	}
 	return "ekus=" + strings.Join(parts, ",")
 }
