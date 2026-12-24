@@ -46,8 +46,9 @@ type Installer struct {
 	Root string
 	// AllowOverwrite permits replacing a version that is already there.
 	AllowOverwrite bool
-	// SearchRoots are other module directories of the machine, only read by Present.
-	SearchRoots []string
+	// ModulePath returns the directories where PowerShell looks for modules. Nil: only
+	// Root, unchecked (tests).
+	ModulePath func() ([]string, error)
 }
 
 // NewInstaller returns an installer rooted at root.
@@ -62,7 +63,7 @@ func (in *Installer) Present(name, version string) bool {
 	if checkRef(name, version) != nil {
 		return false
 	}
-	for _, root := range append([]string{in.Root}, in.SearchRoots...) {
+	for _, root := range in.searchDirs() {
 		dir := filepath.Join(root, name)
 		if _, ok := findManifest(filepath.Join(dir, version), name); ok {
 			return true

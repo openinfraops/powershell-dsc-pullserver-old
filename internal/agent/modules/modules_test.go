@@ -203,7 +203,7 @@ func TestFailedInstallLeavesNothing(t *testing.T) {
 func TestPresentReadsTheOlderLayout(t *testing.T) {
 	other := t.TempDir()
 	in := NewInstaller(t.TempDir(), false)
-	in.SearchRoots = []string{other}
+	in.ModulePath = func() ([]string, error) { return []string{other}, nil }
 	if err := os.MkdirAll(filepath.Join(other, "M"), 0o700); err != nil {
 		t.Fatal(err)
 	}

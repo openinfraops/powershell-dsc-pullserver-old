@@ -211,8 +211,11 @@ go there.
 
 Before an apply the agent reads the modules that the MOF names and downloads from the pull
 server those that the node does not have, in
-`C:\Program Files\WindowsPowerShell\Modules\<name>\<version>`. Several versions live side by
-side; the agent never removes one. `PSDesiredStateConfiguration` is part of Windows and is
+`<Program Files>\WindowsPowerShell\Modules\<name>\<version>`. Before the download it checks that
+this directory is in the module path that Windows PowerShell uses for the service, from the
+`PSModulePath` of the machine in the registry. If an administrator removed it, nothing is
+applied and the report asks to add it; the agent never changes `PSModulePath`. A module in
+any other directory of that path counts as present. Several versions live side by side; the agent never removes one. `PSDesiredStateConfiguration` is part of Windows and is
 never downloaded. With `allow_module_overwrite` a version already there is downloaded and
 replaced at each new configuration. When a module cannot be installed nothing is applied, and
 the report says which one.

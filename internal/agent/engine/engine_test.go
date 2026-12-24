@@ -124,6 +124,7 @@ func (f *fakeScripter) Report(ctx context.Context) (RunStatus, error) {
 type fakeModules struct {
 	installed []modules.Installed
 	present   []string // "name version"
+	ready     error
 	err       error
 }
 
@@ -135,6 +136,8 @@ func (f *fakeModules) Install(name, version string, zipBytes []byte, expectedChe
 	f.installed = append(f.installed, inst)
 	return inst, nil
 }
+
+func (f *fakeModules) Ready() error { return f.ready }
 
 func (f *fakeModules) Present(name, version string) bool {
 	return slices.Contains(f.present, name+" "+version)

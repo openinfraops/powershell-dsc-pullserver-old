@@ -3,7 +3,9 @@ package engine
 import (
 	"context"
 	"encoding/binary"
+	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"unicode/utf16"
 )
@@ -82,5 +84,27 @@ func TestRunInstallsModules(t *testing.T) {
 				t.Errorf("%s, present %q: installed %q, want %q (applies: %d)", name, c.present, got, c.want, script.applyCount)
 			}
 		}
+	}
+}
+
+// TestModuleDirectoryOutsideModulePath: nothing is downloaded or applied, and the report
+// says what to correct. A configuration whose modules are all present is not concerned.
+func TestModuleDirectoryOutsideModulePath(t *testing.T) {
+	pull := &fakePuller{action: testActionApply(), mof: []byte(compiledMOF)}
+	e, script, _ := newTestEngine(t, pull)
+	mods := &fakeModules{ready: errors.New("X is not in the PSModulePath of the machine, add it")}
+	e.Modules = mods
+	if err := e.Run(context.Background()); err == nil {
+		t.Fatal("Run must fail")
+	}
+	if len(mods.installed) != 0 || script.applyCount != 0 {
+		t.Fatalf("installed %v, applies %d, want none", mods.installed, script.applyCount)
+	}
+	if rep := strings.Join(pull.report.Errors, " "); !strings.Contains(rep, "module cChoco 2.6.0.0") || !strings.Contains(rep, "PSModulePath") {
+		t.Fatalf("report errors = %s", rep)
+	}
+	mods.present = []string{"cChoco 2.6.0.0", "xWebAdministration 3.3.0"}
+	if err := e.Run(context.Background()); err != nil || script.applyCount != 1 {
+		t.Fatalf("with every module present: %v, applies %d", err, script.applyCount)
 	}
 }

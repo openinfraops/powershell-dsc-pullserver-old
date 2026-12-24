@@ -210,6 +210,9 @@ func (e *Engine) installModules(ctx context.Context, configName string, mof []by
 		if !e.Config.Policy.AllowModuleOverwrite && e.Modules.Present(m.Name, m.Version) {
 			continue
 		}
+		if err := e.Modules.Ready(); err != nil {
+			return moduleError(m, err) // before the download: it would be useless
+		}
 		e.info("modules", "install", map[string]any{"module": m.Name, "version": m.Version, "config": configName})
 		data, _, err := e.Pull.ModuleContent(ctx, m.Name, m.Version, "")
 		if err != nil {
