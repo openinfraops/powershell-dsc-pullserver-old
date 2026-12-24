@@ -7,6 +7,9 @@ $script = $args[0]
 if ($PSVersionTable.PSVersion.Major -le 5) {
     Import-Module PSDesiredStateConfiguration 3>$null
 }
+# DSC_BENCH_INIT names a script that prepares a DSC compiler on a workstation
+# whose PowerShell has none (see README.md). It is not set in CI.
+if ($env:DSC_BENCH_INIT) { . $env:DSC_BENCH_INIT }
 . (Join-Path $PSScriptRoot 'stubs.ps1')
 
 $named = @{}

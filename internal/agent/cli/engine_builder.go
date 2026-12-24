@@ -15,7 +15,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
@@ -94,9 +93,6 @@ func (a *App) newEnrolFlow() (*enrol.Flow, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The LCM manager writes its embedded scripts into the protected directory
-	// (review S2), so a local user cannot replace them between hash-verify and run.
-	lcm.SetScriptDir(a.protectedScriptDir())
 	return &enrol.Flow{
 		Registrar: client,
 		LCM:       a.lcmManager(),

@@ -32,6 +32,13 @@ const (
 	ResultReboot = "reboot"
 )
 
+// Values of State.LCMStatus.
+const (
+	LCMNeutral    = "neutral"
+	LCMNotNeutral = "not_neutral"
+	LCMUnreadable = "unreadable"
+)
+
 // RunInfo is a single recorded run for `dsc-agent status`.
 type RunInfo struct {
 	Start     time.Time `json:"start"`
@@ -83,10 +90,12 @@ type State struct {
 	// field.
 	Configs map[string]ConfigState `json:"configs"`
 	// LCMPrevious holds the LCM settings captured before the agent neutralised
-	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it after a
-	// restart or crash (WP8). It is only written at enrolment; it survives a
-	// process restart because it lives in the state file, not in memory.
+	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it (WP8). Only
+	// `dsc-agent lcm neutralise` writes it, and never over a saved value.
 	LCMPrevious *lcm.Settings `json:"lcm_previous,omitempty"`
+	// LCMStatus is what the last check of the LCM saw: neutral, not_neutral or
+	// unreadable; empty when it was never checked.
+	LCMStatus string `json:"lcm_status,omitempty"`
 	// ReportedSwitch records that the lcm-to-agent-switch event was already added
 	// to a report, so it is only sent once (brief WP4 / SendReport marker).
 	ReportedSwitch bool      `json:"reported_switch"`

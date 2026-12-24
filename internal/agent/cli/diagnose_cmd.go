@@ -10,7 +10,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/diag"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/reboot"
 )
@@ -46,7 +45,7 @@ func (a *App) runDiagnose(args []string) int {
 	}
 
 	certs := certstore.NewStore(filepath.Join(dir, "certs"), hostname(), 2048, 365*24*time.Hour, 30)
-	lcmMgr := lcm.NewManager()
+	lcmMgr := a.lcmManager()
 	detector := reboot.NewDetector()
 
 	// Best-effort LCM read to cross-check the certificate thumbprint (D4).

@@ -10,7 +10,7 @@
 #   DSC_STUB_START  ok (default) | throw
 #   DSC_STUB_RUN    success (default) | failure | reboot | stale | none | throw
 #   DSC_STUB_TEST   ok (default) | drift | throw
-#   DSC_STUB_LCM    pull (default) | share | neutral | incomplete | throw
+#   DSC_STUB_LCM    pull (default) | share | neutral | incomplete | refuse | throw
 #   DSC_STUB_ERROR  text of the resource error (default "resource failed")
 # ASCII only; works with Windows PowerShell 5.1 and PowerShell 7.
 
@@ -119,4 +119,57 @@ function global:Test-DscConfiguration {
         InDesiredState = $in; ResourcesInDesiredState = $good
         ResourcesNotInDesiredState = $bad; ReturnValue = [uint32]0; PSComputerName = 'localhost'
     }
+}
+
+function global:New-StubManager([string]$id, [hashtable]$more) {
+    $o = @{ ResourceId = $id; SourceInfo = 'lcm.ps1::1::1'; PSComputerName = '' }
+    foreach ($k in $more.Keys) { $o[$k] = $more[$k] }
+    return [pscustomobject]$o
+}
+
+function global:Get-DscLocalConfigurationManager {
+    [CmdletBinding()]
+    param()
+    Write-Warning 'stub: Get-DscLocalConfigurationManager'
+    $kind = Get-StubSetting 'DSC_STUB_LCM' 'pull'
+    if ($kind -eq 'throw') { throw 'stub: the LCM cannot be read' }
+    $o = @{
+        ActionAfterReboot = 'ContinueConfiguration'; AgentId = '11111111-2222-3333-4444-555555555555'
+        AllowModuleOverwrite = $true; CertificateID = 'ABCDEF0123456789ABCDEF0123456789ABCDEF01'
+        ConfigurationDownloadManagers = $null; ConfigurationID = ''
+        ConfigurationMode = 'ApplyAndMonitor'; ConfigurationModeFrequencyMins = [uint32]20
+        DownloadManagerCustomData = $null; DownloadManagerName = ''
+        LCMCompatibleVersions = @('1.0', '2.0'); LCMState = 'Idle'; LCMStateDetail = ''; LCMVersion = '2.0'
+        PartialConfigurations = $null; RebootNodeIfNeeded = $true
+        RefreshFrequencyMins = [uint32]40; RefreshMode = 'PULL'
+        ReportManagers = $null; ResourceModuleManagers = $null
+        StatusRetentionTimeInDays = [uint32]12; PSComputerName = ''
+    }
+    if ($kind -eq 'incomplete') { $o.RefreshMode = '' }
+    if ($kind -eq 'neutral') {
+        $o.RefreshMode = 'PUSH'; $o.ConfigurationMode = 'ApplyOnly'; $o.RebootNodeIfNeeded = $false
+        $o.ActionAfterReboot = 'StopConfiguration'; $o.AllowModuleOverwrite = $false
+    }
+    if ($kind -eq 'pull') {
+        $url = 'https://pull.example.com/PSDSCPullServer.svc'
+        $o.ConfigurationDownloadManagers = @(New-StubManager '[ConfigurationRepositoryWeb]PullServer' @{ ServerURL = $url; RegistrationKey = ''; ConfigurationNames = @('App'); CertificateID = $null; AllowUnsecureConnection = $false })
+        $o.ResourceModuleManagers = @(New-StubManager '[ResourceRepositoryWeb]PullModules' @{ ServerURL = $url; RegistrationKey = ''; CertificateID = $null; AllowUnsecureConnection = $false })
+        $o.ReportManagers = @(New-StubManager '[ReportServerWeb]Reports' @{ ServerURL = $url; RegistrationKey = ''; CertificateID = $null; AllowUnsecureConnection = $false })
+    }
+    if ($kind -eq 'share') {
+        $o.ConfigurationDownloadManagers = @(New-StubManager '[ConfigurationRepositoryShare]Share' @{ SourcePath = '\\srv\dsc'; Credential = $null })
+        $o.PartialConfigurations = @((New-StubManager '[PartialConfiguration]Base' @{ RefreshMode = 'Pull' }), (New-StubManager '[PartialConfiguration]Web' @{ RefreshMode = 'Pull' }))
+    }
+    return [pscustomobject]$o
+}
+
+# Never applies anything: it keeps the compiled meta-configuration for the test.
+function global:Set-DscLocalConfigurationManager {
+    [CmdletBinding()]
+    param([string]$Path, [switch]$Force)
+    Write-Warning 'stub: Set-DscLocalConfigurationManager'
+    $mof = @(Get-ChildItem -LiteralPath $Path -Filter '*.meta.mof')
+    if ($mof.Count -ne 1) { throw 'stub: want exactly one meta.mof' }
+    Copy-Item -LiteralPath $mof[0].FullName -Destination (Join-Path (Get-StubSetting 'DSC_STUB_DIR' '.') 'applied.meta.mof')
+    if ((Get-StubSetting 'DSC_STUB_LCM' 'pull') -eq 'refuse') { throw 'stub: the LCM refused the meta-configuration' }
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
 	"time"
@@ -9,7 +10,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // runInstall installs the DscAgent service. On a non-Windows build it reports
@@ -64,7 +64,7 @@ func (a *App) runUninstall(args []string) int {
 	// keep it neutral. Failure to restore is a warning, not a hard stop: the
 	// service must still be removable (WP4.8 / brief §7.7).
 	if !keepNeutral {
-		if err := a.restoreLCMBestEffort(); err != nil {
+		if err := a.restoreLCMForUninstall(); err != nil {
 			a.errorf("uninstall: restore lcm: %v (continuing)", err)
 		}
 	}
@@ -88,23 +88,14 @@ func (a *App) runUninstall(args []string) int {
 	return 0
 }
 
-// restoreLCMBestEffort re-applies the persisted previous LCM settings, then
-// clears them. It is a no-op (no error) when there is nothing recorded. It is
-// used by uninstall to reverse the neutralisation (WP8, review F6).
-func (a *App) restoreLCMBestEffort() error {
-	st, err := a.stateStore().Load()
-	if err != nil {
-		return fmt.Errorf("load state: %w", err)
-	}
-	if st.LCMPrevious == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+// restoreLCMForUninstall reverses the neutralisation. Nothing recorded is not an
+// error: the LCM was never neutralised by this agent.
+func (a *App) restoreLCMForUninstall() error {
+	ctx, cancel := context.WithTimeout(context.Background(), lcmTimeout)
 	defer cancel()
-	if err := a.lcmManager().Restore(ctx, *st.LCMPrevious); err != nil {
-		return fmt.Errorf("restore lcm: %w", err)
+	if err := a.restoreLCM(ctx); err != nil && !errors.Is(err, errNothingToRestore) {
+		return err
 	}
-	_ = a.stateStore().Update(func(s *state.State) error { s.LCMPrevious = nil; return nil })
 	return nil
 }
 

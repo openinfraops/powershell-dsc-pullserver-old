@@ -21,17 +21,8 @@ const (
 	// absPathRe matches an absolute path (Windows drive or a rooted POSIX path)
 	// with no shell metacharacters or control characters.
 	absPathRe = `^([A-Za-z]:[\\/]|/)[^;|&<>\r\n]*$`
-	// refreshModeRe matches the valid LCM refresh modes.
-	refreshModeRe = `^(Push|Pull|Disabled)$`
-	// configModeRe matches the valid LCM configuration modes.
-	configModeRe = `^(ApplyOnly|ApplyAndMonitor|ApplyAndAutoCorrect)$`
-	// boolRe matches a boolean literal.
-	boolRe = `^(true|false)$`
 	// thumbprintRe matches a certificate thumbprint (SHA-1, 40 hex chars).
 	thumbprintRe = `^[0-9a-fA-F]{40}$`
-	// freeTextRe matches a possibly-empty, bounded, control-free value (used for
-	// the repository manager blobs the restore script re-applies).
-	freeTextRe = `^[^;\r\n]{0,4096}$`
 )
 
 // Script identifies an embedded PowerShell script.
@@ -90,41 +81,23 @@ var scripts = []Script{
 		PermittedArgs: []string{},
 	},
 	{
-		Name:     "set-lcm-agent-mode",
-		Filename: "set-lcm-agent-mode.ps1",
-		Path:     "set-lcm-agent-mode",
-		PermittedArgs: []string{
-			"-RefreshMode", "RefreshMode",
-			"-ConfigurationMode", "ConfigurationMode",
-			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
-			"-CertificateID", "CertificateID",
-		},
+		Name:          "set-lcm-agent-mode",
+		Filename:      "set-lcm-agent-mode.ps1",
+		Path:          "set-lcm-agent-mode",
+		PermittedArgs: []string{"-WorkDir", "WorkDir", "-CertificateID", "CertificateID"},
 		ArgValuePatterns: map[string]string{
-			"RefreshMode":        refreshModeRe,
-			"ConfigurationMode":  configModeRe,
-			"RebootNodeIfNeeded": boolRe,
-			"CertificateID":      thumbprintRe,
+			"WorkDir":       absPathRe,
+			"CertificateID": thumbprintRe,
 		},
 	},
 	{
-		Name:     "restore-lcm-mode",
-		Filename: "restore-lcm-mode.ps1",
-		Path:     "restore-lcm-mode",
-		PermittedArgs: []string{
-			"-RefreshMode", "RefreshMode",
-			"-ConfigurationMode", "ConfigurationMode",
-			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
-			"-CertificateID", "CertificateID",
-			"-ConfigurationRepositoryWeb", "ConfigurationRepositoryWeb",
-			"-ReportServerWeb", "ReportServerWeb",
-		},
+		Name:          "restore-lcm-mode",
+		Filename:      "restore-lcm-mode.ps1",
+		Path:          "restore-lcm-mode",
+		PermittedArgs: []string{"-WorkDir", "WorkDir", "-SettingsFile", "SettingsFile"},
 		ArgValuePatterns: map[string]string{
-			"RefreshMode":                refreshModeRe,
-			"ConfigurationMode":          configModeRe,
-			"RebootNodeIfNeeded":         boolRe,
-			"CertificateID":              thumbprintRe,
-			"ConfigurationRepositoryWeb": freeTextRe,
-			"ReportServerWeb":            freeTextRe,
+			"WorkDir":      absPathRe,
+			"SettingsFile": absPathRe,
 		},
 	},
 	{
@@ -218,9 +191,9 @@ var hashes = map[string]string{
 	"apply.ps1":                 "d62e9584c4a7894874c5061fc79bf3a0ca4462492c2e832eefdf9c0c0c1f01d2",
 	"report.ps1":                "571180765471a777b5e0da62628f55901032f6152fcf2cb45f20464f60c479d5",
 	"test-state.ps1":            "cca41df0bb2ca8bf2920d17e737d331563b25a90f3fff9e3d91feec68d8fac54",
-	"get-lcm-settings.ps1":      "48781221cbd16bbeaeb82568e9dadc40ff3de1300629cf33b5895626de334b79",
-	"set-lcm-agent-mode.ps1":    "8039fb1bb5491444fbd35bddb56acfa1e94fdb26112e7e3380604a33c8e8909f",
-	"restore-lcm-mode.ps1":      "099b1c4ffe7194b0d9fe1b08642e7d2278cdc7acb22ac7ce4b8bfda3e3e5bf75",
+	"get-lcm-settings.ps1":      "ee2e077ffb617e6c9f54630c1e723fb2ddc4c48467c6f18789b9ec9d5c1e2455",
+	"set-lcm-agent-mode.ps1":    "65ecb230069aac4ee65657694aef3839e133f03644b84f527c0bd6414b906520",
+	"restore-lcm-mode.ps1":      "719ea4c50c2fa7f7d0826dc98fed465aee6c0bd2eeb5f1eae57c14f13b497cb4",
 	"new-agent-certificate.ps1": "28627af1fb68cff95e00cd46b57f79f3fab921cbdb0d95fed7306970a2d37158",
 }
 

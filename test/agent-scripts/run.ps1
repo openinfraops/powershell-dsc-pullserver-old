@@ -12,7 +12,8 @@ $here = $PSScriptRoot
 $repo = Split-Path (Split-Path $here -Parent) -Parent
 $scripts = Join-Path $repo (Join-Path 'internal' (Join-Path 'agent' 'scripts'))
 $shell = (Get-Process -Id $PID).Path
-$onWindows = ($env:OS -eq 'Windows_NT')
+# Compiling a meta-configuration needs Windows PowerShell (or DSC_BENCH_INIT).
+$canCompile = ($env:OS -eq 'Windows_NT') -or [bool]$env:DSC_BENCH_INIT
 $root = Join-Path ([IO.Path]::GetTempPath()) ('dsc-agent-bench-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $root | Out-Null
 $script:failed = 0; $script:passed = 0; $script:skipped = 0

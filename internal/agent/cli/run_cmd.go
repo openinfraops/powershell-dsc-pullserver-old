@@ -30,9 +30,9 @@ func (a *App) runServiceCommand(args []string) int {
 }
 
 // runService is the service loop. WP7 wires the engine cycle (pull, download,
-// apply, report) driven by the scheduler. The LCM is NOT neutralised/restored
-// here (review F6): enrolment neutralises it once and persists the previous
-// settings; the service only observes at each cycle that it is still neutral.
+// apply, report) driven by the scheduler. The service never changes the LCM: it
+// checks it before registering and before every cycle, and does nothing while it is
+// not neutral (F5).
 func (a *App) runService(ctx context.Context) error {
 	logger, closeLogger, err := a.newLogger()
 	if err != nil {
@@ -81,10 +81,10 @@ func (a *App) runService(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = sch.Run(ctx, refreshJob, func(ctx context.Context) error {
+		_ = sch.Run(ctx, refreshJob, a.guarded(logger, func(ctx context.Context) error {
 			a.reloadPolicy(engine, logger)
 			return engine.Run(ctx)
-		})
+		}))
 	}()
 
 	// ApplyOnly never runs a consistency check (WP5 / review F7).
@@ -92,18 +92,12 @@ func (a *App) runService(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = sch.Run(ctx, consistJob, func(ctx context.Context) error {
+			_ = sch.Run(ctx, consistJob, a.guarded(logger, func(ctx context.Context) error {
 				a.reloadPolicy(engine, logger)
 				return engine.RunConsistency(ctx)
-			})
+			}))
 		}()
 	}
-
-	// Watch that the LCM is still neutralised and report (do not fight) if it is
-	// changed behind the agent (WP8).
-	stopCheck := make(chan struct{})
-	go a.runLcmNeutralCheck(ctx, logger, stopCheck)
-	defer close(stopCheck)
 
 	<-ctx.Done()
 	wg.Wait()
@@ -122,25 +116,6 @@ func (a *App) reloadPolicy(eng *engine.Engine, logger *logx.Logger) {
 	}
 	eng.Config = cfg
 }
-
-// runLcmNeutralCheck periodically verifies the LCM stayed neutralised.
-func (a *App) runLcmNeutralCheck(ctx context.Context, logger *logx.Logger, stop <-chan struct{}) {
-	t := time.NewTicker(lcmNeutralCheckInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-stop:
-			return
-		case <-t.C:
-			a.checkLcmNeutral(ctx, logger)
-		}
-	}
-}
-
-// lcmNeutralCheckInterval is how often the service re-checks the LCM neutrality.
-const lcmNeutralCheckInterval = 5 * time.Minute
 
 // refreshJitter spreads many agents away from a synchronized first tick.
 const refreshJitter = 90 * time.Second

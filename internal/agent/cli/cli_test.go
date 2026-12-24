@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -37,6 +38,7 @@ type testApp struct {
 	stderr  *bytes.Buffer
 	env     map[string]string
 	removed []string
+	lcm     *fakeLCM
 }
 
 func newTestApp(t *testing.T, dir string) *testApp {
@@ -59,6 +61,9 @@ func newTestApp(t *testing.T, dir string) *testApp {
 	ta.App.Enrolment = func() *enrolment.Store {
 		return enrolment.NewStore(filepath.Join(dir, "pending-registration.key"), fakeProtector{}, time.Hour)
 	}
+	// Most commands need a neutral LCM; a test that wants another one replaces it.
+	ta.lcm = &fakeLCM{s: neutralLCM()}
+	ta.App.LCM = func() lcm.Manager { return ta.lcm }
 	return ta
 }
 

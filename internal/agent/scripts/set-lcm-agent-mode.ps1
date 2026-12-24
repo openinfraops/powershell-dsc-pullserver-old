@@ -1,40 +1,49 @@
-# set-lcm-agent-mode.ps1 - neutralise the LCM so the dsc-agent is the sole actor.
-# Invoked by dsc-agent with allow-listed, non-interpolated arguments.
-# It compiles and applies a meta-configuration with Set-DscLocalConfigurationManager
-# -Path, rather than passing -RefreshMode/-ConfigurationMode to that cmdlet, which
-# Windows PowerShell 5.1 does not accept (review F6).
-# VERIFY(F6): the exact meta-configuration that makes the LCM inert while
-# Start-DscConfiguration still works; and that re-applying it does not trigger a
-# new LCM registration or certificate generation.
+# set-lcm-agent-mode.ps1 - neutralise the LCM so that dsc-agent is the only actor.
+# Run only by "dsc-agent lcm neutralise" (the deployment), never by the service.
+# The neutral settings are constants of this script: Push, ApplyOnly, no reboot,
+# no resume after a reboot, and no download, module or report manager.
+# Arguments (allow-listed by psrun):
+#   -WorkDir <path>        protected directory of the agent; the meta-configuration
+#                          is compiled in a new sub-directory, always removed
+#   -CertificateID <hex>   certificate the LCM already uses, kept unchanged
+# Output: {"Status":"OK"} and exit code 0. On error nothing on stdout, the message
+# on stderr and exit code 1.
+# VERIFY(V-020, V-031, V-044): on a real node.
 param(
-    [string]$RefreshMode = 'Push',
-    [string]$ConfigurationMode = 'ApplyOnly',
-    [bool]$RebootNodeIfNeeded = $false,
-    [string]$CertificateID = ''
+    [Parameter(Mandatory=$true)]
+    [string]$WorkDir,
+    [string]$CertificateID
 )
 $ErrorActionPreference = 'Stop'
 
-# VERIFY(F6): the meta-configuration output directory. The agent should pass a
-# path under its protected data directory; for now it uses a per-call temp dir.
-$out = Join-Path $env:TEMP ("dsc-lcm-meta-" + [guid]::NewGuid().ToString('N'))
-New-Item -ItemType Directory -Force -Path $out | Out-Null
-try {
-    Configuration DscLcmMeta {
-        param($RefreshMode, $ConfigurationMode, $RebootNodeIfNeeded, $CertificateID)
-        Node 'localhost' {
-            LocalConfigurationManager {
-                RefreshMode = $RefreshMode
-                ConfigurationMode = $ConfigurationMode
-                RebootNodeIfNeeded = $RebootNodeIfNeeded
-                # No ConfigurationRepositoryWeb / ReportServerWeb => inert for pulling.
-                if ($CertificateID) { CertificateID = $CertificateID }
-            }
+[DscLocalConfigurationManager()]
+Configuration DscAgentNeutralLcm {
+    param([string]$Certificate)
+    Node 'localhost' {
+        if ($Certificate) {
+            Settings { RefreshMode = 'Push'; ConfigurationMode = 'ApplyOnly'; RebootNodeIfNeeded = $false; ActionAfterReboot = 'StopConfiguration'; CertificateID = $Certificate }
+        } else {
+            Settings { RefreshMode = 'Push'; ConfigurationMode = 'ApplyOnly'; RebootNodeIfNeeded = $false; ActionAfterReboot = 'StopConfiguration' }
         }
     }
-    DscLcmMeta -RefreshMode $RefreshMode -ConfigurationMode $ConfigurationMode `
-        -RebootNodeIfNeeded $RebootNodeIfNeeded -CertificateID $CertificateID -OutputPath $out
-    Set-DscLocalConfigurationManager -Path $out -Force
-    [pscustomobject]@{ Status = 'OK' } | ConvertTo-Json -Compress
-} finally {
-    Remove-Item -Recurse -Force -ErrorAction SilentlyContinue -Path $out
 }
+
+$failure = ''
+$out = Join-Path $WorkDir ('lcm-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Path $out | Out-Null
+    # Streams 1 and 3 are dropped: the compilation prints a file object, and
+    # warnings would reach stdout.
+    DscAgentNeutralLcm -Certificate $CertificateID -OutputPath $out 3>$null | Out-Null
+    Set-DscLocalConfigurationManager -Path $out -Force -ErrorAction Stop 3>$null | Out-Null
+} catch {
+    $failure = [string]$_.Exception.Message
+} finally {
+    Remove-Item -LiteralPath $out -Recurse -Force -ErrorAction SilentlyContinue
+}
+if ($failure) {
+    [Console]::Error.WriteLine("set-lcm-agent-mode: $failure")
+    exit 1
+}
+Write-Output '{"Status":"OK"}'
+exit 0

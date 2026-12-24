@@ -1,54 +1,66 @@
 # get-lcm-settings.ps1 - report the LCM settings as one JSON object on stdout.
-# Invoked by the dsc-agent as: powershell -NoProfile -ExecutionPolicy Bypass -File get-lcm-settings.ps1
-# Only JSON is written to stdout; diagnostics go to stderr so the agent can parse
-# stdout strictly. VERIFY(F6): the LCMVersion field name is stable across the
-# Windows Server versions we target (2016-2025).
+# When the LCM cannot be read, or gives no RefreshMode or ConfigurationMode, there
+# is no JSON and the exit code is 1: a default is never invented.
+# The managers are read from the real properties ConfigurationDownloadManagers,
+# ResourceModuleManagers and ReportManagers; ConfigurationRepositoryWeb and
+# ReportServerWeb are names of configuration blocks, not properties. What the
+# agent cannot put back is listed in NotRestorable.
+# VERIFY(V-021, V-045): the property names on Windows Server 2016 to 2025.
 param()
 $ErrorActionPreference = 'Stop'
 
-# Defaults used when the LCM is not yet configured (the agent may start first).
-$mode = 'ApplyAndMonitor'
-$refresh = 'Pull'
-$agentId = ''
-$lcmv = ''
-$certId = ''
-$refreshMins = 30
-$consistencyMins = 15
-$reboot = $false
-$repo = ''
-$report = ''
-$retention = 10
-
 try {
-    $lcm = Get-DscLocalConfigurationManager -ErrorAction Stop
-    if ($null -ne $lcm) {
-        if ($lcm.ConfigurationMode) { $mode = [string]$lcm.ConfigurationMode }
-        if ($lcm.RefreshMode) { $refresh = [string]$lcm.RefreshMode }
-        $agentId = [string]$lcm.AgentId
-        $lcmv = [string]$lcm.LCMVersion
-        $certId = [string]$lcm.CertificateID
-        $refreshMins = [int]$lcm.RefreshFrequencyMins
-        $consistencyMins = [int]$lcm.ConfigurationModeFrequencyMins
-        $reboot = [bool]$lcm.RebootNodeIfNeeded
-        $repo = [string]$lcm.ConfigurationRepositoryWeb
-        $report = [string]$lcm.ReportServerWeb
-        $retention = [int]$lcm.StatusRetentionTimeInDays
-    }
+    # Stream 3 (warnings) would reach stdout and break the JSON.
+    $lcm = Get-DscLocalConfigurationManager -ErrorAction Stop 3>$null
+    if ($null -eq $lcm) { throw 'no settings returned' }
+    if (-not $lcm.RefreshMode -or -not $lcm.ConfigurationMode) { throw 'RefreshMode or ConfigurationMode is empty' }
 } catch {
-    [Console]::Error.WriteLine("get-lcm-settings: Get-DscLocalConfigurationManager failed: $($_.Exception.Message)")
+    [Console]::Error.WriteLine("get-lcm-settings: $($_.Exception.Message)")
+    exit 1
 }
 
-[pscustomobject]@{
-    AgentId                    = $agentId
-    NodeName                   = $env:COMPUTERNAME
-    LCMVersion                 = $lcmv
-    CertificateID              = $certId
-    ConfigurationMode          = $mode
-    RefreshMode                = $refresh
-    RefreshIntervalMinutes     = $refreshMins
-    ConsistencyIntervalMinutes = $consistencyMins
-    RebootNodeIfNeeded         = $reboot
-    ConfigurationRepositoryWeb = $repo
-    ReportServerWeb            = $report
-    StatusRetentionTimeInDays  = $retention
-} | ConvertTo-Json -Compress
+$script:lost = @()
+# The instance name of "[ConfigurationRepositoryWeb]PullServer" is "PullServer".
+function Get-WebManager($list, [string]$label) {
+    foreach ($m in @($list)) {
+        if ($null -eq $m) { continue }
+        $id = [string]$m.ResourceId
+        $url = [string]$m.ServerURL
+        if (-not $url) { $script:lost += "$label $id"; continue }
+        [ordered]@{
+            Name = ($id -replace '^\[[^\]]*\]', ''); ServerURL = $url
+            ConfigurationNames = [string[]]@($m.ConfigurationNames | Where-Object { $_ })
+            CertificateID = [string]$m.CertificateID
+            AllowUnsecureConnection = [bool]$m.AllowUnsecureConnection
+        }
+    }
+}
+$download = @(Get-WebManager $lcm.ConfigurationDownloadManagers 'download manager')
+$modules = @(Get-WebManager $lcm.ResourceModuleManagers 'module manager')
+$reports = @(Get-WebManager $lcm.ReportManagers 'report manager')
+foreach ($p in @($lcm.PartialConfigurations)) {
+    if ($null -ne $p) { $script:lost += "partial configuration $($p.ResourceId)" }
+}
+if ($lcm.DownloadManagerName) { $script:lost += "legacy download manager $($lcm.DownloadManagerName)" }
+
+$out = [ordered]@{
+    AgentId                    = [string]$lcm.AgentId
+    NodeName                   = [string]$env:COMPUTERNAME
+    LCMVersion                 = [string]$lcm.LCMVersion
+    CertificateID              = [string]$lcm.CertificateID
+    ConfigurationID            = [string]$lcm.ConfigurationID
+    ConfigurationMode          = [string]$lcm.ConfigurationMode
+    RefreshMode                = [string]$lcm.RefreshMode
+    RefreshIntervalMinutes     = [int]$lcm.RefreshFrequencyMins
+    ConsistencyIntervalMinutes = [int]$lcm.ConfigurationModeFrequencyMins
+    RebootNodeIfNeeded         = [bool]$lcm.RebootNodeIfNeeded
+    ActionAfterReboot          = [string]$lcm.ActionAfterReboot
+    AllowModuleOverwrite       = [bool]$lcm.AllowModuleOverwrite
+    StatusRetentionTimeInDays  = [int]$lcm.StatusRetentionTimeInDays
+    DownloadManagers           = $download
+    ModuleManagers             = $modules
+    ReportManagers             = $reports
+    NotRestorable              = [string[]]@($script:lost)
+}
+Write-Output (ConvertTo-Json -Compress -Depth 5 -InputObject $out)
+exit 0

@@ -268,7 +268,7 @@ func eventID(component, msg string) uint32 {
 		return 1301
 	case strings.Contains(m, "reboot"):
 		return 1300
-	case strings.Contains(m, "no longer neutral"):
+	case strings.Contains(m, "not neutral"), strings.Contains(m, "no longer neutral"):
 		return 1400
 	case strings.Contains(m, "certificate problem"):
 		return 1501

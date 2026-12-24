@@ -87,13 +87,14 @@ func statePath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "state.json")
 }
 
-// lcmManager returns the configured LCM manager, or the platform default. It is
+// lcmManager returns the configured LCM manager, or the platform default bound to
+// the protected directory: every command that uses the LCM goes through here. It is
 // injectable so tests can simulate a neutralised or reverted LCM.
 func (a *App) lcmManager() lcm.Manager {
 	if a.LCM != nil {
 		return a.LCM()
 	}
-	return lcm.NewManager()
+	return lcm.NewManager(a.protectedScriptDir())
 }
 
 // attemptEnrol performs one registration attempt with key. When EnrolAttempt is
