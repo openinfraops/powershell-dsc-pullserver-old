@@ -168,20 +168,17 @@ jobs:
           set -euo pipefail
           VERSION=$(grep -oP '"version"\s*:\s*"\K[^"]+' build/version.json)
           echo "version.json version: ${VERSION}"
-          # A migration in the numbered set must stamp db_version to the release
-          # version, in BOTH the SQLite and the SQL Server variant.
-          for ext in sqlite.sql mssql.sql; do
-            HIT=0
-            for f in internal/store/migrations/*.${ext}; do
-              if grep -qE "db_version[^']*'${VERSION}'" "$f"; then
-                HIT=1
-                echo "  ${f} stamps db_version to ${VERSION}"
-              fi
-            done
-            if [ "$HIT" -eq 0 ]; then
-              echo "::error::no *.${ext} migration in internal/store/migrations/ stamps db_version to ${VERSION}"
+          # The HIGHEST-numbered migration must stamp db_version to the release
+          # version, in BOTH variants. Same rule as the guard job of release.yml,
+          # so a missing stamp fails here and not when the tag is pushed.
+          CUR_MIGRATION=$(ls internal/store/migrations/ | grep -E '^[0-9]+_[^.]+\.(sqlite|mssql)\.sql$' | sed -E 's/^([0-9]+_[^.]+)\.(sqlite|mssql)\.sql$/\1/' | sort -V | tail -1)
+          for variant in sqlite mssql; do
+            f="internal/store/migrations/${CUR_MIGRATION}.${variant}.sql"
+            if [ ! -f "$f" ] || ! grep -qE "db_version[^']*'${VERSION}'" "$f"; then
+              echo "::error::$f does not stamp db_version to ${VERSION}"
               exit 1
             fi
+            echo "  ${f} stamps db_version to ${VERSION}"
           done
           # The release note for the version must exist.
           if [ ! -f "doc/releases/release_v${VERSION}.md" ]; then

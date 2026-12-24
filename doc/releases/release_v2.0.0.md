@@ -328,6 +328,10 @@ development build of the 2.0.0 branch before commit `a4c6fe1` must be recreated:
 the checksum of migration `0001` changed and the migration is refused. This does
 not concern a database coming from a published v1.16.x.
 
+The same applies to a database started once with a build of `main` or of the rc3
+branch made before the `v2.0.0-rc3` tag: migration `0003` changed until the tag. Start
+again from a copy of the rc2 database. The published rc1 and rc2 are not concerned.
+
 **SQL Server dates.** A development build before commit `664cbf0` could store some
 dates with the day and month swapped when the login's `DATEFORMAT` is not `ymd`.
 Only days 1 to 12 were affected and no error was raised. Recreate any SQL Server

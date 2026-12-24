@@ -56,3 +56,7 @@ ALTER TABLE group_gate ADD COLUMN approved_version TEXT NULL;
 ALTER TABLE group_gate ADD COLUMN approved_by TEXT NULL;
 ALTER TABLE group_gate ADD COLUMN approved_at TIMESTAMP NULL;
 ALTER TABLE group_gate ADD COLUMN approved_reason TEXT NULL;
+
+-- Every migration stamps the recorded schema version (read by the "About" page);
+-- the release workflow requires it from the highest-numbered one.
+UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;
