@@ -18,7 +18,9 @@ function safeNext(raw) {
     if (s.indexOf('\\') !== -1) { return null; }
     if (s.toLowerCase().indexOf('javascript:') !== -1) { return null; }
     if (s.indexOf('..') !== -1) { return null; }
-    return original;
+    // The prefix is a constant of ours, not the caller's text: the result can only
+    // be a path of this site.
+    return '/web' + original.slice('/web'.length);
 }
 
 // Test hook (node --test + jsdom): exposes the pure next-validator synchronously

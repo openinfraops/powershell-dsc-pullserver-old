@@ -143,6 +143,18 @@ func (f *agentsDataTableFlow) parseParams() {
 	}
 }
 
+// addApplyStateFilter handles ?config_apply_state=applied|pending|failed|unknown,
+// and not_applied for any state other than applied.
+func (f *agentsDataTableFlow) addApplyStateFilter() {
+	switch cas := strings.TrimSpace(f.r.URL.Query().Get("config_apply_state")); cas {
+	case "applied", "pending", "failed", "unknown":
+		f.where += " AND config_apply_state = ?"
+		f.args = append(f.args, cas)
+	case "not_applied":
+		f.where += " AND config_apply_state <> 'applied'"
+	}
+}
+
 // buildFilter assembles the WHERE clause and its arguments from the query
 // filters (trash, node_name, has_error_last_report, reboot, persistent, tag,
 // stale, cert_at_risk, group). It writes a response and returns false on an
@@ -189,18 +201,7 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 		f.where += " AND persistent = 0"
 	}
 
-	// Deployment-status filter (rc3 item 1): ?config_apply_state=applied|pending
-	// |failed|unknown.
-	if cas := strings.TrimSpace(f.r.URL.Query().Get("config_apply_state")); cas != "" {
-		switch cas {
-		case "applied", "pending", "failed", "unknown":
-			f.where += " AND config_apply_state = ?"
-			f.args = append(f.args, cas)
-		case "not_applied":
-			// "not yet applied" = any state other than applied.
-			f.where += " AND config_apply_state <> 'applied'"
-		}
-	}
+	f.addApplyStateFilter()
 
 	for _, rawTag := range f.r.URL.Query()["tag"] {
 		tagKey, tagValue, found := strings.Cut(rawTag, ":")

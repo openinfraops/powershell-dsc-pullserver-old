@@ -1154,6 +1154,10 @@ func TestMSSQL_BackfillConfigApplyState(t *testing.T) {
 		}
 	}
 
+	// Same order as InitDB: the checksums are filled first.
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("backfill mof_sha256: %v", err)
+	}
 	if err := BackfillConfigApplyState(db, "mssql"); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}

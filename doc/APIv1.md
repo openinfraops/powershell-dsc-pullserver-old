@@ -13,6 +13,13 @@ This document lists the REST endpoints exposed under `/api/v1/` by the DSC Pull 
 
 > **Brute-force protection:** this endpoint is rate-limited per client IP. After **5 failed attempts** within a **15-minute window**, further attempts from that IP return **HTTP 429** with `Retry-After: 900`. A successful login resets the counter.
 
+### POST `/api/v1/session/refresh`  (new in 2.0.0-rc3)
+- Renews the console session of the caller. **Session cookie only**, any role, same-origin requests only. A request with an `Authorization` header is refused: API clients keep their own token.
+- No request body.
+- Sets a new session cookie and returns `{ "expires_at": int, "session_expires_at": int, "session_max_expires_at": int, "session_idle_minutes": int, "role": "..." }`. Dates are Unix timestamps in seconds. The role is read again from the database.
+- The renewal never goes past the absolute maximum (`web_ui.session_max_hours` after the login).
+- Returns `401` when the session has expired, has reached its absolute maximum, or belongs to an inactive user. See [Authentication](webui/authentication.md).
+
 #### Usage of JWT and API Tokens
 
 After successful login, include the JWT in the `Authorization` header for all protected API requests:

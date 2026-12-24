@@ -17,6 +17,28 @@ import (
 // Progressive rollout (deployment rings / gate) API
 // ---------------------------------------------------------------------------
 
+// visibleGate returns the gate as the caller may see it.
+//
+// R8 (SEC3/F14): the administrator-only fields are blanked for a non-admin role;
+// the counts and the gate state stay for everyone. A force or an approval is
+// reported only while it is in effect: the columns keep their last value after it
+// expires (new version, closed ring), which must not be presented as the current
+// situation.
+func visibleGate(g store.GroupGate, admin bool) store.GroupGate {
+	if !admin {
+		g.MissingNodes = ""
+		g.ForcedBy, g.ForcedReason = "", ""
+		g.ApprovedBy, g.ApprovedReason = "", ""
+	}
+	if g.State != store.GateStateForcedOpen {
+		g.ForcedVersion, g.ForcedAt, g.ForcedBy, g.ForcedReason = "", "", "", ""
+	}
+	if g.State != store.GateStateOpen || g.ApprovedVersion != g.Version {
+		g.ApprovedVersion, g.ApprovedAt, g.ApprovedBy, g.ApprovedReason = "", "", "", ""
+	}
+	return g
+}
+
 // RolloutOverviewHandler returns the read-only rollout tracking state: the
 // master switch plus, for every deployment ring, its policy, gate state,
 // progress and dependency edges. Readable by any authenticated user (the
@@ -49,31 +71,7 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 				continue
 			}
 			gate, _ := s.GetGroupGate(g.ID)
-			// R8 (SEC3/F14): blank the administrator-only fields for a non-admin
-			// role; keep the counts and the gate state for everyone.
-			missingNodes := gate.MissingNodes
-			forcedBy := gate.ForcedBy
-			forcedReason := gate.ForcedReason
-			approvedBy := gate.ApprovedBy
-			approvedReason := gate.ApprovedReason
-			if !admin {
-				missingNodes = ""
-				forcedBy = ""
-				forcedReason = ""
-				approvedBy = ""
-				approvedReason = ""
-			}
-			// A force or an approval is reported only while it is in effect. The
-			// columns keep their last value after it expires (new version, closed
-			// ring), which must not be presented as the current situation.
-			forcedVersion, forcedAt := gate.ForcedVersion, gate.ForcedAt
-			if gate.State != store.GateStateForcedOpen {
-				forcedVersion, forcedAt, forcedBy, forcedReason = "", "", "", ""
-			}
-			approvedVersion, approvedAt := gate.ApprovedVersion, gate.ApprovedAt
-			if gate.State != store.GateStateOpen || approvedVersion != gate.Version {
-				approvedVersion, approvedAt, approvedBy, approvedReason = "", "", "", ""
-			}
+			gate = visibleGate(gate, admin)
 			policy, _ := s.GetRolloutPolicy(g.ID)
 			progress, _ := s.ComputeGroupProgress(g.ID)
 			deps, _ := s.ListGroupDependencies(g.ID)
@@ -99,11 +97,11 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					"validated_members": gate.ValidatedMembers,
 					"total_members":     gate.TotalMembers,
 					"blocking_reason":   gate.BlockingReason,
-					"missing_nodes":     missingNodes,
-					"forced_version":    forcedVersion,
-					"forced_by":         forcedBy,
-					"forced_reason":     forcedReason,
-					"forced_at":         forcedAt,
+					"missing_nodes":     gate.MissingNodes,
+					"forced_version":    gate.ForcedVersion,
+					"forced_by":         gate.ForcedBy,
+					"forced_reason":     gate.ForcedReason,
+					"forced_at":         gate.ForcedAt,
 					"frozen_manually":   gate.FrozenManually,
 					// Version-scoped deployment window (Partie B.1): the version whose
 					// member set is currently pinned. Empty = no open window.
@@ -111,10 +109,10 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					// Item 6 — manual promotion approval. approval_pending is derived
 					// (the ring is waiting for an administrator to release it); the
 					// approved_by/approved_reason are administrator-only (R8).
-					"approved_version": approvedVersion,
-					"approved_by":      approvedBy,
-					"approved_at":      approvedAt,
-					"approved_reason":  approvedReason,
+					"approved_version": gate.ApprovedVersion,
+					"approved_by":      gate.ApprovedBy,
+					"approved_at":      gate.ApprovedAt,
+					"approved_reason":  gate.ApprovedReason,
 					"approval_pending": gate.State == store.GateStateManualWait,
 				},
 				"progress": map[string]interface{}{
