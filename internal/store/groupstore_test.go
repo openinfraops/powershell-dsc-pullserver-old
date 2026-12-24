@@ -10,16 +10,7 @@ import (
 // TestGroupStore_CRUD exercises the mutating GroupStore paths (OPT6/F24):
 // CreateGroup, UpdateGroup, DeleteGroup and the rule create/update/delete.
 func TestGroupStore_CRUD(t *testing.T) {
-	database := testutil.SetupAgentsDB(t)
-	for _, stmt := range []string{
-		`CREATE TABLE deployment_groups (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, description TEXT, position INTEGER DEFAULT 0, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE TABLE group_rules (id INTEGER PRIMARY KEY AUTOINCREMENT, group_id INTEGER NOT NULL, match_on TEXT NOT NULL DEFAULT 'name', name_pattern TEXT, tag_key TEXT, tag_value TEXT, priority INTEGER DEFAULT 0, enabled INTEGER DEFAULT 1, updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
-		`CREATE TABLE agent_group_assignments (agent_id TEXT PRIMARY KEY, group_id INTEGER NOT NULL, reason TEXT, forced_by TEXT, forced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP)`,
-	} {
-		if _, err := database.Exec(stmt); err != nil {
-			t.Fatalf("create table: %v", err)
-		}
-	}
+	database := testutil.SetupMigratedDB(t)
 	s := store.NewGroupStore(database, "sqlite")
 
 	gid, err := s.CreateGroup("canary", "", 1)

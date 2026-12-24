@@ -1,7 +1,6 @@
 package dsc
 
 import (
-	"database/sql"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/testutil"
 	"net/http"
 	"net/http/httptest"
@@ -10,39 +9,20 @@ import (
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
-// setupMergeDB builds a DB to test the ephemeral identity merge: the
-// re-registration base (agents, dsc_settings, audit, agent_configurations)
-// completed with the child tables re-attached by replaceAgentIdentity
-// (agent_tags, agent_ips, node_properties).
-func setupMergeDB(t *testing.T) *sql.DB {
-	t.Helper()
-	database := testutil.SetupReregDB(t)
-	for _, stmt := range []string{
-		`CREATE TABLE agent_tags (agent_id TEXT, tag TEXT)`,
-		`CREATE TABLE agent_ips (agent_id TEXT)`,
-		`CREATE TABLE node_properties (node_id TEXT)`,
-	} {
-		if _, err := database.Exec(stmt); err != nil {
-			t.Fatalf("create child table: %v", err)
-		}
-	}
-	return database
-}
-
 // TestRegisterHandler_EphemeralMergeReplacesIdentity covers the core of the merge:
 // an ephemeral node (persistent=0) that re-registers under the same node_name with
 // a new agent_id and a new thumbprint. The old identity is replaced (agent_id +
 // thumbprint), the assigned tags and configurations are kept, the node remains
 // non-persistent and the old thumbprint is no longer registered (old cert rejected).
 func TestRegisterHandler_EphemeralMergeReplacesIdentity(t *testing.T) {
-	database := setupMergeDB(t)
+	database := testutil.SetupReregServerDB(t)
 	const oldAgentID = "old-ephemeral-agent"
 	const newAgentID = "33333333-4444-5555-6666-777777777777"
 
 	// Existing ephemeral node (persistent=0): same node_name, old thumbprint, an admin
 	// tag and an assigned configuration.
 	testutil.SeedPersistentAgent(t, database, oldAgentID, dscRegNodeName, "oldthumb", "compliant", false, nil)
-	testutil.MustExec(t, database, `INSERT INTO agent_tags (agent_id, tag) VALUES (?, ?)`, oldAgentID, "environment=prod")
+	testutil.MustExec(t, database, `INSERT INTO agent_tags (agent_id, tag_key, tag_value) VALUES (?, ?, ?)`, oldAgentID, "environment", "prod")
 	testutil.MustExec(t, database, `INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, oldAgentID, dscRegConfigName)
 
 	body := testutil.ReregPayload(dscRegNodeName, "newthumb")
@@ -88,7 +68,7 @@ func TestRegisterHandler_EphemeralMergeReplacesIdentity(t *testing.T) {
 
 	// Admin tag kept on the new identity.
 	var tagCount int
-	_ = database.QueryRow(`SELECT COUNT(*) FROM agent_tags WHERE agent_id = ? AND tag = ?`, newAgentID, "environment=prod").Scan(&tagCount)
+	_ = database.QueryRow(`SELECT COUNT(*) FROM agent_tags WHERE agent_id = ? AND tag_key = 'environment' AND tag_value = 'prod'`, newAgentID).Scan(&tagCount)
 	if tagCount != 1 {
 		t.Fatalf("expected admin tag preserved on merged identity, got %d", tagCount)
 	}
@@ -118,7 +98,7 @@ func TestRegisterHandler_EphemeralMergeReplacesIdentity(t *testing.T) {
 // cannot be converted to ephemeral by a registration request. The merge only
 // targets persistent=0 rows.
 func TestRegisterHandler_PersistentNodeNotMerged(t *testing.T) {
-	database := setupMergeDB(t)
+	database := testutil.SetupReregServerDB(t)
 	const oldAgentID = "persistent-agent"
 	const newAgentID = "44444444-5555-6666-7777-888888888888"
 
@@ -149,7 +129,7 @@ func TestRegisterHandler_PersistentNodeNotMerged(t *testing.T) {
 // ephemeral node re-registration policy. In deny mode, the merge is refused (403)
 // and the old row remains intact.
 func TestRegisterHandler_EphemeralMergeDeniedByPolicy(t *testing.T) {
-	database := setupMergeDB(t)
+	database := testutil.SetupReregServerDB(t)
 	testutil.SetEphemeralReregMode(t, database, "deny")
 	const oldAgentID = "old-ephemeral-agent"
 	const newAgentID = "55555555-6666-7777-8888-999999999999"
