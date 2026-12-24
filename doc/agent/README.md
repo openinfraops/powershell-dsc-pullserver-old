@@ -198,6 +198,7 @@ go there.
 | 1200 | configuration applied |
 | 1201 | apply failed |
 | 1202 | drift detected |
+| 1203 | configuration execution started |
 | 1300 | reboot requested |
 | 1301 | reboot performed |
 | 1400 | LCM not or no longer neutral |
@@ -206,6 +207,38 @@ go there.
 | 1600 | server unreachable (rate limited) |
 | 1700 | a stored MOF, or its run copy, is not trusted |
 | 1900 | any other warning or error |
+
+### Which configuration was executed, and when
+
+Each execution leaves two records: 1203 just before `Start-DscConfiguration`, then 1200 or
+1201 with the result. Both have the name of the configuration, the SHA-256 of its MOF, the
+job id, the reason (`server`, `drift`, `integrity_repair` or `after_reboot`) and, when it
+replaces another content, the previous name and checksum. They are in the log file (JSON) and
+in the Windows event, so they outlive the rotation of the file. A 1203 without a result means
+that the machine or the service stopped during the execution. A 1201 without a 1203 means
+that nothing was executed (download, module). The text of an error is only in the log file:
+every user can read the Application log. The state file keeps the name and the checksum of
+the last 50 runs.
+
+```powershell
+Get-WinEvent -FilterHashtable @{ LogName = 'Application'; ProviderName = 'DscAgent'; Id = 1200, 1201, 1203 } |
+    Format-List TimeCreated, Id, Message
+```
+
+These records are as reliable as the machine: a local administrator can erase them. Forward
+the events to a collector when they have to serve as evidence.
+
+## Switching to another configuration
+
+Bind the node to another configuration on the pull server: the agent takes it at its next
+refresh, like the LCM, because it sends the checksum of what it has without a name. It goes on
+checking the former configuration until the new one is applied, and tries again at each
+refresh. A node in maintenance or behind a closed gate switches afterwards. A node bound to
+nothing keeps what it has, and each refresh logs that nothing can be downloaded.
+
+DSC does not undo the former configuration: what it installed stays, unless the new one removes
+it. When both configurations have the same MOF, nothing is executed and the former name stays
+in the records. One configuration at a time: a second one, bound in addition, is not seen.
 
 ## Modules
 

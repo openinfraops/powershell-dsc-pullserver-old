@@ -13,6 +13,7 @@ const (
 	EventApplied           EventID = 1200
 	EventApplyFailed       EventID = 1201
 	EventDrift             EventID = 1202
+	EventApplyStarted      EventID = 1203
 	EventRebootRequested   EventID = 1300
 	EventRebootPerformed   EventID = 1301
 	EventLcmNotNeutral     EventID = 1400
@@ -27,7 +28,7 @@ const (
 func EventIDs() []EventID {
 	return []EventID{
 		EventServiceStarted, EventServiceStopped, EventEnrolmentSuccess, EventEnrolmentFailed,
-		EventApplied, EventApplyFailed, EventDrift, EventRebootRequested, EventRebootPerformed,
+		EventApplied, EventApplyFailed, EventDrift, EventApplyStarted, EventRebootRequested, EventRebootPerformed,
 		EventLcmNotNeutral, EventCertRotated, EventCertProblem, EventServerUnreachable,
 		EventIntegrity, EventOther,
 	}

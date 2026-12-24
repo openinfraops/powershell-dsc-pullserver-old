@@ -119,7 +119,7 @@ func (l *Logger) Log(level Level, component, msg string, fields Fields) {
 	}
 	l.write(level, component, msg, fields, nil)
 	if level >= LevelWarn {
-		l.emit(eventID(component, msg), level, msg)
+		l.emit(eventID(component, msg), level, sanitize(msg))
 	}
 }
 
@@ -130,7 +130,22 @@ func (l *Logger) Event(id EventID, level Level, component, msg string, fields Fi
 	if level >= l.min {
 		l.write(level, component, msg, fields, &id)
 	}
-	l.emit(id, level, msg)
+	l.emit(id, level, eventText(msg, fields))
+}
+
+// eventKeys are the fields that also go to the Windows event, in this order. The other
+// ones stay in the file: every user of the machine can read the Application log.
+var eventKeys = []string{"config_name", "checksum", "job_id", "reason", "previous_config_name", "previous_checksum"}
+
+// eventText is the message and those fields, one per line.
+func eventText(msg string, fields Fields) string {
+	text := sanitize(msg)
+	for _, k := range eventKeys {
+		if v, ok := fields[k].(string); ok && v != "" {
+			text += "\r\n" + k + ": " + sanitize(v)
+		}
+	}
+	return text
 }
 
 // write appends one JSON line to the file.
@@ -164,7 +179,7 @@ func (l *Logger) write(level Level, component, msg string, fields Fields, id *Ev
 	}
 }
 
-// emit sends the event unless it is rate-limited (see shouldEmit).
+// emit sends the event, a clean text, unless it is rate-limited (see shouldEmit).
 func (l *Logger) emit(id EventID, level Level, msg string) {
 	if l.event == nil {
 		return
@@ -173,7 +188,7 @@ func (l *Logger) emit(id EventID, level Level, msg string) {
 	send := l.shouldEmit(id)
 	l.mu.Unlock()
 	if send {
-		l.event.Log(uint32(id), level, sanitize(msg))
+		l.event.Log(uint32(id), level, msg)
 	}
 }
 

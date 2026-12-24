@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/apply"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
@@ -46,14 +47,8 @@ func (e *Engine) correctDrift(ctx context.Context, st *state.State, at *applyAtt
 			at.errors = append(at.errors, "configuration "+name+": the stored MOF is not trusted ("+f.Reason+"), the drift is not corrected")
 			continue
 		}
-		a, err := e.applyStored(ctx, st, name, checksum)
+		a, err := e.applyStored(ctx, st, name, checksum, reasonDrift)
 		at.note(a, err)
-		if err != nil {
-			e.event(logx.EventApplyFailed, logx.LevelError, "apply", "apply failed: stored configuration", map[string]any{
-				"config_name": name,
-				"error":       logx.Escape(err.Error()),
-			})
-		}
 	}
 }
 
@@ -84,9 +79,12 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 	repaired := map[string]bool{}
 	for _, failure := range e.store().Verify(*st) {
 		name := failure.Name
-		repaired[name] = true
 		at.integrity = append(at.integrity, failure.Marker())
-		a, err := e.applyOne(ctx, st, name)
+		if !named(action.Details, name) {
+			continue // the server wants another configuration: this one is not applied again
+		}
+		repaired[name] = true
+		a, err := e.applyOne(ctx, st, name, reasonRepair)
 		if a != nil {
 			at.last = a
 		}
@@ -103,14 +101,8 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		if repaired[d.ConfigurationName] || !e.shouldApply(d) {
 			continue
 		}
-		a, err := e.applyOne(ctx, st, d.ConfigurationName)
+		a, err := e.applyOne(ctx, st, d.ConfigurationName, reasonServer)
 		at.note(a, err)
-		if err != nil && !errors.Is(err, errRebootPending) {
-			e.event(logx.EventApplyFailed, logx.LevelError, "apply", "apply failed", map[string]any{
-				"config_name": d.ConfigurationName,
-				"error":       logx.Escape(err.Error()),
-			})
-		}
 	}
 	return at
 }
@@ -120,15 +112,21 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 // On success it records the per-config applied checksum in state
 // (R1, F8). On failure at any step after the download it records the failed
 // checksum and an escaped error, leaving the applied Checksum untouched.
-func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) (*apply.Result, error) {
-	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
-	if err != nil {
-		return nil, downloadError(configName, err)
-	}
+func (e *Engine) applyOne(ctx context.Context, st *state.State, configName, reason string) (a *apply.Result, err error) {
 	// A single job id is shared by every step of this apply attempt: it is the
 	// per-run dir name and the audit record id (R5). Pre-declared so even a
 	// write/module failure records which job tried and failed.
 	jobID := e.newJobID()
+	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
+	x := e.newExecution(st, configName, checksum, jobID, reason)
+	defer func() {
+		if !errors.Is(err, errRebootPending) {
+			x.ended(err)
+		}
+	}()
+	if err != nil {
+		return nil, downloadError(configName, err)
+	}
 	// The checksum was verified by the adapter (fail closed); store the MOF.
 	if err := e.store().Save(configName, checksum, mof); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
@@ -146,7 +144,8 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		return nil, err
 	}
 
-	a, err := e.applier().ApplyMOF(ctx, configName, checksum, jobID)
+	a, err = e.applier(x.started).ApplyMOF(ctx, configName, checksum, jobID)
+	x.ended(err) // whatever happens to the state file, this configuration was executed
 	if a == nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return nil, err
@@ -156,20 +155,32 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		e.noteReboot(st, configName, jobID, a)
 		return a, err
 	}
-	err = e.recordApplied(st, configName, checksum, jobID)
+	if err = e.recordApplied(st, configName, checksum, jobID); err != nil {
+		e.warn("state", "the applied configuration could not be recorded", map[string]any{"config_name": configName, "error": logx.Escape(err.Error())})
+	}
 	e.noteReboot(st, configName, jobID, a)
 	return a, err
 }
 
 // applier returns the Applier with the current dependencies of the engine.
-func (e *Engine) applier() *apply.Applier {
-	return apply.NewApplier(e.Work, e.Guard, e.Script, e.Log)
+func (e *Engine) applier(onStart func()) *apply.Applier {
+	a := apply.NewApplier(e.Work, e.Guard, e.Script, e.Log)
+	a.OnStart = onStart
+	return a
+}
+
+// named reports whether the server named this configuration. Without any detail it said
+// nothing against the one the node has.
+func named(details []ActionDetail, name string) bool {
+	return len(details) == 0 || slices.ContainsFunc(details, func(d ActionDetail) bool { return d.ConfigurationName == name })
 }
 
 // applyStored applies the stored MOF again and records the outcome.
-func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksum string) (*apply.Result, error) {
+func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksum, reason string) (*apply.Result, error) {
 	jobID := e.newJobID()
-	a, err := e.applier().ApplyMOF(ctx, name, checksum, jobID)
+	x := e.newExecution(st, name, checksum, jobID, reason)
+	a, err := e.applier(x.started).ApplyMOF(ctx, name, checksum, jobID)
+	x.ended(err)
 	if a == nil {
 		return nil, err
 	}

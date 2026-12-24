@@ -47,6 +47,8 @@ type Applier struct {
 	guard  paths.Guard
 	script Script
 	log    *logx.Logger // optional
+	// OnStart is called just before Start-DscConfiguration. Optional.
+	OnStart func()
 }
 
 // NewApplier returns an Applier on layout.
@@ -79,6 +81,9 @@ func (a *Applier) ApplyMOF(ctx context.Context, name, checksum, jobID string) (*
 // run hands the run directory to the apply script. Anything but the exact status
 // Success is a failure, never a silent success (F3).
 func (a *Applier) run(ctx context.Context, name, checksum, jobID, runDir string) (*Result, error) {
+	if a.OnStart != nil {
+		a.OnStart()
+	}
 	res, err := a.script.Apply(ctx, runDir)
 	r := &Result{JobID: jobID, Checksum: checksum, Script: res}
 	if err != nil {
