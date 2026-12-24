@@ -109,6 +109,27 @@ jobs:
           $errors | ForEach-Object { Write-Host $_ }
           if ($errors.Count -ne 0) { exit 1 }
 
+      - name: Spike, read-only steps
+        shell: powershell
+        run: |
+          # The DSC cmdlets need WinRM.
+          Set-WSManQuickConfig -Force -SkipNetworkProfileCheck | Out-Null
+          $file = Join-Path $env:RUNNER_TEMP 'spike.json'
+          .\tools\agent-spike\spike.ps1 -Step S01,S09 -ResultsPath $file
+          $j = ConvertFrom-Json (Get-Content -Raw $file)
+          $j.steps | Format-List id, ok, skipped, error
+          if ((@($j.steps | ForEach-Object { $_.id }) -join ',') -ne 'S01,S09') { Write-Host 'wrong steps'; exit 1 }
+          if (@($j.steps | Where-Object { $_.ok -ne $true }).Count -ne 0) { Write-Host 'a step failed'; exit 1 }
+
+      - name: Spike, nothing changes without -Mutate
+        shell: powershell
+        run: |
+          $file = Join-Path $env:RUNNER_TEMP 'spike-s02.json'
+          .\tools\agent-spike\spike.ps1 -Step S02 -ResultsPath $file
+          $j = ConvertFrom-Json (Get-Content -Raw $file)
+          if (@($j.steps).Count -ne 1 -or $j.steps[0].skipped -ne $true) { Write-Host 'S02 is not skipped'; exit 1 }
+          if (@(Get-ChildItem Cert:\LocalMachine\My | Where-Object { $_.Subject -eq 'CN=dsc-agent-spike' }).Count -ne 0) { Write-Host 'a certificate exists'; exit 1 }
+
       - name: Build dsc-agent.exe
         shell: powershell
         run: |
@@ -124,3 +145,64 @@ jobs:
             dsc-agent.exe
             SHA256SUMS.txt
           if-no-files-found: error
+
+  # The spike on disposable machines, only when it or the scripts of the agent changed.
+  # It informs, it never blocks: a red step is a result to read in the artifact.
+  spike-changed:
+    name: Spike (did it change?)
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    outputs:
+      run: ${{ steps.diff.outputs.run }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Compare with the previous push
+        id: diff
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          set -euo pipefail
+          # A new branch or a forced push has no usable previous commit: run.
+          RUN=true
+          if git cat-file -e "${BEFORE}^{commit}" 2>/dev/null; then
+            if git diff --quiet "$BEFORE" "$GITHUB_SHA" -- tools/agent-spike internal/agent/scripts; then RUN=false; fi
+          fi
+          echo "run=$RUN" >> "$GITHUB_OUTPUT"
+
+  spike:
+    name: Spike (${{ matrix.os }})
+    needs: spike-changed
+    if: needs.spike-changed.outputs.run == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    continue-on-error: true
+    timeout-minutes: 90
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Start WinRM (DSC needs it)
+        shell: powershell
+        run: Set-WSManQuickConfig -Force -SkipNetworkProfileCheck
+
+      - name: Run every step
+        shell: powershell
+        run: .\tools\agent-spike\spike.ps1 -All -Mutate -WaitMinutes 0 -ResultsPath .\spike-results-${{ matrix.os }}.json
+
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: spike-results-${{ matrix.os }}
+          path: spike-results-${{ matrix.os }}.json

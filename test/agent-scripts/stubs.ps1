@@ -176,8 +176,14 @@ function global:Set-DscLocalConfigurationManager {
     if ((Get-StubSetting 'DSC_STUB_LCM' 'pull') -eq 'refuse') { throw 'stub: the LCM refused the meta-configuration' }
 }
 
-# Service cmdlets for install.ps1 (they do not exist off Windows).
+# Service cmdlets for install.ps1 and the CIM cmdlet for spike.ps1 (they do not exist
+# off Windows).
 if ($env:OS -ne 'Windows_NT') {
+    function global:Get-CimInstance {
+        [CmdletBinding()]
+        param([string]$ClassName)
+        return [pscustomobject]@{ Caption = 'stub'; Version = '10.0.20348'; BuildNumber = '20348' }
+    }
     function global:Get-Service {
         [CmdletBinding()]
         param([string]$Name)

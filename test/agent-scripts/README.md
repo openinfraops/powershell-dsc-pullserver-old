@@ -14,6 +14,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File test\agent-scripts\run.ps1
   applied. This needs Windows PowerShell; elsewhere these cases print `SKIP`.
   `DSC_BENCH_INIT` can name a script that prepares a DSC compiler on a workstation
   that has one; CI does not use it.
+- `cases-4-spike.ps1` runs `tools/agent-spike/spike.ps1` without `-Mutate` only.
 - `pstest` lets Go tests run the same scripts through the real `psrun`.
 
 The stubs prove that the scripts read the documented objects correctly. They do
