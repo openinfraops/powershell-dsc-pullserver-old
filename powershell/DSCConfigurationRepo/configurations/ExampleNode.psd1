@@ -10,7 +10,7 @@
         NodeName = 'localhost'
         Configurations = @{
             'default::Sources' = @(
-                @{ Name = 'Boursochoco'; Ensure = 'Present'; Location = '\\fileserver\Chocolatey'; Priority = 0 }
+                @{ Name = 'example-choco'; Ensure = 'Present'; Location = '\\fileserver\Chocolatey'; Priority = 0 }
             )
             'default::Packages' = @(
                 @{ Name = '7-zip'; Ensure = 'Present' }
