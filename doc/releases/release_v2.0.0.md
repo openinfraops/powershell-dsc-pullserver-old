@@ -224,7 +224,7 @@ changing them will need a new major version:
   `localStorage` token handling no longer produced by any handler) were removed.
 - **Observability**: authentication refusals are logged via `slog` with a reason
   (`expired`, `invalid_signature`, `inactive_user`, `saml_revoked`, `missing`,
-  `max_exceeded`, `api_client_refused`, `cross_origin`) and counted in a new
+  `invalid_api_token`, `max_exceeded`, `api_client_refused`, `cross_origin`) and counted in a new
   `auth_rejections_total{reason}` metric; the web middleware's French
   `fmt.Printf` was replaced and the log is rate-limited per reason so an expired
   tab polling does not flood it. See `doc/webui/authentication.md`.
@@ -341,19 +341,29 @@ new migration `0003_v2_0_0_config_apply_state` adds two columns to `agents`:
 `config_apply_state` (`applied` / `pending` / `failed` / `unknown`) and
 `config_apply_checked_at`. They record whether the node runs the **current
 target** configuration, independently of `state`, which keeps holding only the
-last report result. The dashboard "Compliant" tile now counts nodes whose
-`config_apply_state` is `applied` **and** whose last report was a `Success`;
-nodes that are simply `pending` are shown under "Update pending" instead.
+last report result. The node list, the node page, the dashboard and the CSV export
+now show one deployment status per node (up to date, update pending, failed, drift,
+quarantined, maintenance, not enrolled, no configuration), with the reason when an
+update is pending. See "Deployment status vs. last report result" in
+`doc/dscpull/rollout.md`.
 
-**Expected observable change right after an upgrade:** a node that was held back
-by a closed gate or quarantine (or simply never served/applied the latest target)
-kept reporting its old MOF with `Success`, and before this change the dashboard
-counted it as compliant. After upgrading, such a node is correctly reported as
-`pending` / "Update pending", so the "Compliant" count may **drop** for nodes that
-are in fact pending. That is the intended fix (see `doc/dscpull/rollout.md`, the
-"Deployment status vs. last report result" section). The deployment status is
-recorded whether or not the global rollout switch is on, and a startup backfill
-fills the column from the stored `applied_config_checksum`.
+**Expected change right after the upgrade.** If the progressive rollout was disabled,
+no applied version was stored before this release. The nodes therefore show
+**"Update pending" until their next report**, then move to their real status without
+any action. A node that was held back by a closed gate or by quarantine also moves
+from "compliant" to "Update pending", and stays there until it applies the current
+version: its earlier `Success` was about the previous one.
+
+**Users of rc1 and rc2: check quarantine and the global pause.** In these two
+versions, any save of the DSC settings page turned quarantine off and lifted the
+global rollout pause, without a message. After the upgrade, open the DSC settings
+page and the rings overview and check both. From rc3, a setting that is absent from
+the request keeps its value.
+
+**Console session limits are checked at start-up.** `web_ui.session_idle_minutes` must
+be between 5 and 1440 and `web_ui.session_max_hours` between 1 and 168, and the idle
+lifetime cannot exceed the maximum. Otherwise the server refuses to start and names
+the setting. An absent setting, or `0`, uses the default (60 minutes, 12 hours).
 
 **MOF checksums are stored at publication (2.0.0-rc3).** The same migration
 `0003_v2_0_0_config_apply_state` adds `configuration_model.mof_sha256`. Each MOF's

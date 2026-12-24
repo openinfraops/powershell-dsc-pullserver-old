@@ -1241,3 +1241,33 @@ func TestMSSQL_WritePathSetsMofSHA256(t *testing.T) {
 		t.Fatalf("update mof_sha256 = %q, want %q", got, want)
 	}
 }
+
+// mssqlRolloutTestDB returns a fresh SQL Server database with config.Current set
+// to the mssql driver, as the driver-conditional helpers of the store expect.
+func mssqlRolloutTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+	return db
+}
+
+// TestMSSQL_DeploymentStatuses runs the deployment status queries (dates, BIT
+// columns, derived tables) on a real SQL Server.
+func TestMSSQL_DeploymentStatuses(t *testing.T) {
+	checkDeploymentStatuses(t, mssqlRolloutTestDB(t), "mssql")
+}
+
+// TestMSSQL_ApprovalSurvivesEnrolment: an approved ring stays open when a
+// pre-enrolled node of the ring registers.
+func TestMSSQL_ApprovalSurvivesEnrolment(t *testing.T) {
+	checkApprovalSurvivesEnrolment(t, mssqlRolloutTestDB(t), "mssql")
+}
+
+// TestMSSQL_RefreshConfigApplyStateTx: assigning another configuration makes the
+// node pending inside the caller's transaction.
+func TestMSSQL_RefreshConfigApplyStateTx(t *testing.T) {
+	checkRefreshConfigApplyStateTx(t, mssqlRolloutTestDB(t), "mssql")
+}

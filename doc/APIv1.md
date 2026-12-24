@@ -94,8 +94,9 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 		- `failed` (`state=failure`)
 		- `pending_enroll` (`state=waiting_for_registration`)
 		- `pending_apply` (`state=pending_apply`, legacy — no longer used for compliance)
-		- `pending_config` (`config_apply_state=pending`, the deployment status)
-	- `config_apply_state=<applied|pending|failed|unknown>`: filter by the deployment status (2.0.0-rc3). `config_apply_state=not_applied` matches everything except `applied`.
+		- `pending_config` (`config_apply_state=pending`)
+		- `deployment_up_to_date`, `deployment_pending`, `deployment_failed`, `deployment_drift`, `deployment_quarantined`, `deployment_maintenance`, `deployment_not_enrolled`, `deployment_unknown` (2.0.0-rc3): number of nodes per deployment status. Every node outside the trash is counted in exactly one of them, so they add up to the number of nodes. The dashboard reads these counters.
+	- `config_apply_state=<applied|pending|failed|unknown>`: filter by the stored apply state (2.0.0-rc3). `config_apply_state=not_applied` matches everything except `applied`.
 	- `node_name=<name>`: filter by exact node name.
 	- `has_error_last_report=true|false`: filter by last report error status.
 	- `reboot_pending=true|false`: filter by whether the node currently has a reboot pending.
@@ -110,10 +111,18 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 	- `reboot_requested_by` (string, optional): identifier of the resource that requested the reboot, in the form `<ModuleName|SourceInfo>:<ResourceId>`.
 	- `reboot_loop` (boolean): whether the node has requested a reboot on N consecutive reports (default 3) over at least M minutes (default 60), i.e. it is stuck in a reboot loop.
 	- `reboot_request_count` (integer): number of consecutive reports with the reboot flag set.
-- Response objects include the deployment status (2.0.0-rc3), kept separate from `state`:
+- Response objects include the stored apply state (2.0.0-rc3), kept separate from `state`:
 	- `config_apply_state` (string): `applied` | `pending` | `failed` | `unknown` — whether the node runs the current target configuration (see `doc/dscpull/rollout.md`).
 	- `config_apply_checked_at` (string, optional): timestamp (UTC) of the last `config_apply_state` transition.
-- The `stats` response additionally includes `reboot_pending` (nodes currently pending a reboot), `reboot_loop` (nodes flagged in a reboot loop) and `pending_config` (nodes whose deployment status is `pending`) counters.
+- Response objects include `deployment` (object, 2.0.0-rc3), the deployment status shown in the console. It is computed on each request and never stored. Empty fields are omitted; dates are UTC.
+	- `status` (string): `up_to_date` | `pending` | `failed` | `drift` | `quarantined` | `maintenance` | `not_enrolled` | `unknown` (no configuration). See `doc/dscpull/rollout.md` for the order of precedence.
+	- `reason` (string): why the update is pending. Only set when `status` is `pending`.
+	- `config_name` (string): configuration targeted by the node.
+	- `target_checksum`, `target_date`: SHA-256 and publication date of the version the node must run.
+	- `served_checksum`, `served_at`: last version sent to the node.
+	- `applied_checksum`, `applied_at`: last version the node reported as applied.
+	- `last_report_status`, `last_report_at`: result and date of the last report that carried a configuration result.
+- The `stats` response additionally includes `reboot_pending` (nodes currently pending a reboot), `reboot_loop` (nodes flagged in a reboot loop) and `pending_config` (nodes whose `config_apply_state` is `pending`) counters.
 
 ### POST `/api/v1/agents/preenroll`
 - **Admin only.** Pre-enroll an agent before its first registration, giving it a temporary `TEMP-*` id and optionally applying initial tags (e.g. `environment`) that the first configuration compile needs.
@@ -124,6 +133,7 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 ### GET `/api/v1/agents/{id}`
 - Get agent details.
 - Response may include `tags`, returned as a map of tag keys to arrays of values.
+- Response includes the `deployment` object (2.0.0-rc3); same fields as under `GET /api/v1/agents`.
 - Response also includes `force_cert_rotation` (boolean) — set when an admin has requested an ASAP certificate renewal.
 - Response includes the derived reboot state of the node (`reboot_pending`, `reboot_pending_since`, `reboot_requested_by`, `reboot_loop`, `reboot_request_count`) — see the same fields under `GET /api/v1/agents`.
 - Response includes the re-registration policy fields (#87):
@@ -213,6 +223,7 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 
 ### GET `/api/v1/agents/export`
 - **Admin only.** Export agents as CSV. Mirrors the `GET /api/v1/agents` filters (`node_name`, `deleted`, `has_error_last_report`, `stale`, `cert_at_risk`, `tag=key:value`).
+- Four columns were added in 2.0.0-rc3, after `config_apply_checked_at`: `deployment_status`, `deployment_reason`, `last_report_status`, `last_report_at`. Read the columns by header name, not by position. The values are those of the `deployment` object of `GET /api/v1/agents`.
 
 ### GET `/api/v1/agents/tags/options`
 - List the distinct tag keys and values, for the tag-filter dropdowns.
@@ -312,6 +323,7 @@ mutating endpoint is **admin only**.
 ### PUT `/api/v1/dsc/settings`
 - **Admin only.** Update the DSC settings.
 - Body: `{ "certificate_rotation_enabled": boolean, "certificate_renewal_days": int, "reregistration_mode": string, "ephemeral_reregistration_mode": string, "default_persistent": boolean, "persistent_name_regex": string, "non_persistent_name_regex": string, "drift_enabled": boolean|null, "drift_detection_interval_mins": int|null, "drift_transition_threshold": int|null, "drift_period_hours": int|null, "drift_alert_repeat_minutes": int|null, "drift_max_resources_per_report": int|null, "registration_validation_mode": string, "group_deployment_enabled": boolean }`.
+- Four more fields are accepted: `quarantine_enabled` (boolean), `saml_allow_mutable_nameid` (boolean), `group_deployment_paused` (boolean) and `rollout_membership_refresh_batch` (integer). **When one of them is absent from the body, its current value is kept** (2.0.0-rc3), so a client that does not know them cannot turn quarantine off or lift the global pause by saving other settings.
 - `certificate_renewal_days` must be `> 0` (otherwise `400`).
 - `reregistration_mode` and `ephemeral_reregistration_mode` must each be one of `deny`, `approval`, `proof`, `window`, `allow` (otherwise `400`).
 - `registration_validation_mode` must be one of `lax`, `strict` (otherwise `400`).

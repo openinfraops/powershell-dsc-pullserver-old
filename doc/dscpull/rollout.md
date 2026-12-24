@@ -159,12 +159,40 @@ configuration. Since 2.0.0-rc3 a second, independent column carries that:
 - `agents.config_apply_checked_at` — timestamp of the last transition (shown as
   "pending since").
 
-The "Deployment" column in the node list and the node detail page display this
-status. The dashboard "Compliant" tile counts nodes whose `config_apply_state`
-is `applied` **and** whose last report is `Success`; nodes that are simply
-`pending` are counted under "Update pending" instead. After an upgrade a node
-that is in fact still `pending` (its latest target was never served/applied) may
-therefore move out of "Compliant" — that is the intended, correct behaviour.
+#### Status shown in the console
+
+The node list, the node page, the dashboard and the CSV export show a **deployment
+status** computed from these columns, the gate of the ring and the node itself. A
+node has exactly one status: the **first** line of this table that applies.
+
+| Order | Status | API value | When |
+| --- | --- | --- | --- |
+| 1 | Not enrolled | `not_enrolled` | the node was pre-enrolled and has never registered |
+| 2 | Maintenance | `maintenance` | maintenance is on for the node |
+| 3 | Quarantined | `quarantined` | the node is quarantined and quarantine is enabled |
+| 4 | No configuration | `unknown` | no published configuration matches the node |
+| 5 | Update pending | `pending` | the applied version is not the target version |
+| 6 | Failed | `failed` | the target version is applied and the last report is not a success |
+| 7 | Drift | `drift` | the target version is applied and a drift event is open for it |
+| 8 | Up to date | `up_to_date` | none of the above |
+
+"Update pending" always comes with a reason, again the first that applies:
+
+| Reason | Meaning |
+| --- | --- |
+| `Rollout paused for all rings` | the global pause is on |
+| `Waiting for manual approval` | the ring is ready and an administrator must approve it |
+| `Ring frozen` | the ring was frozen |
+| `Gate closed: <cause>` | the gate of the ring is closed; the cause names the upstream ring |
+| `Silent node: no contact for N h` | the node has not contacted the server for more than 4 hours |
+| `Served, application not confirmed` | the node received the version but has not reported it applied |
+| `Available, not pulled yet` | nothing blocks the node; it takes the version at its next pull |
+
+The first four reasons only exist when the progressive rollout is enabled.
+
+"Last report" is shown next to the status and keeps its own result. A node can
+therefore be "Update pending" with a last report in `Success`: the report is about
+the previous version.
 
 `config_apply_state` is recorded whether or not the global rollout switch is on,
 and is derived in Go (no SHA-256 in SQL); migration `0003` adds the columns and a
@@ -225,6 +253,16 @@ and is **version-scoped**: if a newer configuration is published while the ring
 is approved, the stored approval no longer matches the current version and the
 gate returns to `manual_wait` (you must approve the new version too). This is by
 design: an approval never silently carries over to a newer version.
+
+**When an approval is lost or kept (2.0.0-rc3):**
+
+| Event | Approval |
+| --- | --- |
+| A new version is published for the ring | **lost**: the new version needs its own approval |
+| A dependency is no longer satisfied (an upstream node fails or falls back to another version) | **lost**: the gate closes, and the history shows `approval_revoked` with the cause. Once the dependency is satisfied again, the ring returns to `manual_wait` |
+| A pre-enrolled node of the ring registers | kept |
+| The ring is frozen, then unfrozen | kept |
+| The global pause is turned on, then off | kept |
 
 **Preconditions and precedence (2.0.0-rc3):**
 
