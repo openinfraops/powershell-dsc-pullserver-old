@@ -137,20 +137,15 @@ type Engine struct {
 	// non-exportable key is spike-gated (review S1).
 	Signer MofSigner
 
-	// Reboot handles pending/requested reboot detection and triggering (WP9). It
-	// is optional; when nil no reboot is performed.
+	// Reboot restarts the machine and gives its boot time (F11). When nil no reboot
+	// is performed or detected.
 	Reboot RebootHandler
-}
-
-// RebootHandler triggers a reboot after a run that requested one. It is
-// satisfied by the reboot package's trigger plus a resume mark. The engine only
-// reboots for a reboot the run itself requested (review S5); it never acts on an
-// unrelated pending OS reboot.
-type RebootHandler interface {
-	// Resume marks the run as resumable after reboot.
-	Resume(ctx context.Context) error
-	// TriggerReboot reboots the machine.
-	TriggerReboot(ctx context.Context) error
+	// LCM gives the LCMState a resume waits for. When nil it does not wait.
+	LCM LCMStater
+	// Sleep is the wait of the engine. Injectable for tests.
+	Sleep func(ctx context.Context, d time.Duration) error
+	// seenReboot is the job id of the last reboot that was logged as performed.
+	seenReboot string
 }
 
 // New returns an Engine bound to agentID with the given dependencies. The bound
@@ -169,6 +164,7 @@ func New(agentID string, cfg config.Config, work *paths.Layout, pull Puller, scr
 		Log:      log,
 		Now:      time.Now,
 		NewJobID: newGUID,
+		Sleep:    sleep,
 	}
 }
 
@@ -198,20 +194,28 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 		return ErrNotEnrolled
 	}
 
+	// The machine may have rebooted since the last run: with ContinueConfiguration the
+	// stored configuration comes first.
+	if handled, err := e.afterReboot(ctx, &st); handled || err != nil {
+		return err
+	}
+
 	start := e.Now()
 	jobID := e.newJobID()
-	st.LastRun.Type = runType
-	st.LastRun.Start = start
-	st.LastRun.Checksum = recordedChecksum(&st)
-	st.LastRun.Result = state.ResultOK
-	st.LastRun.ErrorCode = ""
-
+	e.beginRun(&st, runType, start)
 	if runType == state.RunTypeConsistency {
 		err = e.runConsistency(ctx, &st, jobID, start)
 	} else {
 		err = e.runRefresh(ctx, &st, jobID, start)
 	}
-	return e.noteRun(&st, start, err)
+	err = e.noteRun(&st, err)
+	e.rebootIfRequested(ctx, &st)
+	return err
+}
+
+// beginRun starts the record of a run.
+func (e *Engine) beginRun(st *state.State, runType string, start time.Time) {
+	st.LastRun = state.RunInfo{Type: runType, Start: start, Checksum: recordedChecksum(st), Result: state.ResultOK}
 }
 
 // serverRefused reports whether err is a pull-refusal from the server (a 4xx
@@ -267,15 +271,9 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	out := e.refreshOutcome(ctx, st, at)
 
 	// Always report, even when nothing was applied, so the server sees the node.
-	rep := e.buildRunReport(st, jobID, start, out, at, unknownStatusValues(action.Details))
-	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
+	rep := e.buildRunReport(st, jobID, start, &out, at, unknownStatusValues(action.Details))
+	if err := e.sendReport(ctx, st, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
-	}
-
-	// Reboot handling (WP9): only when the run requested one and the policy allows
-	// it. Other pending reboots are reported, never acted on (review S5).
-	if e.shouldReboot(rep) {
-		st.LastRun.Result = state.ResultReboot
 	}
 	return e.recordOutcome(st, out)
 }
@@ -306,7 +304,7 @@ func (e *Engine) refuseSeveral(ctx context.Context, st *state.State, jobID strin
 		res.OperationType = "Consistency"
 	}
 	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "multiple-configurations-unsupported"})
-	if err := e.deliverReport(ctx, st.AgentID, e.buildReport(st, start, res, out)); err != nil {
+	if err := e.sendReport(ctx, st, e.buildReport(st, start, res, &out)); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
 	return e.recordOutcome(st, out)
@@ -333,6 +331,7 @@ type applyAttempts struct {
 
 // attempt is one apply that reached Start-DscConfiguration.
 type attempt struct {
+	jobID    string
 	checksum string
 	ok       bool
 	result   ApplyResult
@@ -342,7 +341,6 @@ type attempt struct {
 // local state (result, code). The wire status is only Success or Failure (F3).
 type outcome struct {
 	ok     bool
-	reboot bool
 	errors []string
 	// entry is nil when nothing was ever applied: StatusData is then [].
 	entry    statusEntry
@@ -387,7 +385,7 @@ func (e *Engine) refreshOutcome(ctx context.Context, st *state.State, at applyAt
 // attemptOutcome is the outcome of an apply that reached Start-DscConfiguration.
 // The entry is always present and carries the attempted checksum.
 func (e *Engine) attemptOutcome(st *state.State, a *attempt) outcome {
-	out := outcome{ok: a.ok, reboot: a.result.RebootRequested, checksum: a.checksum, result: state.ResultOK}
+	out := outcome{ok: a.ok, checksum: a.checksum, result: state.ResultOK}
 	if !a.ok {
 		out.fail("apply_failed", "")
 	}
@@ -423,7 +421,6 @@ func (e *Engine) idleOutcome(ctx context.Context, st *state.State) outcome {
 		} else if decoded != nil {
 			entry = decoded.withoutResources()
 		}
-		out.reboot = run.RebootRequested
 		if run.Status != "" && run.Status != report.StatusSuccess && !checkedSince(st, entry.startDate()) {
 			out.fail("last_run_failed", "")
 			out.errors = append(out.errors, escapeAll(run.Errors)...)
@@ -441,9 +438,7 @@ func (e *Engine) idleOutcome(ctx context.Context, st *state.State) outcome {
 // recordOutcome writes the outcome to the last run and returns an error when the
 // run failed, so the run is not taken for a validated one.
 func (e *Engine) recordOutcome(st *state.State, out outcome) error {
-	if st.LastRun.Result != state.ResultReboot {
-		st.LastRun.Result = out.result
-	}
+	st.LastRun.Result = out.result
 	st.LastRun.ErrorCode = out.code
 	st.LastRun.Checksum = recordedChecksum(st)
 	if out.result == state.ResultFailed {
@@ -465,8 +460,8 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 	}
 	var at applyAttempts
 	out := e.checkOutcome(ctx, st, &at)
-	rep := e.buildConsistencyReport(st, jobID, start, out, at)
-	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
+	rep := e.buildConsistencyReport(st, jobID, start, &out, at)
+	if err := e.sendReport(ctx, st, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
 	return e.recordOutcome(st, out)
@@ -475,6 +470,10 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 // checkOutcome runs the consistency check and, in ApplyAndAutoCorrect, corrects a
 // drift. The attempts of the correction are left in at.
 func (e *Engine) checkOutcome(ctx context.Context, st *state.State, at *applyAttempts) outcome {
+	if st.Reboot != nil {
+		// A resource that waits for a reboot is legitimately out of state.
+		return e.idleOutcome(ctx, st)
+	}
 	checksum := recordedChecksum(st)
 	out := outcome{ok: true, checksum: checksum, result: state.ResultOK}
 	if checksum == "" {
@@ -547,7 +546,7 @@ func (at *applyAttempts) note(a *attempt, err error) {
 	if a != nil {
 		at.last = a
 	}
-	if err == nil {
+	if err == nil || errors.Is(err, errRebootPending) {
 		return
 	}
 	if serverRefused(err) {
@@ -594,7 +593,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		if a != nil {
 			at.last = a
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, errRebootPending) {
 			at.repairFailures++
 			at.errors = append(at.errors, logx.Escape(err.Error()))
 			e.warn("apply", "integrity repair failed", map[string]any{
@@ -609,7 +608,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		}
 		a, err := e.applyOne(ctx, st, d.ConfigurationName)
 		at.note(a, err)
-		if err != nil {
+		if err != nil && !errors.Is(err, errRebootPending) {
 			e.warn("apply", "apply failed", map[string]any{
 				"config_name": d.ConfigurationName,
 				"error":       logx.Escape(err.Error()),
@@ -650,6 +649,11 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return nil, err
 	}
+	if st.Reboot != nil && st.Reboot.Checksum == checksum {
+		// The stored copy is fresh again, but the same configuration is not applied
+		// twice before the reboot it asked for.
+		return nil, errRebootPending
+	}
 	// Install any modules the MOF requires (F9). A module failure keeps the
 	// previous applied configuration and reports; it does not apply.
 	if err := e.installModules(ctx, configName, mof); err != nil {
@@ -683,12 +687,20 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		return nil, fmt.Errorf("verify run copy for %q: %w", configName, err)
 	}
 
-	a, err := e.runApply(ctx, configName, checksum, runDir)
+	a, err := e.runApply(ctx, configName, checksum, jobID, runDir)
 	if err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
+		e.noteReboot(st, configName, jobID, a)
 		return a, err
 	}
+	err = e.recordApplied(st, configName, checksum, jobID)
+	e.noteReboot(st, configName, jobID, a)
+	return a, err
+}
 
+// recordApplied records a successful apply: the meta.json files, the checksum and
+// its signature in the state, and the retention of the older versions.
+func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID string) error {
 	// On a successful apply the previous applied version is superseded (R5) and
 	// this version is recorded as applied.
 	previous := st.Configs[configName].Checksum
@@ -715,23 +727,24 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		}
 	}
 	now := e.Now()
-	if err := e.State.Update(func(s *state.State) error {
-		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
-		return nil
-	}); err != nil {
-		return a, fmt.Errorf("record applied checksum: %w", err)
+	old := st.Configs[configName]
+	st.Configs[configName] = state.ConfigState{
+		Checksum: checksum, AppliedAt: now, Signature: sig,
+		RebootChecksum: old.RebootChecksum, RebootCount: old.RebootCount,
 	}
-	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
+	if err := e.saveState(st); err != nil {
+		return fmt.Errorf("record applied checksum: %w", err)
+	}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
 	e.pruneConfigVersions(configName, checksum)
-	return a, nil
+	return nil
 }
 
 // runApply hands the run directory to the apply script. Anything but the exact
 // status Success is a failure, never a silent success (F3).
-func (e *Engine) runApply(ctx context.Context, configName, checksum, runDir string) (*attempt, error) {
+func (e *Engine) runApply(ctx context.Context, configName, checksum, jobID, runDir string) (*attempt, error) {
 	res, err := e.Script.Apply(ctx, runDir)
-	a := &attempt{checksum: checksum, result: res}
+	a := &attempt{jobID: jobID, checksum: checksum, result: res}
 	if err != nil {
 		return a, fmt.Errorf("apply config %q: %w", configName, err)
 	}
@@ -773,13 +786,14 @@ func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksu
 	if err := e.verifyRunCopy(name, checksum, runDir); err != nil {
 		return nil, fmt.Errorf("verify run copy for %q: %w", name, err)
 	}
-	a, err := e.runApply(ctx, name, checksum, runDir)
+	a, err := e.runApply(ctx, name, checksum, jobID, runDir)
 	if err != nil {
 		e.recordApplyFailure(st, name, checksum, jobID, err)
-		return a, err
+	} else {
+		e.clearFailure(st, name)
 	}
-	e.clearFailure(st, name)
-	return a, nil
+	e.noteReboot(st, name, jobID, a)
+	return a, err
 }
 
 // clearFailure forgets the recorded failure of the applied configuration.
@@ -852,7 +866,7 @@ func unknownActionStatuses(details []ActionDetail) map[string]bool {
 }
 
 // buildRunReport builds the report of a refresh.
-func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, out outcome, at applyAttempts, unknownStatuses []string) report.WireReport {
+func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, out *outcome, at applyAttempts, unknownStatuses []string) report.WireReport {
 	res := report.Result{JobId: jobID, OperationType: "Initial"}
 	// Mark the report so the operator can see that the agent refused to act on an
 	// action status it does not know (review B3). The value itself is in the log.
@@ -871,7 +885,7 @@ func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, 
 }
 
 // buildConsistencyReport builds the report of a consistency run.
-func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start time.Time, out outcome, at applyAttempts) report.WireReport {
+func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start time.Time, out *outcome, at applyAttempts) report.WireReport {
 	res := report.Result{JobId: jobID, OperationType: "Consistency"}
 	for _, name := range at.integrity {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
@@ -881,15 +895,21 @@ func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start tim
 
 // buildReport turns the outcome into the wire report, adding the DscAgent marker
 // (and the lcm-to-agent-switch event on the first report).
-func (e *Engine) buildReport(st *state.State, start time.Time, res report.Result, out outcome) report.WireReport {
+func (e *Engine) buildReport(st *state.State, start time.Time, res report.Result, out *outcome) report.WireReport {
+	if e.rebootLoop(st) {
+		out.fail("reboot_loop", fmt.Sprintf("the configuration still asks for a reboot after %d reboots, the agent stopped rebooting", maxReboots))
+		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "reboot-loop"})
+	}
 	res.Status = report.StatusFailed
 	if out.ok {
 		res.Status = report.StatusSuccess
 	}
-	res.RebootRequested = out.reboot
+	// Only a reboot that an apply of the agent asked for, never the flag of the last
+	// DSC run: that one stays true after the reboot (F11).
+	res.RebootRequested = st.Reboot != nil
 	res.Errors = out.errors
 	if out.entry != nil {
-		data, err := encodeStatusEntry(out.entry, res.Status, out.checksum, out.reboot)
+		data, err := encodeStatusEntry(out.entry, res.Status, out.checksum, res.RebootRequested)
 		if err != nil {
 			e.warn("report", "cannot encode the status entry", map[string]any{"error": err.Error()})
 			res.Status = report.StatusFailed
@@ -1000,31 +1020,9 @@ func escapeAll(in []string) []string {
 	return out
 }
 
-// shouldReboot decides whether a run must reboot. It only reboots when the run
-// itself requested a reboot and the policy allows it (review S5); it never acts
-// on an unrelated pending OS reboot.
-func (e *Engine) shouldReboot(rep report.WireReport) bool {
-	if !rep.RebootRequested || e.Reboot == nil {
-		return false
-	}
-	if !e.Config.Policy.RebootIfNeeded {
-		return false
-	}
-	// Persist the resumable state so a reboot does not lose the run (S5).
-	if err := e.Reboot.Resume(context.Background()); err != nil {
-		e.info("reboot", "resume mark failed", map[string]any{"error": err.Error()})
-	}
-	e.info("reboot", "triggering reboot", nil)
-	if err := e.Reboot.TriggerReboot(context.Background()); err != nil {
-		e.info("reboot", "trigger failed", map[string]any{"error": err.Error()})
-		return false
-	}
-	return true
-}
-
 // noteRun records the run outcome in state (last run + history) and returns a
 // non-nil error when the run failed.
-func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
+func (e *Engine) noteRun(st *state.State, runErr error) error {
 	st.LastRun.End = e.Now()
 	if runErr != nil {
 		if st.LastRun.Result == state.ResultOK || st.LastRun.Result == "" {
@@ -1040,11 +1038,14 @@ func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
 	if len(st.Runs) > 50 {
 		st.Runs = st.Runs[len(st.Runs)-50:]
 	}
-	if err := e.State.Save(*st); err != nil {
+	if err := e.saveState(st); err != nil {
 		return fmt.Errorf("engine: save state: %w", err)
 	}
 	return runErr
 }
+
+// saveState writes the state of the run.
+func (e *Engine) saveState(st *state.State) error { return e.State.Save(*st) }
 
 // writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
 // path to the stored file. The write is atomic (temp file then rename) so a

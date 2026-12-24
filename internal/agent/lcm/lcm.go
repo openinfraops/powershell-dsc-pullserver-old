@@ -51,7 +51,15 @@ type Settings struct {
 	// NotRestorable lists what the agent saw but cannot put back: file shares,
 	// partial configurations, legacy download managers.
 	NotRestorable []string `json:"not_restorable,omitempty"`
+	// LCMState (Idle, Busy, PendingReboot, PendingConfiguration) and LCMStateDetail
+	// are the state at the time of the read. They are not settings: they are never
+	// saved with the previous settings.
+	LCMState       string `json:"lcm_state,omitempty"`
+	LCMStateDetail string `json:"lcm_state_detail,omitempty"`
 }
+
+// StateBusy is the LCMState while the LCM applies or tests a configuration.
+const StateBusy = "Busy"
 
 // WebManager is one ConfigurationRepositoryWeb, ResourceRepositoryWeb or
 // ReportServerWeb block. The registration key cannot be read from the LCM.
@@ -137,6 +145,8 @@ type scriptSettings struct {
 	ModuleManagers             []scriptManagerEntry
 	ReportManagers             []scriptManagerEntry
 	NotRestorable              []string
+	LCMState                   string
+	LCMStateDetail             string
 }
 
 type scriptManagerEntry struct {
@@ -171,6 +181,7 @@ func settingsFromJSON(v map[string]any) (Settings, error) {
 		AllowModuleOverwrite: in.AllowModuleOverwrite, StatusRetentionTimeInDays: in.StatusRetentionTimeInDays,
 		DownloadManagers: fromScript(in.DownloadManagers), ModuleManagers: fromScript(in.ModuleManagers),
 		ReportManagers: fromScript(in.ReportManagers), NotRestorable: in.NotRestorable,
+		LCMState: in.LCMState, LCMStateDetail: in.LCMStateDetail,
 	}, nil
 }
 

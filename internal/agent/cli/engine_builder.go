@@ -15,6 +15,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
@@ -160,8 +161,8 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	// non-exportable LocalMachine\My key is spike-gated (review S1, V-036).
 	eng.Signer = buildMofSigner(certs)
 	eng.AgentVers = version.Short()
-	// Wire reboot detection/triggering (WP9).
-	eng.Reboot = &rebootHandler{logger: logger}
+	eng.Reboot = reboot.Machine{}
+	eng.LCM = &lcmStater{lcm: a.lcmManager()}
 	return eng, nil
 }
 
@@ -199,19 +200,12 @@ func psModuleRoot() string {
 	return `C:\Program Files\WindowsPowerShell\Modules`
 }
 
-// rebootHandler adapts the reboot package (trigger + resume) to the engine's
-// RebootHandler interface. The engine decides whether to reboot from the run's
-// own requested-reboot flag (S5); it never consults the OS pending-reboot state.
-type rebootHandler struct {
-	logger *logx.Logger
-}
+// lcmStater gives the engine the LCMState a resume waits for.
+type lcmStater struct{ lcm lcm.Manager }
 
-func (h *rebootHandler) TriggerReboot(ctx context.Context) error {
-	return reboot.Reboot(ctx)
-}
-
-func (h *rebootHandler) Resume(ctx context.Context) error {
-	return reboot.ResumeAfterReboot(ctx)
+func (l *lcmStater) LCMState(ctx context.Context) (string, error) {
+	s, err := l.lcm.Read(ctx)
+	return s.LCMState, err
 }
 
 // hostname returns the machine hostname for the certificate CN.

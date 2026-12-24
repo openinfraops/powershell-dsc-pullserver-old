@@ -40,6 +40,10 @@ outcome. Lab results also feed `VERIFY.md` for the assumptions they confirm.
 | LT-026 | Server 2022 | Offline server: the pull server is unavailable during a run. | The agent times out cleanly, records a failed run, and continues on the next cycle without a crash. | |
 | LT-027 | Server 2022 | Certificate rotation: the server solicits a rotation (`DSC-certificateRotation: True`). | The agent posts `RotationInformation` and the new certificate is accepted for mTLS. | |
 | LT-028 | Server 2022 | No listening socket: the server has no listener on the configured port. | The agent fails fast with a clear connection error and retries on schedule. | |
+| LT-029 | Server 2022 | One reboot: a configuration asks for one reboot, `reboot_if_needed = true`, `ContinueConfiguration`. | Event 1300, restart after 30 s, event 1301, the stored MOF is applied again before the first refresh, then `Success` without `RebootRequested`. | |
+| LT-030 | Server 2019 | Two reboots: the configuration asks for a second reboot after the first one. | Two restarts, then `Success`; `reboot_count` is back to 0 in `state.json`. | |
+| LT-031 | Server 2022 | Reboot refused by policy: `reboot_if_needed = false`, then an administrator restarts the machine. | No restart by the agent; `RebootRequested` in every report until the restart; the configuration is applied again after it. | |
+| LT-032 | Server 2016 | Server unreachable after the reboot. | The stored MOF is applied without the server; the kept report is sent once the server is back. | |
 
 > WP12 adds the full matrix. Each row is a single scenario+version combination;
 > the maintainer records a per-row outcome (or an explicit "not tested") so the

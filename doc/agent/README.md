@@ -145,6 +145,30 @@ dsc-agent run                 # the service entrypoint (not run by hand)
 - `lcm neutralise` records the previous LCM settings in the state file first and never
   overwrites them; `lcm restore` re-applies them (works offline) and reads them back.
 
+## Reboots
+
+A reboot is only ever started because an apply made by the agent (a new configuration
+or the correction of a drift) asked for one. A reboot that Windows Update or another
+program waits for is shown by `diagnose` (D5) and never started.
+
+| Setting | Behaviour |
+|---|---|
+| `reboot_if_needed = true` | the state is saved and the report sent, then Windows restarts after 30 seconds. An unreachable server does not cancel the reboot: the report is kept and sent at the next start |
+| `reboot_if_needed = false` (default) | never reboots; the report says `RebootRequested` until somebody restarts the machine |
+| `action_after_reboot = ContinueConfiguration` (default) | after the restart the stored configuration is applied again at once, before any refresh, without needing the server |
+| `action_after_reboot = StopConfiguration` | after the restart the agent waits for its next normal cycle |
+
+- While a reboot is waited for, the same configuration is not applied again and the
+  consistency check does not run. A new version from the server is applied normally.
+- It does not matter who restarted the machine.
+- **Safety stop:** after 5 consecutive reboots for the same version of a configuration
+  the agent stops rebooting and reports `Failure` with `DscAgentWarning = reboot-loop`.
+  A new version, or an apply that does not ask for a reboot, resets the count.
+- A restart that was started and then cancelled (`shutdown /a`) is not started again for
+  the same apply: the node goes on reporting `RebootRequested` until it restarts.
+- `install.ps1` prints a warning when the LCM treated reboots otherwise than the new
+  `config.json`.
+
 ## Logging
 
 Structured JSON lines to `C:\ProgramData\DscAgent\logs\agent.log`, size-rotated

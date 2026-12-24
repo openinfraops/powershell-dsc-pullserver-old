@@ -22,6 +22,8 @@ const SchemaVersion = 2 // +1 for each incompatible change
 const (
 	RunTypeRefresh     = "refresh"
 	RunTypeConsistency = "consistency"
+	// RunTypeResume is the re-apply of the stored configuration after a reboot.
+	RunTypeResume = "resume"
 )
 
 // RunResult is the outcome of a run.
@@ -68,9 +70,33 @@ type ConfigState struct {
 	LastFailedChecksum string `json:"last_failed_checksum,omitempty"`
 	// LastError is the escaped, capped error for the last failed apply.
 	LastError string `json:"last_error,omitempty"`
+	// RebootChecksum and RebootCount count the consecutive reboots the agent
+	// triggered for one checksum. They outlive the RebootState, which is cleared after
+	// each reboot, so a configuration that always asks for one is stopped.
+	RebootChecksum string `json:"reboot_checksum,omitempty"`
+	RebootCount    int    `json:"reboot_count,omitempty"`
 	// Signature is the base64 PKCS1v15 SHA-256 signature over the canonical
 	// signed MOF string (brief §7.4, R9). Stored when a signer is available.
 	Signature string `json:"signature,omitempty"`
+}
+
+// Phases of a RebootState.
+const (
+	RebootRequested = "requested" // an apply asked for a reboot, nothing was started
+	RebootTriggered = "triggered" // the agent asked Windows to restart
+)
+
+// RebootState is a reboot that an apply of the agent asked for. It exists from the
+// apply until the machine has rebooted; only an apply of the agent creates it.
+type RebootState struct {
+	JobID          string    `json:"job_id"`
+	ConfigName     string    `json:"config_name"`
+	Checksum       string    `json:"checksum"`
+	Phase          string    `json:"phase"`
+	RequestedAt    time.Time `json:"requested_at"`
+	BootTimeBefore time.Time `json:"boot_time_before"`
+	// Attempts counts the consecutive reboots triggered for this checksum.
+	Attempts int `json:"attempts"`
 }
 
 // State is the persisted agent state.
@@ -96,6 +122,8 @@ type State struct {
 	// LCMStatus is what the last check of the LCM saw: neutral, not_neutral or
 	// unreadable; empty when it was never checked.
 	LCMStatus string `json:"lcm_status,omitempty"`
+	// Reboot is the reboot in progress, nil when there is none.
+	Reboot *RebootState `json:"reboot,omitempty"`
 	// ReportedSwitch records that the lcm-to-agent-switch event was already added
 	// to a report, so it is only sent once (brief WP4 / SendReport marker).
 	ReportedSwitch bool      `json:"reported_switch"`

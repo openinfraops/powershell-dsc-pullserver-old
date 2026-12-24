@@ -99,9 +99,10 @@ func NewScripter(r *psrun.Runner) Scripter {
 // Apply runs apply.ps1 against the per-run directory. A non-zero exit code is
 // always a failure, whatever the JSON says; without JSON the escaped stderr is
 // the reason. The error return is for a script that could not be run or whose
-// output breaks the contract.
+// output breaks the contract. -Force is always passed: an apply can be refused while
+// the LCM holds a pending configuration.
 func (s *scriptAdapter) Apply(ctx context.Context, runDir string) (ApplyResult, error) {
-	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-RunDir", runDir}})
+	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-RunDir", runDir, "-Force"}})
 	if err != nil {
 		return ApplyResult{}, err
 	}

@@ -74,6 +74,7 @@ func (a *App) neutraliseLCM(ctx context.Context) error {
 		return fmt.Errorf("read the LCM settings: %w", err)
 	}
 	if !lcm.IsNeutral(cur) {
+		cur.LCMState, cur.LCMStateDetail = "", "" // a state, not a setting
 		if err := a.stateStore().Update(func(st *state.State) error {
 			if st.LCMPrevious == nil {
 				st.LCMPrevious = &cur

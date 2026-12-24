@@ -10,6 +10,7 @@ Test-Case 'get-lcm-settings: pull server' {
         Assert ($r.Stdout -match ('"' + $k + '":\[\{')) "$k is not an array with one manager"
         Assert (@($j.$k)[0].ServerURL -eq 'https://pull.example.com/PSDSCPullServer.svc') "$k has a wrong URL"
     }
+    Assert ($j.LCMState -eq 'Idle' -and $r.Stdout -match '"LCMStateDetail":"') 'no LCMState or LCMStateDetail'
     Assert (@($j.DownloadManagers)[0].Name -eq 'PullServer') 'wrong instance name'
     Assert ($r.Stdout -match '"ConfigurationNames":\["App"\]') 'ConfigurationNames is not an array'
     Assert ($r.Stdout -match '"NotRestorable":\[\]') 'NotRestorable must be empty'

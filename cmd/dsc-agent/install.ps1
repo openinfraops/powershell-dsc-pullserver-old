@@ -38,6 +38,27 @@ function Invoke-Agent([string]$exe, [string[]]$arguments, [string]$consequence) 
     }
 }
 
+# Write-RebootDifference warns when the LCM, before it is neutralised, treats reboots
+# otherwise than the new configuration of the agent. Nothing is changed.
+function Write-RebootDifference {
+    $text = & $exe @($global + @('lcm', 'show')) | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'The LCM settings could not be read to compare the reboot settings.'; return }
+    $lcm = ConvertFrom-Json -InputObject $text
+    if ($lcm.refresh_mode -eq 'Push' -and $lcm.configuration_mode -eq 'ApplyOnly' -and $lcm.action_after_reboot -eq 'StopConfiguration') {
+        return # already neutral: these are not the settings of the administrator
+    }
+    $policy = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($config))).policy
+    $reboot = $false; $action = 'ContinueConfiguration' # the defaults of the agent
+    if ($null -ne $policy.reboot_if_needed) { $reboot = [bool]$policy.reboot_if_needed }
+    if ($policy.action_after_reboot) { $action = [string]$policy.action_after_reboot }
+    if ([bool]$lcm.reboot_node_if_needed -ne $reboot) {
+        Write-Warning "The LCM has RebootNodeIfNeeded = $([bool]$lcm.reboot_node_if_needed); the agent will use reboot_if_needed = $reboot."
+    }
+    if ($lcm.action_after_reboot -and $lcm.action_after_reboot -ne $action) {
+        Write-Warning "The LCM has ActionAfterReboot = $($lcm.action_after_reboot); the agent will use action_after_reboot = $action."
+    }
+}
+
 # --- 1. Checks: nothing is changed before all of them pass -------------------
 if (-not [Environment]::Is64BitProcess) { throw 'Run this script in a 64-bit PowerShell. Nothing was changed.' }
 if ($BinaryPath -eq '') { $BinaryPath = Join-Path $PSScriptRoot 'dsc-agent.exe' }
@@ -77,6 +98,7 @@ if ($writeConfig) {
 $global = @()
 if ($DataDir -ne 'C:\ProgramData\DscAgent') { $global = @('--config', $config) }
 Invoke-Agent $exe ($global + @('install')) 'The node is not enrolled and the service is not started.'
+if ($writeConfig) { Write-RebootDifference }
 Invoke-Agent $exe ($global + @('lcm', 'neutralise')) 'The node is not enrolled and the service is not started.'
 if ($KeyFile -ne '') {
     Invoke-Agent $exe ($global + @('enroll', '--key-file', $KeyFile)) 'The service is not started.'

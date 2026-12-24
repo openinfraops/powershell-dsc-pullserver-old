@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -137,11 +138,37 @@ type fakeState struct {
 	err error
 }
 
-func (f *fakeState) Load() (state.State, error) { return f.st, f.err }
-func (f *fakeState) Save(st state.State) error  { f.st = st; return f.err }
+// The store keeps its own copy, like a file: a change of the engine is visible only
+// once it is saved.
+func (f *fakeState) Load() (state.State, error) { return cloneState(f.st), f.err }
+func (f *fakeState) Save(st state.State) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.st = cloneState(st)
+	return nil
+}
 func (f *fakeState) Update(fn func(*state.State) error) error {
-	fn(&f.st)
-	return f.err
+	st := cloneState(f.st)
+	if err := fn(&st); err != nil {
+		return err
+	}
+	return f.Save(st)
+}
+
+func cloneState(st state.State) state.State {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		panic(err)
+	}
+	var out state.State
+	if err := json.Unmarshal(raw, &out); err != nil {
+		panic(err)
+	}
+	if out.Configs == nil {
+		out.Configs = map[string]state.ConfigState{}
+	}
+	return out
 }
 
 // --- helpers ---
@@ -320,55 +347,6 @@ func TestRunInstallsModules(t *testing.T) {
 	}
 	if len(stState.st.Runs) == 0 {
 		t.Fatalf("run not recorded")
-	}
-}
-
-// --- reboot ---
-
-type fakeReboot struct {
-	triggered bool
-	resumed   bool
-}
-
-func (f *fakeReboot) TriggerReboot(ctx context.Context) error { f.triggered = true; return nil }
-func (f *fakeReboot) Resume(ctx context.Context) error        { f.resumed = true; return nil }
-
-func TestRunRebootsWhenRunRequestsIt(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, script, stState := newTestEngine(t, pull)
-	rb := &fakeReboot{}
-	e.Reboot = rb
-	e.Config.Policy.RebootIfNeeded = true
-	// The apply requests a reboot.
-	script.applyResult = ApplyResult{Status: "Success", RebootRequested: true}
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if !rb.triggered {
-		t.Fatalf("reboot not triggered when the run requested one and policy allows")
-	}
-	if !rb.resumed {
-		t.Fatalf("run was not marked resumable before reboot")
-	}
-	if stState.st.LastRun.Result != state.ResultReboot {
-		t.Fatalf("result = %q, want reboot", stState.st.LastRun.Result)
-	}
-}
-
-func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, _, stState := newTestEngine(t, pull)
-	rb := &fakeReboot{}
-	e.Reboot = rb
-	e.Config.Policy.RebootIfNeeded = false
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if rb.triggered {
-		t.Fatalf("reboot should not be triggered when policy refuses")
-	}
-	if stState.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("result = %q, want ok", stState.st.LastRun.Result)
 	}
 }
 

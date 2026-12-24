@@ -191,7 +191,7 @@ var hashes = map[string]string{
 	"apply.ps1":                 "d62e9584c4a7894874c5061fc79bf3a0ca4462492c2e832eefdf9c0c0c1f01d2",
 	"report.ps1":                "571180765471a777b5e0da62628f55901032f6152fcf2cb45f20464f60c479d5",
 	"test-state.ps1":            "cca41df0bb2ca8bf2920d17e737d331563b25a90f3fff9e3d91feec68d8fac54",
-	"get-lcm-settings.ps1":      "ee2e077ffb617e6c9f54630c1e723fb2ddc4c48467c6f18789b9ec9d5c1e2455",
+	"get-lcm-settings.ps1":      "3a49b30d1a9291b6e31a7621d5004d37a4bf229be61eeabd833ad6a7cd6faa7a",
 	"set-lcm-agent-mode.ps1":    "65ecb230069aac4ee65657694aef3839e133f03644b84f527c0bd6414b906520",
 	"restore-lcm-mode.ps1":      "719ea4c50c2fa7f7d0826dc98fed465aee6c0bd2eeb5f1eae57c14f13b497cb4",
 	"new-agent-certificate.ps1": "28627af1fb68cff95e00cd46b57f79f3fab921cbdb0d95fed7306970a2d37158",

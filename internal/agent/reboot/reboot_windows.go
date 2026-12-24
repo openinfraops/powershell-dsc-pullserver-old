@@ -6,7 +6,9 @@ import (
 	"context"
 	"fmt"
 	"os/exec"
+	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
 
@@ -41,32 +43,28 @@ func (d *windowsDetector) Pending(ctx context.Context) (bool, error) {
 			k.Close()
 			return true, nil
 		}
-		val, _, err := k.GetStringValue(m.name)
-		if err == nil && val != "" {
-			k.Close()
-			return true, nil
-		}
-		if dword, _, dErr := k.GetIntegerValue(m.name); dErr == nil && dword != 0 {
-			k.Close()
-			return true, nil
-		}
+		// PendingFileRenameOperations is a REG_MULTI_SZ, which GetStringValue cannot
+		// read.
+		list, _, err := k.GetStringsValue(m.name)
 		k.Close()
+		if err == nil && len(list) > 0 {
+			return true, nil
+		}
 	}
 	return false, nil
 }
 
-// trigger reboots the machine after a short delay so the agent's final report
-// can be flushed.
+// trigger restarts the machine after 30 seconds, so that the state is on disk and
+// the service can stop.
 func trigger(ctx context.Context) error {
-	cmd := exec.CommandContext(ctx, "shutdown", "/r", "/t", "5", "/c", "dsc-agent: applying reboot policy")
+	cmd := exec.CommandContext(ctx, "shutdown", "/r", "/t", "30", "/c", "dsc-agent: the applied configuration requires a reboot")
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("reboot: shutdown: %w", err)
 	}
 	return nil
 }
 
-// resume marks the run as resumable after reboot. The engine persists the resume
-// flag into state before the reboot; on Windows no extra marker is needed.
-func resume(ctx context.Context) error {
-	return nil
+// bootTime derives the start of the OS from its uptime.
+func bootTime() (time.Time, error) {
+	return time.Now().Add(-windows.DurationSinceBoot()), nil
 }

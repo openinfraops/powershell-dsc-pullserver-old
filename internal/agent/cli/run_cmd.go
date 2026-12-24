@@ -72,6 +72,10 @@ func (a *App) runService(ctx context.Context) error {
 		return err
 	}
 
+	// After a reboot the stored configuration comes first, before any refresh (F11).
+	// When the LCM is not neutral yet, the first cycle that runs does it.
+	a.resumeAfterReboot(ctx, engine, logger)
+
 	// Drive refresh and consistency cycles with ONE scheduler so they share a
 	// single process-wide run lock and never apply concurrently (review F7). The
 	// policy is re-read from the config before each run so changes take effect at
@@ -118,6 +122,17 @@ func (a *App) runService(ctx context.Context) error {
 	wg.Wait()
 	logger.Info("svc", "service stopped", nil)
 	return nil
+}
+
+// resumeExtra is the time a resume can wait for a busy LCM on top of a normal run.
+const resumeExtra = 10 * time.Minute
+
+func (a *App) resumeAfterReboot(ctx context.Context, eng *engine.Engine, logger *logx.Logger) {
+	rctx, cancel := context.WithTimeout(ctx, eng.RunTimeout()+resumeExtra)
+	defer cancel()
+	if err := a.guarded(logger, eng.ResumeAfterReboot)(rctx); err != nil {
+		logger.Warn("svc", "resume after the reboot failed", map[string]any{"error": logx.Escape(err.Error())})
+	}
 }
 
 // reloadPolicy re-reads the config into the engine so a changed policy (mode,
