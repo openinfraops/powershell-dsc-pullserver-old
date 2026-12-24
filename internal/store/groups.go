@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -47,17 +48,72 @@ func UpdateGroup(database *sql.DB, id int64, name, description string, position 
 	return err
 }
 
-// DeleteGroup removes a group together with its rules and forced assignments,
-// so the deletion satisfies foreign keys on both SQLite and SQL Server.
+// ErrGroupHasDependents is returned by DeleteGroup when another ring depends on
+// the group: deleting it would remove a condition of that ring's gate.
+var ErrGroupHasDependents = errors.New("another ring depends on this group")
+
+// DeleteGroup removes a group and everything attached to it in one transaction:
+// rules, forced assignments, policy, dependencies, gate, gate history and pinned
+// members. It bumps the config revision, because the members change ring.
 func DeleteGroup(database *sql.DB, id int64) error {
-	if _, err := database.Exec(`DELETE FROM group_rules WHERE group_id = ?`, id); err != nil {
+	var members []string
+	err := BumpConfigRevisionWith(database, true, func(tx *sql.Tx) error {
+		var dependents int
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM group_dependencies WHERE depends_on_group_id = ?`, id).Scan(&dependents); err != nil {
+			return err
+		}
+		if dependents > 0 {
+			return ErrGroupHasDependents
+		}
+		var err error
+		if members, err = cachedMembersTx(tx, id); err != nil {
+			return err
+		}
+		for _, q := range []string{
+			`UPDATE agents SET effective_group_id = NULL WHERE effective_group_id = ?`,
+			`DELETE FROM ring_deployment_members WHERE group_id = ?`,
+			`DELETE FROM group_gate_events WHERE group_id = ?`,
+			`DELETE FROM group_gate WHERE group_id = ?`,
+			`DELETE FROM group_rollout_policy WHERE group_id = ?`,
+			`DELETE FROM group_dependencies WHERE group_id = ?`,
+			`DELETE FROM agent_group_assignments WHERE group_id = ?`,
+			`DELETE FROM group_rules WHERE group_id = ?`,
+			`DELETE FROM deployment_groups WHERE id = ?`,
+		} {
+			if _, err := tx.Exec(q, id); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-	if _, err := database.Exec(`DELETE FROM agent_group_assignments WHERE group_id = ?`, id); err != nil {
-		return err
+	// The group is gone: a failure here is repaired by the monitor's refresh.
+	for _, agentID := range members {
+		if err := RefreshAgentMembershipCache(database, agentID); err != nil {
+			logs.Warnf("[GROUPS] refresh membership of agent %s after deleting group %d: %v", agentID, id, err)
+		}
 	}
-	_, err := database.Exec(`DELETE FROM deployment_groups WHERE id = ?`, id)
-	return err
+	return nil
+}
+
+// cachedMembersTx returns the agents whose cached ring is the given group.
+func cachedMembersTx(tx *sql.Tx, groupID int64) ([]string, error) {
+	rows, err := tx.Query(`SELECT agent_id FROM agents WHERE effective_group_id = ?`, groupID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // GetGroup returns a single group, or nil when it does not exist.

@@ -94,10 +94,12 @@ func resolvePullInputs(w http.ResponseWriter, r *http.Request, database *sql.DB,
 // the heartbeat so a report-derived Success/Failure is preserved). behaviour is
 // unchanged.
 func writeFrozenOK(w http.ResponseWriter, database *sql.DB, agentId string, configNames []string, refreshState bool) {
+	query := `UPDATE agents SET last_communication = ? WHERE agent_id = ?`
 	if refreshState {
-		_, _ = database.Exec("UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?", store.NowValue(config.Current.Database.Driver), agentId)
-	} else {
-		_, _ = database.Exec("UPDATE agents SET last_communication = ? WHERE agent_id = ?", store.NowValue(config.Current.Database.Driver), agentId)
+		query = `UPDATE agents SET last_communication = ?, state = CASE WHEN LOWER(COALESCE(state, '')) IN ('success', 'failure') THEN state ELSE 'OK' END WHERE agent_id = ?`
+	}
+	if _, err := database.Exec(query, store.NowValue(config.Current.Database.Driver), agentId); err != nil {
+		slog.Error(fmt.Sprintf("[GETDSCACTION-NODE] Error updating last_communication for %s: %v", agentId, err))
 	}
 	details := make([]schema.DscActionDetail, 0, len(configNames))
 	for _, name := range configNames {

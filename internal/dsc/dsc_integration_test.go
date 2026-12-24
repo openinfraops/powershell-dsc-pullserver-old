@@ -832,9 +832,9 @@ func TestRegisterHandler_NoConfigLink_WhenAgentNotCreated(t *testing.T) {
 	rec := httptest.NewRecorder()
 	RegisterHandler(database)(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
 
-	// The handler returns 200 even if the upsert fails (the error is only logged).
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
+	// The node must not believe it is registered.
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
 
 	var cfgCount int

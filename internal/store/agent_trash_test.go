@@ -7,47 +7,31 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func agentTrashTestSchema(t *testing.T, db *sql.DB) {
+func seedTrashAgents(t *testing.T, db *sql.DB) {
 	t.Helper()
 	for _, stmt := range []string{
-		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, node_name TEXT, needs_recompile INTEGER DEFAULT 0, deleted_at TIMESTAMP NULL, deleted_by TEXT NULL)`,
-		`CREATE TABLE agent_tags (agent_id TEXT, tag_key TEXT, tag_value TEXT)`,
-		`CREATE TABLE reports (agent_id TEXT, created_at TIMESTAMP)`,
-		`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`,
-		`CREATE TABLE agent_ips (agent_id TEXT, ip TEXT)`,
-		`CREATE TABLE node_properties (node_id TEXT, property_id INTEGER, value TEXT)`,
-		`CREATE TABLE error_occurrences (
-			fingerprint TEXT,
-			node_id TEXT,
-			first_seen TIMESTAMP,
-			last_seen TIMESTAMP,
-			count INTEGER DEFAULT 1,
-			last_report_id INTEGER,
-			PRIMARY KEY (fingerprint, node_id)
-		)`,
+		`INSERT INTO properties (id, name) VALUES (1, 'p')`,
+		`INSERT INTO deployment_groups (id, name) VALUES (1, 'ring')`,
 		`INSERT INTO agents (agent_id, node_name) VALUES ('old-1', 'old-node')`,
 		`INSERT INTO agents (agent_id, node_name) VALUES ('fresh-1', 'fresh-node')`,
 		`INSERT INTO agent_tags (agent_id, tag_key, tag_value) VALUES ('old-1', 'env', 'prod')`,
 		`INSERT INTO reports (agent_id, created_at) VALUES ('old-1', CURRENT_TIMESTAMP)`,
 		`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('old-1', 'cfg')`,
-		`INSERT INTO agent_ips (agent_id, ip) VALUES ('old-1', '1.2.3.4')`,
+		`INSERT INTO agent_ips (agent_id, ip_address) VALUES ('old-1', '1.2.3.4')`,
 		`INSERT INTO node_properties (node_id, property_id, value) VALUES ('old-1', 1, 'v')`,
 		`INSERT INTO error_occurrences (fingerprint, node_id, first_seen, last_seen, count, last_report_id) VALUES ('fp-1', 'old-1', '2026-01-01T00:00:00Z', '2026-01-10T00:00:00Z', 3, 42)`,
+		`INSERT INTO ring_deployment_members (group_id, version, agent_id) VALUES (1, 'v1', 'old-1')`,
+		`INSERT INTO agent_group_assignments (agent_id, group_id) VALUES ('old-1', 1)`,
 	} {
 		if _, err := db.Exec(stmt); err != nil {
-			t.Fatalf("schema setup: %v", err)
+			t.Fatalf("seed: %v", err)
 		}
 	}
 }
 
 func TestSoftDeleteAndRestoreAgent(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	agentTrashTestSchema(t, db)
+	db := openMigratedSQLite(t)
+	seedTrashAgents(t, db)
 
 	if err := SoftDeleteAgent(db, "sqlite", "fresh-1", "admin@example.com"); err != nil {
 		t.Fatalf("SoftDeleteAgent: %v", err)
@@ -76,13 +60,8 @@ func TestSoftDeleteAndRestoreAgent(t *testing.T) {
 }
 
 func TestPurgeDeletedAgentsCascadesAndKeepsFresh(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	agentTrashTestSchema(t, db)
+	db := openMigratedSQLite(t)
+	seedTrashAgents(t, db)
 
 	// old-1 is in the trash for 10 days; fresh-1 is active.
 	if _, err := db.Exec(`UPDATE agents SET deleted_at = datetime('now', '-10 days') WHERE agent_id = 'old-1'`); err != nil {
@@ -119,6 +98,11 @@ func TestPurgeDeletedAgentsCascadesAndKeepsFresh(t *testing.T) {
 		t.Fatalf("old-1 error_occurrences should be purged (orphaned occurrence metadata must not survive the agent purge)")
 	}
 
+	_ = db.QueryRow(`SELECT (SELECT COUNT(*) FROM ring_deployment_members) + (SELECT COUNT(*) FROM agent_group_assignments)`).Scan(&count)
+	if count != 0 {
+		t.Fatalf("old-1 ring membership should be purged")
+	}
+
 	// The active node is kept.
 	_ = db.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = 'fresh-1'`).Scan(&count)
 	if count != 1 {
@@ -127,13 +111,8 @@ func TestPurgeDeletedAgentsCascadesAndKeepsFresh(t *testing.T) {
 }
 
 func TestPurgeAgentSingleForcePurge(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	agentTrashTestSchema(t, db)
+	db := openMigratedSQLite(t)
+	seedTrashAgents(t, db)
 
 	// Trash the fresh node (recently deleted, i.e. still within retention).
 	if _, err := db.Exec(`UPDATE agents SET deleted_at = datetime('now') WHERE agent_id = 'fresh-1'`); err != nil {
@@ -160,13 +139,8 @@ func TestPurgeAgentSingleForcePurge(t *testing.T) {
 }
 
 func TestPurgeAgentRefusesActiveNode(t *testing.T) {
-	db, err := sql.Open("sqlite", ":memory:")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	db.SetMaxOpenConns(1)
-	agentTrashTestSchema(t, db)
+	db := openMigratedSQLite(t)
+	seedTrashAgents(t, db)
 
 	// old-1 is active (deleted_at NULL); it must not be force-purged.
 	purged, err := PurgeAgent(db, "sqlite", "old-1")

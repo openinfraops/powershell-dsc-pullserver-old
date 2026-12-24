@@ -209,7 +209,7 @@ func TestContract_PublicNamesAdditiveOnly(t *testing.T) {
 	})
 	assertGoldenSet(t, "gate_events", sections["gate_events"], []string{
 		GateEventOpen, GateEventClosed, GateEventForceOpen, GateEventFreeze,
-		GateEventAutoFrozen, GateEventManualOpen,
+		GateEventAutoFrozen, GateEventManualOpen, GateEventUnfreeze,
 	})
 	assertGoldenSet(t, "empty_dependency", sections["empty_dependency"], []string{
 		EmptyDependencyDefault, EmptyDependencyOpen,

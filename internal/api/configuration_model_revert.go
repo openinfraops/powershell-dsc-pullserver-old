@@ -5,10 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/auth"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
 
@@ -75,25 +75,15 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
-		// 1. Rename the current active version to an earlier version.
-		versionName := base + "-" + time.Now().UTC().Format("20060102150405")
-		if _, err := dbConn.Exec(`UPDATE configuration_model SET name = ? WHERE id = ?`, versionName, activeID); err != nil {
-			http.Error(w, "DB rename error", http.StatusInternalServerError)
-			return
-		}
-
-		// 2. Promote the target version to the active version.
-		if _, err := dbConn.Exec(`UPDATE configuration_model SET name = ?, original_name = ?, previous_id = ? WHERE id = ?`, base, base, activeID, id); err != nil {
+		// 1. Swap the versions, mark the linked nodes and invalidate the stored gate
+		// decisions, in one transaction: a revert is a publication.
+		if err := store.RevertConfigurationModel(dbConn, config.Current.Database.Driver, base, activeID, id); err != nil {
+			logs.Errorf("[CONFIG][REVERT] %s to version %d: %v", base, id, err)
 			http.Error(w, "DB revert error", http.StatusInternalServerError)
 			return
 		}
 
-		// 3. Mark the linked nodes for re-application. Pre-enrolled nodes
-		// (waiting_for_registration / pending_enroll legacy) stay in
-		// pre-enrollment: they are not yet enrolled, so nothing to re-apply.
-		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1, state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, store.NowValue(config.Current.Database.Driver), base)
-
-		// 4. Audit (gap #7 of #95): record the active version that was replaced
+		// 2. Audit (gap #7 of #95): record the active version that was replaced
 		// (before) and the version promoted to active (after).
 		uploadedBy := currentUserEmail(r, dbConn)
 		_ = store.InsertAuditBeforeAfter(dbConn, config.Current.Database.Driver, uploadedBy, "revert", "configuration_model",

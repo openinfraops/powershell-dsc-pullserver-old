@@ -574,6 +574,11 @@ func RegisterHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		f.createOrUpdateNode()
+		if !f.agentOK {
+			// The node must not believe it is registered: nothing was stored.
+			http.Error(w, "Internal server error", http.StatusInternalServerError)
+			return
+		}
 		f.applyPostRegistration()
 		f.linkConfigurations()
 		f.maybeRecompile()
@@ -639,8 +644,9 @@ func upsertAgent(database *sql.DB, driver, agentId, nodeName, lcmVersion, regist
 // a new identity (newAgentID) after an authenticated registration. MSSQL refuses
 // to modify the agents.agent_id PK referenced by the child tables, hence the
 // insertion of a new row followed by the re-attribution of the children
-// (agent_tags, agent_configurations, agent_ips, node_properties) and the
-// deletion of the old row, all within a transaction.
+// (every table that refers to an agent, except reports) and the deletion of the
+// old row, all within a transaction. The ring and the maintenance chosen by an
+// administrator follow the node.
 //
 // Two use cases:
 //   - TEMP-* â†’ real ID migration (pre-enrollment that registers).
@@ -682,9 +688,20 @@ func replaceAgentIdentity(database *sql.DB, driver, oldAgentID, newAgentID, node
 		`UPDATE agent_configurations SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE agent_ips SET agent_id = ? WHERE agent_id = ?`,
 		`UPDATE node_properties SET node_id = ? WHERE node_id = ?`,
+		`UPDATE error_occurrences SET node_id = ? WHERE node_id = ?`,
+		`UPDATE ring_deployment_members SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE agent_group_assignments SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE drift_events SET agent_id = ? WHERE agent_id = ?`,
+		`UPDATE drift_state SET agent_id = ? WHERE agent_id = ?`,
 	} {
 		if _, err := tx.Exec(q, newAgentID, oldAgentID); err != nil {
 			return fmt.Errorf("reattach children from %s to %s: %w", oldAgentID, newAgentID, err)
+		}
+	}
+
+	for _, col := range []string{"maintenance", "maintenance_reason", "maintenance_since", "effective_group_id", "quarantined"} {
+		if _, err := tx.Exec(`UPDATE agents SET `+col+` = (SELECT o.`+col+` FROM agents o WHERE o.agent_id = ?) WHERE agent_id = ?`, oldAgentID, newAgentID); err != nil {
+			return fmt.Errorf("carry %s from %s to %s: %w", col, oldAgentID, newAgentID, err)
 		}
 	}
 

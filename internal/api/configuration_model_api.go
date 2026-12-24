@@ -170,7 +170,9 @@ func createConfigurationModel(database *sql.DB, name, uploadedBy string, mofByte
 	if err := store.CreateConfigurationModel(database, cm); err != nil {
 		// Restore the previous configuration's name (versioned -> non-versioned).
 		if previousID != nil {
-			_, _ = database.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", name, *previousID)
+			if _, restoreErr := database.Exec("UPDATE configuration_model SET name = ? WHERE id = ?", name, *previousID); restoreErr != nil {
+				logs.Errorf("[CONFIG] Error restoring the name of configuration %s: %v", name, restoreErr)
+			}
 		}
 		return err
 	}
