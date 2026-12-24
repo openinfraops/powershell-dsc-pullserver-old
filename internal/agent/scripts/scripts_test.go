@@ -110,9 +110,12 @@ func sharedBlocks(t *testing.T, file string, text string) map[string]string {
 // and run on its own), so the functions they share are copied between markers.
 func TestSharedBlocksAreIdentical(t *testing.T) {
 	need := map[string][]string{
-		"apply.ps1":      {"resource-list", "status-entry"},
-		"report.ps1":     {"resource-list", "status-entry"},
-		"test-state.ps1": {"resource-list"},
+		"apply.ps1":                 {"ascii-json", "resource-list", "status-entry"},
+		"report.ps1":                {"ascii-json", "resource-list", "status-entry"},
+		"test-state.ps1":            {"ascii-json", "resource-list"},
+		"get-lcm-settings.ps1":      {"ascii-json"},
+		"lcm.ps1":                   {"ascii-json"},
+		"new-agent-certificate.ps1": {"ascii-json"},
 	}
 	first := map[string]string{}
 	owner := map[string]string{}
@@ -132,6 +135,33 @@ func TestSharedBlocksAreIdentical(t *testing.T) {
 				t.Errorf("shared block %q differs between %s and %s", name, owner[name], s.Filename)
 			}
 			first[name], owner[name] = body, s.Filename
+		}
+	}
+}
+
+// TestEveryJSONIsMadeASCII: a script prints either a constant or a JSON text that
+// went through ConvertTo-AsciiJson.
+func TestEveryJSONIsMadeASCII(t *testing.T) {
+	for _, s := range All() {
+		data, err := content.ReadFile(s.Filename)
+		if err != nil {
+			t.Fatal(err)
+		}
+		printed := 0
+		for i, line := range strings.Split(string(normalize(data)), "\n") {
+			if strings.ContainsFunc(line, func(r rune) bool { return r > 0x7F }) {
+				t.Errorf("%s:%d: not ASCII", s.Filename, i+1)
+			}
+			if !strings.Contains(line, "Write-Output") {
+				continue
+			}
+			printed++
+			if !strings.Contains(line, "Write-Output (ConvertTo-AsciiJson (") && !strings.Contains(line, "Write-Output '{\"Status\":\"OK\"}'") {
+				t.Errorf("%s:%d: output that is not made ASCII: %s", s.Filename, i+1, strings.TrimSpace(line))
+			}
+		}
+		if printed == 0 {
+			t.Errorf("%s prints nothing with Write-Output", s.Filename)
 		}
 	}
 }

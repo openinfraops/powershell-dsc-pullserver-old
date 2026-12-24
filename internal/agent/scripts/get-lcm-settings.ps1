@@ -9,6 +9,15 @@
 param()
 $ErrorActionPreference = 'Stop'
 
+# >>> shared: ascii-json
+function ConvertTo-AsciiJson([string]$json) {
+    # Windows PowerShell writes a redirected stdout in the console code page, not in
+    # UTF-8. Pure ASCII is the same in both. It also covers the JSON string that is
+    # inside StatusData.
+    return [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+# <<< shared: ascii-json
+
 try {
     # Stream 3 (warnings) would reach stdout and break the JSON.
     $lcm = Get-DscLocalConfigurationManager -ErrorAction Stop 3>$null
@@ -64,5 +73,5 @@ $out = [ordered]@{
     ReportManagers             = $reports
     NotRestorable              = [string[]]@($script:lost)
 }
-Write-Output (ConvertTo-Json -Compress -Depth 5 -InputObject $out)
+Write-Output (ConvertTo-AsciiJson (ConvertTo-Json -Compress -Depth 5 -InputObject $out))
 exit 0

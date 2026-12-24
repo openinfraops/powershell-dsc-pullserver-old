@@ -3,7 +3,10 @@ package agent_e2e
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -119,5 +122,32 @@ func TestFailedScriptReachesServer(t *testing.T) {
 	}
 	if st, _ := n.store.Load(); st.Configs["app"].Checksum != "" {
 		t.Fatalf("a failed apply was recorded as applied: %+v", st.Configs["app"])
+	}
+}
+
+// TestAccentedErrorReachesServer: the message of a French node is intact in the
+// Errors and in the StatusData entry that the server stores.
+func TestAccentedErrorReachesServer(t *testing.T) {
+	n, _ := newScriptNode(t, []byte("// mof app"))
+	n.bench.Env["DSC_STUB_START"] = "throw"
+	n.bench.Env["DSC_STUB_RUN"] = "failure"
+	n.bench.Env["DSC_STUB_TEST"] = "drift"
+	n.bench.Env["DSC_STUB_ERROR"] = "accent"
+	_ = n.eng.Run(context.Background())
+	var rawErrors, rawData string
+	if err := n.srv.db.QueryRow(`SELECT errors, status_data FROM reports WHERE agent_id = ? ORDER BY id DESC`, e2eAgentID).Scan(&rawErrors, &rawData); err != nil {
+		t.Fatalf("read report: %v", err)
+	}
+	const want = `accès refusé "C:\temp" €`
+	var errs, data []string
+	var entry struct{ Error string }
+	if err := errors.Join(json.Unmarshal([]byte(rawErrors), &errs), json.Unmarshal([]byte(rawData), &data)); err != nil || len(data) != 1 {
+		t.Fatalf("stored report: %v, %d entries", err, len(data))
+	}
+	if err := json.Unmarshal([]byte(data[0]), &entry); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Contains(errs, want) || entry.Error != want {
+		t.Fatalf("errors = %q, entry error = %q, want %q", errs, entry.Error, want)
 	}
 }

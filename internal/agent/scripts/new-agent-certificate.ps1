@@ -9,6 +9,15 @@
 param()
 $ErrorActionPreference = 'Stop'
 
+# >>> shared: ascii-json
+function ConvertTo-AsciiJson([string]$json) {
+    # Windows PowerShell writes a redirected stdout in the console code page, not in
+    # UTF-8. Pure ASCII is the same in both. It also covers the JSON string that is
+    # inside StatusData.
+    return [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+# <<< shared: ascii-json
+
 $cert = New-SelfSignedCertificate `
     -Type DocumentEncryptionCertLegacyCsp `
     -KeyExportPolicy NonExportable `
@@ -18,7 +27,8 @@ $cert = New-SelfSignedCertificate `
     -FriendlyName 'DSC Agent' `
     -TextExtension @("2.5.29.37={text}1.3.6.1.5.5.7.3.2")
 
-[pscustomobject]@{
+$out = [ordered]@{
     Thumbprint = $cert.Thumbprint
     NotAfter   = $cert.NotAfter.ToString('o')
-} | ConvertTo-Json -Compress
+}
+Write-Output (ConvertTo-AsciiJson (ConvertTo-Json -Compress -InputObject $out))

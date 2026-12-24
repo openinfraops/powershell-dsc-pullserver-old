@@ -9,6 +9,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# >>> shared: ascii-json
+function ConvertTo-AsciiJson([string]$json) {
+    # Windows PowerShell writes a redirected stdout in the console code page, not in
+    # UTF-8. Pure ASCII is the same in both. It also covers the JSON string that is
+    # inside StatusData.
+    return [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+# <<< shared: ascii-json
+
 function Get-LcmStatus {
     $mode = 'ApplyAndMonitor'
     try {
@@ -21,11 +30,12 @@ function Get-LcmStatus {
         # the diagnostic on stderr.
         [Console]::Error.WriteLine("lcm: Get-DscLocalConfigurationManager failed: $($_.Exception.Message)")
     }
-    [pscustomobject]@{
+    $out = [ordered]@{
         ConfigurationMode = $mode
         RefreshMode       = 'Pull'
         Status            = 'OK'
-    } | ConvertTo-Json -Compress
+    }
+    Write-Output (ConvertTo-AsciiJson (ConvertTo-Json -Compress -InputObject $out))
 }
 
 switch ($Action) {

@@ -123,3 +123,12 @@ Test-Case 'test-state: error' {
     $r = Invoke-AgentScript 'test-state' @('-Json') @{ DSC_STUB_TEST = 'throw' }
     Assert ($r.ExitCode -eq 1 -and $r.Stdout -eq '') "exit $($r.ExitCode), stdout $($r.Stdout)"
 }
+
+Test-Case 'apply: accented error is pure ASCII on stdout' {
+    $r = Invoke-Apply @{ DSC_STUB_START = 'throw'; DSC_STUB_RUN = 'failure'; DSC_STUB_TEST = 'drift'; DSC_STUB_ERROR = 'accent' }
+    foreach ($b in $r.Bytes) { Assert ($b -le 0x7F) "byte $b on stdout" }
+    $j = Get-ApplyJson $r 'Failure' 1
+    $want = 'acc' + [char]0xE8 + 's refus' + [char]0xE9 + ' "C:\temp" ' + [char]0x20AC
+    Assert ($j.Errors -contains $want) "Errors: $($j.Errors -join ' / ')"
+    Assert ((Get-Entry $j).Error -eq $want) "entry error: $((Get-Entry $j).Error)"
+}

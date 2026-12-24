@@ -8,6 +8,15 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+# >>> shared: ascii-json
+function ConvertTo-AsciiJson([string]$json) {
+    # Windows PowerShell writes a redirected stdout in the console code page, not in
+    # UTF-8. Pure ASCII is the same in both. It also covers the JSON string that is
+    # inside StatusData.
+    return [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+# <<< shared: ascii-json
+
 # >>> shared: resource-list
 function ConvertTo-ResourceList($items, [bool]$inState) {
     # Callers wrap the call in @() so that zero or one resource is still a JSON
@@ -42,5 +51,5 @@ $out = [ordered]@{
     ResourcesInDesiredState    = @(ConvertTo-ResourceList $test.ResourcesInDesiredState $true)
     ResourcesNotInDesiredState = @(ConvertTo-ResourceList $test.ResourcesNotInDesiredState $false)
 }
-Write-Output (ConvertTo-Json -Compress -Depth 5 -InputObject $out)
+Write-Output (ConvertTo-AsciiJson (ConvertTo-Json -Compress -Depth 5 -InputObject $out))
 exit 0
