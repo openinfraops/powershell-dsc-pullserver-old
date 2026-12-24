@@ -286,7 +286,7 @@ func TestNoReapplyWhileRebootPending(t *testing.T) {
 	}
 	n.want("same checksum", 1, 1, true)
 	n.wantReport("same checksum", "Success", true)
-	if !n.e.storedMofMatches("web", sha256Hex(n.mof)) {
+	if !n.e.store().Matches("web", sha256Hex(n.mof)) {
 		t.Fatal("the altered copy was not replaced")
 	}
 	n.asks(false)

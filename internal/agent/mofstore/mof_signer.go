@@ -1,4 +1,4 @@
-package engine
+package mofstore
 
 import (
 	"crypto"
@@ -42,12 +42,12 @@ type rsaMofSigner struct {
 
 func (s *rsaMofSigner) Sign(checksum string) (string, error) {
 	if s.signer == nil {
-		return "", fmt.Errorf("engine: mof signer has no private key")
+		return "", fmt.Errorf("mofstore: mof signer has no private key")
 	}
 	hash := sha256.Sum256([]byte(checksum))
 	sig, err := s.signer.Sign(rand.Reader, hash[:], crypto.SHA256)
 	if err != nil {
-		return "", fmt.Errorf("engine: sign mof checksum: %w", err)
+		return "", fmt.Errorf("mofstore: sign mof checksum: %w", err)
 	}
 	return base64.StdEncoding.EncodeToString(sig), nil
 }

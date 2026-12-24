@@ -11,6 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
@@ -405,7 +406,7 @@ func TestRunConsistencyAutoCorrectApplies(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	mofPath, _ := e.Work.MOFPath("web", "abcdef")
-	if _, err := writeMOFFile(mofPath, []byte("// mof")); err != nil {
+	if _, err := mofstore.WriteFile(mofPath, []byte("// mof")); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
 	script.testResult = TestResult{InDesiredState: false}

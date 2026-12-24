@@ -52,7 +52,7 @@ func TestStoredMofIntegritySignatureMismatchFlags(t *testing.T) {
 	}
 	// The MOF bytes are intact, but the state records a bad signature.
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: "bogus"}
-	if names := e.storedIntegrityFailures(&stState.st); len(names) != 1 || names[0] != "web" {
+	if names := e.store().Verify(stState.st); len(names) != 1 || names[0].Name != "web" {
 		t.Fatalf("storedIntegrityFailures = %v, want [web]", names)
 	}
 }
@@ -69,7 +69,7 @@ func TestStoredMofIntegritySignatureValidPasses(t *testing.T) {
 		t.Fatalf("write mof: %v", err)
 	}
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: "sig-" + checksum}
-	if names := e.storedIntegrityFailures(&stState.st); len(names) != 0 {
+	if names := e.store().Verify(stState.st); len(names) != 0 {
 		t.Fatalf("storedIntegrityFailures = %v, want none", names)
 	}
 }
@@ -86,7 +86,7 @@ func TestStoredMofIntegrityNoSignerSkipsSignature(t *testing.T) {
 		t.Fatalf("write mof: %v", err)
 	}
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: "bogus"}
-	if names := e.storedIntegrityFailures(&stState.st); len(names) != 0 {
+	if names := e.store().Verify(stState.st); len(names) != 0 {
 		t.Fatalf("storedIntegrityFailures = %v, want none (no signer)", names)
 	}
 }

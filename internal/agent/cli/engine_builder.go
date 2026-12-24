@@ -19,6 +19,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
@@ -172,7 +173,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 // buildMofSigner adapts the certificate store to the engine's MofSigner using
 // the agent certificate key. It returns nil when the certificate/key cannot be
 // loaded, so the engine degrades to the hash-only integrity check.
-func buildMofSigner(certs *certstore.Store) engine.MofSigner {
+func buildMofSigner(certs *certstore.Store) mofstore.MofSigner {
 	if certs == nil {
 		return nil
 	}
@@ -192,7 +193,7 @@ func buildMofSigner(certs *certstore.Store) engine.MofSigner {
 	if err != nil {
 		return nil
 	}
-	return engine.NewMofSigner(key, xc)
+	return mofstore.NewMofSigner(key, xc)
 }
 
 // psModuleRoot is the PowerShell module path the LCM reads modules from. The

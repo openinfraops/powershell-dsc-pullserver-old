@@ -5,11 +5,9 @@ package engine
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
+	"net/url"
 	"sort"
 	"time"
 
@@ -17,6 +15,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
@@ -134,7 +133,7 @@ type Engine struct {
 	// signature (the integrity check degrades to the hash-only check). The
 	// production value is built from the agent's certificate key; the Windows
 	// non-exportable key is spike-gated (review S1).
-	Signer MofSigner
+	Signer mofstore.MofSigner
 
 	// Reboot restarts the machine and gives its boot time (F11). When nil no reboot
 	// is performed or detected.
@@ -522,7 +521,7 @@ func (e *Engine) correctDrift(ctx context.Context, st *state.State, at *applyAtt
 		if checksum == "" {
 			continue
 		}
-		if !e.storedMofMatches(name, checksum) {
+		if !e.store().Matches(name, checksum) {
 			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{"config_name": name})
 			at.integrity = append(at.integrity, name)
 			at.errors = append(at.errors, "configuration "+name+": the stored MOF is missing or altered, the drift is not corrected")
@@ -557,26 +556,6 @@ func (at *applyAttempts) note(a *attempt, err error) {
 	}
 }
 
-// storedMofMatches recomputes the SHA-256 of the stored MOF and compares it to
-// the recorded checksum. A missing file never matches, so the caller never applies
-// from a tampered copy (R3). A checksum that is not a SHA-256 (a test fixture)
-// cannot be compared; the file must still be there.
-func (e *Engine) storedMofMatches(name, checksum string) bool {
-	path, err := e.Work.MOFPath(name, checksum)
-	if err != nil {
-		return false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	if !isSHA256Hex(checksum) {
-		return true
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]) == checksum
-}
-
 // applyRequested first repairs any stored MOF that failed its integrity check
 // (R6: the server's checksum is authoritative, so the MOF is downloaded and
 // applied again, never taken from the altered copy), then applies the
@@ -584,7 +563,8 @@ func (e *Engine) storedMofMatches(name, checksum string) bool {
 func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) applyAttempts {
 	var at applyAttempts
 	repaired := map[string]bool{}
-	for _, name := range e.storedIntegrityFailures(st) {
+	for _, failure := range e.store().Verify(*st) {
+		name := failure.Name
 		repaired[name] = true
 		at.integrity = append(at.integrity, name)
 		a, err := e.applyOne(ctx, st, name)
@@ -643,7 +623,7 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 	// write/module failure records which job tried and failed.
 	jobID := e.newJobID()
 	// The checksum was verified by the adapter (fail closed); store the MOF.
-	if _, err := e.writeMof(configName, checksum, mof); err != nil {
+	if err := e.store().Save(configName, checksum, mof); err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return nil, err
 	}
@@ -703,9 +683,9 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 	// this version is recorded as applied.
 	previous := st.Configs[configName].Checksum
 	if previous != "" && previous != checksum {
-		e.markMofMetaSuperseded(configName, previous)
+		_ = e.store().MarkStatus(configName, previous, mofstore.MetaStatusSuperseded)
 	}
-	e.markMofMetaApplied(configName, checksum, jobID)
+	e.store().MarkApplied(configName, checksum, jobID)
 
 	// F8: only a successful apply advances the per-config checksum, clears the
 	// recorded failure and stamps the time (R1). A signature over the applied
@@ -734,8 +714,7 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 		return fmt.Errorf("record applied checksum: %w", err)
 	}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
-	e.pruneConfigVersions(configName, checksum)
-	return nil
+	return e.store().Retain(*st)
 }
 
 // runApply hands the run directory to the apply script. Anything but the exact
@@ -762,7 +741,7 @@ func (e *Engine) recordApplyFailure(st *state.State, configName, checksum, jobID
 		c.LastFailedChecksum = checksum
 		c.LastError = logx.Escape(cause.Error())
 	})
-	e.markMofMetaFailed(configName, checksum, jobID, cause)
+	e.store().MarkFailed(configName, checksum, jobID, cause)
 }
 
 // applyStored copies the stored MOF for name/checksum into a fresh per-run
@@ -1044,36 +1023,24 @@ func (e *Engine) saveState(st *state.State) error {
 	})
 }
 
-// writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
-// path to the stored file. The write is atomic (temp file then rename) so a
-// partial or failed write never leaves a corrupt MOF in the configuration
-// directory (brief §7.4). It also records the per-version meta.json (R5): the
-// audit entry is best-effort (a record failure never fails the apply), but on a
-// healthy filesystem it is written alongside the MOF.
-func (e *Engine) writeMof(configName, checksum string, mof []byte) (string, error) {
-	dir, err := e.Work.VersionDir(configName, checksum)
+// store returns the MOF store with the current settings of the engine: the policy can
+// be reloaded between two runs.
+func (e *Engine) store() *mofstore.Store {
+	s := mofstore.New(e.Work, e.Signer, e.Now)
+	s.Guard, s.Log = e.Guard, e.Log
+	s.Keep, s.ServerHost = e.Config.MofRetention, e.serverHost()
+	return s
+}
+
+// serverHost returns the host of the configured server URL (no scheme, no
+// path), used to record where a MOF was pulled from. An unparsable or empty URL
+// yields "" so the meta stays truthful rather than carrying partial text.
+func (e *Engine) serverHost() string {
+	u, err := url.Parse(e.Config.ServerURL)
 	if err != nil {
-		return "", err
+		return ""
 	}
-	if err := e.Guard.Ensure(dir); err != nil {
-		return "", err
-	}
-	path, err := e.Work.MOFPath(configName, checksum)
-	if err != nil {
-		return "", err
-	}
-	stored, err := writeMOFFile(path, mof)
-	if err != nil {
-		return "", err
-	}
-	if err := e.writeMofMeta(configName, checksum, mof); err != nil {
-		e.warn("meta", "could not write meta.json", map[string]any{
-			"config_name": configName,
-			"checksum":    checksum,
-			"error":       err.Error(),
-		})
-	}
-	return stored, nil
+	return u.Host
 }
 
 // copyMofToRunDir copies the stored MOF into the per-run directory as
@@ -1089,12 +1056,12 @@ func (e *Engine) copyMofToRunDir(configName, checksum, runDir string) (string, e
 	if err != nil {
 		return "", err
 	}
-	return copyFile(src, dst)
+	return mofstore.CopyFile(src, dst)
 }
 
 // removeRunDir best-effort removes a per-run directory after the run (brief 7.4).
 func (e *Engine) removeRunDir(dir string) {
-	_ = removeAll(dir)
+	_ = mofstore.RemoveAll(dir)
 }
 
 // installModules downloads and installs every module the MOF requires. When a

@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -28,7 +29,7 @@ func TestCheckStoredMofIntegrityOKWhenMatches(t *testing.T) {
 		t.Fatalf("write mof: %v", err)
 	}
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum}
-	if !e.checkStoredMofIntegrity(&stState.st) {
+	if !e.store().Intact(stState.st) {
 		t.Fatalf("integrity check must pass for a matching stored MOF")
 	}
 }
@@ -49,7 +50,7 @@ func TestCheckStoredMofIntegrityFailsOnTamper(t *testing.T) {
 		t.Fatalf("write mof: %v", err)
 	}
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum}
-	if e.checkStoredMofIntegrity(&stState.st) {
+	if e.store().Intact(stState.st) {
 		t.Fatalf("integrity check must fail when the stored MOF does not match")
 	}
 }
@@ -59,7 +60,7 @@ func TestCheckStoredMofIntegritySkipsNonHashChecksum(t *testing.T) {
 	e, _, stState := newTestEngine(t, pull)
 	// A non-hash checksum (test fixture) is not an integrity concern.
 	stState.st.Configs["web"] = state.ConfigState{Checksum: "abcdef"}
-	if !e.checkStoredMofIntegrity(&stState.st) {
+	if !e.store().Intact(stState.st) {
 		t.Fatalf("integrity check must be a no-op for a non-hash checksum")
 	}
 }
@@ -121,11 +122,11 @@ func TestIntegrityMismatchReDownloadsAndRestores(t *testing.T) {
 		t.Fatalf("stored MOF not restored: %q", got)
 	}
 	// The meta.json recorded the re-applied version.
-	meta, err := readMofMeta(e, "web", checksum)
+	meta, err := e.store().ReadMeta("web", checksum)
 	if err != nil {
 		t.Fatalf("read meta: %v", err)
 	}
-	if meta.Status != MetaStatusApplied {
+	if meta.Status != mofstore.MetaStatusApplied {
 		t.Fatalf("meta status = %q, want applied", meta.Status)
 	}
 }

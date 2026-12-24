@@ -14,6 +14,7 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
@@ -198,7 +199,7 @@ func (e *Engine) afterReboot(ctx context.Context, st *state.State) (handled bool
 	if e.Config.Policy.ActionAfterReboot != config.ActionContinue {
 		return false, e.clearReboot(st)
 	}
-	if !slices.Contains(st.ConfigNames, rb.ConfigName) || !e.storedMofMatches(rb.ConfigName, rb.Checksum) {
+	if !slices.Contains(st.ConfigNames, rb.ConfigName) || !e.store().Matches(rb.ConfigName, rb.Checksum) {
 		// The next refresh downloads what is needed.
 		e.warn("reboot", "the stored MOF cannot be applied again, waiting for the next refresh", map[string]any{"config_name": rb.ConfigName})
 		return false, e.clearReboot(st)
@@ -312,7 +313,7 @@ func (e *Engine) storeReport(path string, rep report.WireReport) error {
 	if err := e.Guard.Ensure(filepath.Dir(path)); err != nil {
 		return err
 	}
-	_, err = writeMOFFile(path, data)
+	_, err = mofstore.WriteFile(path, data)
 	return err
 }
 
