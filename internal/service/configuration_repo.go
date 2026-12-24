@@ -53,6 +53,18 @@ type ConfigurationRepoConfig struct {
 	// date" case, no compilation is needed.
 	// Takes precedence over NodeContexts when set.
 	ResolveNodeContexts func() ([]NodeCompilationContext, error)
+	// ImportedCommit records which commit was fully imported. When nil, a commit
+	// counts as done as soon as it has been fetched.
+	ImportedCommit ImportedCommitStore
+}
+
+// ImportedCommitStore persists the last commit whose configurations were all
+// compiled and imported. An empty commit means that an import is owed.
+type ImportedCommitStore interface {
+	// Get returns the recorded commit; known is false when nothing was ever
+	// recorded (a database that predates the marker).
+	Get() (commit string, known bool, err error)
+	Set(commit string) error
 }
 
 type NodeCompilationContext struct {
@@ -87,7 +99,7 @@ func RunConfigurationRepoSyncForNodeContext(config ConfigurationRepoConfig, name
 	configurationRepoSyncMu.Lock()
 	defer configurationRepoSyncMu.Unlock()
 	logs.Infof("[CONFIGURATION REPO] Sync and compile started")
-	compiled, err := SyncAndCompileConfigurationsForNodeContext(config, names, nodeName, tags, certDER)
+	compiled, commit, err := syncAndCompile(config, names, nodeName, tags, certDER)
 	if err != nil {
 		logs.Errorf("[CONFIGURATION REPO] Sync or compilation failed: %v", err)
 		return 0, err
@@ -100,6 +112,13 @@ func RunConfigurationRepoSyncForNodeContext(config ConfigurationRepoConfig, name
 	if err != nil {
 		logs.Errorf("[CONFIGURATION REPO] Database import failed: %v", err)
 		return 0, err
+	}
+	// Only a complete import settles the commit: after a single-node compile the
+	// other nodes still need it.
+	if commit != "" && config.ImportedCommit != nil {
+		if err := config.ImportedCommit.Set(commit); err != nil {
+			return changed, fmt.Errorf("record the imported commit: %w", err)
+		}
 	}
 	logs.Infof("[CONFIGURATION REPO] Sync completed; changed configurations=%d", changed)
 	return changed, nil
@@ -395,27 +414,96 @@ func collectCompiledMOFs(outputDir string) ([]CompiledConfiguration, error) {
 // SyncAndCompileConfigurationsForNodeContext syncs a managed checkout and returns
 // the generated MOFs for the given node context.
 func SyncAndCompileConfigurationsForNodeContext(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string) ([]CompiledConfiguration, error) {
+	compiled, _, err := syncAndCompile(config, names, nodeName, tags, certDER)
+	return compiled, err
+}
+
+// syncAndCompile does the work of SyncAndCompileConfigurationsForNodeContext. It
+// also returns the commit to record once the import succeeds; that commit is empty
+// when nothing was compiled or when only some of the configurations were.
+func syncAndCompile(config ConfigurationRepoConfig, names []string, nodeName string, tags map[string][]string, certDER string) ([]CompiledConfiguration, string, error) {
 	if err := validateConfigurationRepoConfig(&config); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	repoDir, err := resolveRepoDir(config)
 	if err != nil {
-		return nil, err
+		return nil, "", err
+	}
+	if err := initImportedCommit(config.ImportedCommit, repoDir); err != nil {
+		return nil, "", err
 	}
 	logs.Infof("[CONFIGURATION REPO] Git sync started; branch=%q directory=%q", config.Branch, repoDir)
 	gitContext, cancelGit := context.WithTimeout(context.Background(), configurationGitSyncTimeout)
 	defer cancelGit()
 	gitChanged, err := syncGitRepositoryContext(gitContext, repoDir, config.URL, config.Branch, config.RepositoryUsername, config.RepositoryPassword)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	logs.Infof("[CONFIGURATION REPO] Git sync completed")
-	if !gitChanged && nodeName == "" && len(tags) == 0 {
-		logs.Infof("[CONFIGURATION REPO] Git repository is up to date; skipping compilation")
-		return []CompiledConfiguration{}, nil
+	commit := ""
+	if nodeName == "" && len(tags) == 0 {
+		due := gitChanged
+		if config.ImportedCommit != nil {
+			head, headErr := checkoutCommit(repoDir)
+			if headErr != nil {
+				return nil, "", headErr
+			}
+			imported, _, getErr := config.ImportedCommit.Get()
+			if getErr != nil {
+				return nil, "", fmt.Errorf("read the imported commit: %w", getErr)
+			}
+			due = imported != head
+			if len(names) == 0 {
+				commit = head
+			}
+		}
+		if !due {
+			logs.Infof("[CONFIGURATION REPO] Git repository is up to date; skipping compilation")
+			return []CompiledConfiguration{}, "", nil
+		}
 	}
 	logs.Infof("[CONFIGURATION REPO] PowerShell compilation starting")
-	return compileNodeContext(config, names, nodeName, tags, certDER, repoDir)
+	compiled, err := compileNodeContext(config, names, nodeName, tags, certDER, repoDir)
+	return compiled, commit, err
+}
+
+// initImportedCommit gives the marker its first value, before anything is
+// fetched. An existing checkout is taken as imported, so that upgrading a server
+// does not republish the whole fleet; without a checkout an import is owed.
+func initImportedCommit(marker ImportedCommitStore, repoDir string) error {
+	if marker == nil {
+		return nil
+	}
+	_, known, err := marker.Get()
+	if err != nil {
+		return fmt.Errorf("read the imported commit: %w", err)
+	}
+	if known {
+		return nil
+	}
+	head := ""
+	if _, statErr := os.Stat(filepath.Join(repoDir, ".git")); statErr == nil {
+		if head, err = checkoutCommit(repoDir); err != nil {
+			return err
+		}
+	}
+	if err := marker.Set(head); err != nil {
+		return fmt.Errorf("record the imported commit: %w", err)
+	}
+	return nil
+}
+
+// checkoutCommit returns the commit checked out in repoDir.
+func checkoutCommit(repoDir string) (string, error) {
+	repository, err := git.PlainOpen(repoDir)
+	if err != nil {
+		return "", fmt.Errorf("open git checkout: %w", err)
+	}
+	head, err := repository.Head()
+	if err != nil {
+		return "", fmt.Errorf("resolve local HEAD: %w", err)
+	}
+	return head.Hash().String(), nil
 }
 
 func writeNodeCompilationContext(nodes []NodeCompilationContext, names []string) (string, error) {
