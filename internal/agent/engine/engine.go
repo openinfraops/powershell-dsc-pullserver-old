@@ -93,6 +93,8 @@ type RunStatus struct {
 // ModuleInstaller installs module zips (satisfied by *modules.Installer).
 type ModuleInstaller interface {
 	Install(name, version string, zipBytes []byte, expectedChecksum string) (modules.Installed, error)
+	// Present reports whether this version is already on the node.
+	Present(name, version string) bool
 }
 
 // StateStore persists agent state (satisfied by *state.Store).

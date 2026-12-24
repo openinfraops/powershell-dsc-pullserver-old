@@ -202,16 +202,15 @@ func (e *Engine) serverHost() string {
 	return u.Host
 }
 
-// installModules downloads and installs every module the MOF requires. When a
-// module cannot be installed the error is returned so the caller keeps the
-// previous applied configuration and reports (brief §7.4). A MOF with no module
-// pragma is a no-op.
+// installModules downloads and installs the modules that the MOF needs and that the node
+// does not have. With allow_module_overwrite a module already there is replaced. The
+// adapter checked the bytes against the checksum of the server (fail closed).
 func (e *Engine) installModules(ctx context.Context, configName string, mof []byte) error {
-	mods := parseModules(mof)
-	for _, m := range mods {
+	for _, m := range requiredModules(mof) {
+		if !e.Config.Policy.AllowModuleOverwrite && e.Modules.Present(m.Name, m.Version) {
+			continue
+		}
 		e.info("modules", "install", map[string]any{"module": m.Name, "version": m.Version, "config": configName})
-		// The checksum is unknown before download (the server serves the latest
-		// for the name/version); it is verified on the returned bytes.
 		data, _, err := e.Pull.ModuleContent(ctx, m.Name, m.Version, "")
 		if err != nil {
 			return moduleError(m, err)

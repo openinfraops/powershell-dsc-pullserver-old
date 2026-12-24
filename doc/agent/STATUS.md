@@ -65,21 +65,16 @@ One row per task of the correction specification.
    `ConfigurationName`; the server then answers for the first bound name. Sending the
    checksum with an empty name would fix (a) without a server change, but not (b).
    Not changed: the specification does not cover it.
-2. **Required modules are never recognised in a real MOF.** `parseModules`
-   (`engine/mof.go`) looks for `#pragma ModuleName` / `#pragma ModuleVersion` lines. A MOF
-   compiled by PowerShell has `ModuleName = "cChoco";` and `ModuleVersion = "2.6.0.0";`
-   inside each `instance of` block (see the fixtures of
-   `internal/api/configuration_model_modules_test.go`), and no such `#pragma`. On a real
-   node the agent therefore installs nothing and says nothing; the apply then fails when
-   the module is not already there. The tests only use the `#pragma` form.
-3. **A module that is already installed blocks every later version of the configuration.**
-   `modules.Install` refuses an existing directory unless `allow_module_overwrite` is
-   true (the default is false), and the engine installs every module of the MOF at every
-   apply instead of the missing ones. Observed with the real server handlers: version 1
-   of a configuration with module `M 1.0.0` is applied, version 2 with the same module
-   ends with `module M 1.0.0 could not be installed: ... already exists`. The version is
-   not part of the installation path either (`<root>\<name>`, not
-   `<root>\<name>\<version>`). Today finding 2 hides this one.
+2. *Corrected.* **Required modules were never recognised in a real MOF**, because
+   `parseModules` looked for `#pragma` lines that the compiler does not write. The server
+   and the agent now share `internal/moflib`. It also reads UTF-16, and a version written
+   before the name or after an array property.
+3. *Corrected.* **A module already installed blocked every later version of the
+   configuration.** Only the missing modules are downloaded; `allow_module_overwrite` now
+   means "download and replace, even when present". Each version has its directory,
+   `<root>\<name>\<version>`. Found on the way: the server keeps the files at the root of
+   the zip, and the installer took `DSCResources` for the module. An installation that
+   fails leaves nothing behind. On a real node: V-050.
 4. **A renewed certificate looks like tampering.** `certstore` makes a new private key when
    it renews the certificate (30 days before the end of its year), so every recorded
    signature stops verifying: one `signature_invalid` marker, one event 1700, and one new
@@ -129,7 +124,7 @@ One row per task of the correction specification.
 | Task | Status | What was done | Tests added | What remains |
 |---|---|---|---|---|
 | T9 — apply directory + `run\<jobId>` (F5) | done | `apply.ps1` now takes a per-run **directory** (`-RunDir`) and runs `Start-DscConfiguration -Path <dir>`, not a file path (the cmdlet expects a directory and it was the F5 blocker). The engine copies the verified MOF into `run\<jobId>\<target>.mof`, applies from that copy (no gap between check and use), and removes the run directory after the run. The layout gained `RunMOFWithinDir`. | `engine`: `TestRunAppliesAndReports` asserts the apply script is handed a directory holding exactly one `.mof`. | The exact MOF file name (`<computername>.mof` vs `localhost.mof`) is VERIFY V-030. |
-| T10 — module parse/download/install (F9) | done | `engine.parseModules` parses `#pragma ModuleName/ModuleVersion` from the MOF header; `installModules` downloads each required module (`ModuleContent`) and installs it (`modules`) before apply. A module failure keeps the previous applied configuration and reports; it never applies. The builder wires the installer to the PowerShell module path (`C:\Program Files\WindowsPowerShell\Modules`), not a private cache. | `engine`: `TestRunInstallsModules` (a MOF requiring a module downloads+installs it). `mof` module parsing covered via the same test. | The exact module path on Server 2016–2025 and that the LCM finds modules installed there are VERIFY (T10). |
+| T10 — module parse/download/install (F9) | done | Replaced: see points 2 and 3 of "Found during the corrections". | `moflib`: `TestModuleRefs`, `TestStandardLibraryOnly`; `modules`: `TestZipLayouts`, `TestTwoVersionsSideBySide`, `TestFailedInstallLeavesNothing`, `TestPresentReadsTheOlderLayout`; `engine`: `TestRunInstallsModules`; end to end: `TestE2EModuleDownloadVerified`. | V-035 and V-050 on a real node. `RequiredModules` is not followed: it gives no version. |
 | T11 — MOF integrity signature/retention | partial | The per-apply copy is re-read from disk and the run copy is verified before `Start-DscConfiguration`; a failed download/checksum never reaches `configs\`/`run\` (fail closed, F9). At every cycle the currently-applied stored MOF is re-hashed against the recorded checksum; a mismatch raises Event ID 1700 and marks the run `mof_integrity_failure`. Retention prunes `configs\<name>\` to the last `mof_retention` versions (current + previous, default 3), always keeping the applied one. | `engine`: `TestRunDownloadErrorDoesNotReachWorkDir`, `TestPruneConfigVersionsKeepsAppliedAndNewest`, `TestPruneConfigVersionsNeverRemovesApplied`, `TestCheckStoredMofIntegrityOKWhenMatches`, `TestCheckStoredMofIntegrityFailsOnTamper`, `TestIntegrityMismatchMarksRunFailed`. | The stored-MOF **signature** (certstore signer, brief §7.4) remains gated on the Windows-store signer (S1, V-036). |
 | T12 — `AppliedChecksum` (F8) | done | `applyOne` writes `AppliedChecksum` to state only after a successful apply; it is never advanced by a failed apply or a failed download. | `engine`: `TestRunAppliesAndReports` (checksum recorded), `TestRunApplyScriptErrorRecordsFailed`/`TestRunApplyFailureStatusNotReportedSuccess`/`TestRunDownloadErrorDoesNotReachWorkDir` (checksum not advanced on failure). | None. |
 | T13 — real report (F3/F4) | done | The engine builds the report from the real run status (`Get-DscConfigurationStatus` via `report.ps1`): JobId, per-resource `StatusData` (carrying the MOF `MetaData` the server reads to detect an applied config), errors, `RebootRequested`, timestamps. The `DscAgent` marker (and `DscAgentEvent: lcm-to-agent-switch` on the first report) is added to `AdditionalData`. A failed apply now fails the run and reports `Failure` — never hard-coded `Success` (F3). The `report` package is used by the engine. | `engine`: `TestRunApplyFailureStatusNotReportedSuccess`, `TestRunAppliesAndReports` (DscAgent marker), `TestRunNoActionSkipsApply` (InDesiredState). `test/agent-e2e`: report round-trips into `schema.DscReport` and the DscAgent marker is stored. | None. |

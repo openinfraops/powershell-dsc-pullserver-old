@@ -155,7 +155,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		work,
 		engine.NewPuller(client),
 		engine.NewScripter(runner),
-		modules.NewInstaller(psModuleRoot(), cfg.Policy.AllowModuleOverwrite),
+		moduleInstaller(cfg),
 		stStore,
 		logger,
 	)
@@ -211,6 +211,14 @@ func buildMofSigner(certs *certstore.Store) (mofstore.MofSigner, error) {
 // on Server 2016/2019/2022/2025 and that the LCM finds modules installed there.
 func psModuleRoot() string {
 	return `C:\Program Files\WindowsPowerShell\Modules`
+}
+
+// moduleInstaller also looks at the modules of Windows itself: a module that an
+// administrator put there does not need a download.
+func moduleInstaller(cfg config.Config) *modules.Installer {
+	in := modules.NewInstaller(psModuleRoot(), cfg.Policy.AllowModuleOverwrite)
+	in.SearchRoots = []string{`C:\Windows\System32\WindowsPowerShell\v1.0\Modules`}
+	return in
 }
 
 // lcmStater gives the engine the LCMState a resume waits for.

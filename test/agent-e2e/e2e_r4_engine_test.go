@@ -314,35 +314,51 @@ func TestE2EQuarantinedNodeKeepsState(t *testing.T) {
 	}
 }
 
-// TestE2EModuleDownloadVerified: a MOF requiring module M 1.0.0 causes the real
-// engine to download the module and install it via the real modules installer.
+// moduleInstance is a resource as the DSC compiler writes it.
+func moduleInstance(name, version string) string {
+	return "instance of R as $R1ref\n{\nResourceID = \"[R]x\";\n ModuleName = \"" + name + "\";\n ModuleVersion = \"" + version + "\";\n};\n"
+}
+
+// TestE2EModuleDownloadVerified: the engine downloads and installs the module that a MOF
+// needs. The next version of the configuration, with the same module and a new one,
+// installs only the new one; a new version of the module lives beside the first.
 func TestE2EModuleDownloadVerified(t *testing.T) {
 	srv := startServerWrapped(t)
-	moduleName, moduleVersion := "M", "1.0.0"
-	zip := makeTestZip(t, "M", "version.txt", "M 1.0.0")
-	checksum := strings.ToUpper(hex.EncodeToString(sha256Sum(zip)))
-	seedModule(t, srv.db, moduleName, moduleVersion, checksum, zip)
-
-	mof := []byte("#pragma ModuleName=" + moduleName + "\n#pragma ModuleVersion=" + moduleVersion + "\n// mof app\n")
-	seedConfig(t, srv.db, "app", mof)
+	for _, m := range [][2]string{{"M", "1.0.0"}, {"N", "2.0"}, {"M", "1.1.0"}} {
+		// The server keeps the files at the root of the zip.
+		zip := makeTestZip(t, m[0]+".psd1", "DSCResources/R/R.psm1")
+		seedModule(t, srv.db, m[0], m[1], strings.ToUpper(hex.EncodeToString(sha256Sum(zip))), zip)
+	}
+	steps := []struct{ mof, want string }{
+		{moduleInstance("M", "1.0.0"), "M/1.0.0"},
+		{moduleInstance("M", "1.0.0") + moduleInstance("N", "2.0"), "M/1.0.0 N/2.0"},
+		{moduleInstance("M", "1.1.0"), "M/1.0.0 M/1.1.0 N/2.0"},
+	}
+	seedConfig(t, srv.db, "app", []byte(steps[0].mof))
 	seedAgent(t, srv.db, e2eAgentID, e2eNodeName, "OK", "app")
 	disableQuarantine(t, srv.db)
-
-	eng, fs, stStore, _, modRoot := newE2EEngine(t, srv, true)
-	fs.metaEntries = []string{metaDataEntry("app", hashOf(mof))}
-
-	if err := eng.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if !fs.applied {
-		t.Fatalf("apply was not called")
-	}
-	if dirs := lenDir(modRoot); dirs <= 0 {
-		t.Fatalf("module must be installed under %s", modRoot)
-	}
-	st, _ := stStore.Load()
-	if st.Configs["app"].Checksum != hashOf(mof) {
-		t.Fatalf("state checksum = %q, want %q", st.Configs["app"].Checksum, hashOf(mof))
+	eng, fs, stStore, _, modRoot := newE2EEngine(t, srv, false)
+	for i, step := range steps {
+		if i > 0 {
+			mustExecDB(t, srv.db, `UPDATE configuration_model SET mof_file = ? WHERE name = 'app'`, []byte(step.mof))
+		}
+		fs.applied = false
+		fs.metaEntries = []string{metaDataEntry("app", hashOf([]byte(step.mof)))}
+		if err := eng.Run(context.Background()); err != nil {
+			t.Fatalf("step %d: %v", i, err)
+		}
+		if st, _ := stStore.Load(); !fs.applied || st.Configs["app"].Checksum != hashOf([]byte(step.mof)) {
+			t.Fatalf("step %d: not applied", i)
+		}
+		manifests, _ := filepath.Glob(filepath.Join(modRoot, "*", "*", "*.psd1"))
+		var got []string
+		for _, m := range manifests {
+			rel, _ := filepath.Rel(modRoot, filepath.Dir(m))
+			got = append(got, filepath.ToSlash(rel))
+		}
+		if strings.Join(got, " ") != step.want {
+			t.Fatalf("step %d: installed %q, want %s", i, got, step.want)
+		}
 	}
 }
 
@@ -388,16 +404,14 @@ func hashOf(b []byte) string { return hex.EncodeToString(sha256Sum(b)) }
 func sha256Sum(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
 
 // makeTestZip builds a real (valid) zip archive to exercise the module installer.
-func makeTestZip(t *testing.T, dir, name, content string) []byte {
+func makeTestZip(t *testing.T, names ...string) []byte {
 	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	w, err := zw.Create(dir + "/" + name)
-	if err != nil {
-		t.Fatalf("zip create: %v", err)
-	}
-	if _, err := w.Write([]byte(content)); err != nil {
-		t.Fatalf("zip write: %v", err)
+	for _, name := range names {
+		if _, err := zw.Create(name); err != nil {
+			t.Fatalf("zip create: %v", err)
+		}
 	}
 	if err := zw.Close(); err != nil {
 		t.Fatalf("zip close: %v", err)

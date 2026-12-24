@@ -207,6 +207,16 @@ go there.
 | 1700 | a stored MOF, or its run copy, is not trusted |
 | 1900 | any other warning or error |
 
+## Modules
+
+Before an apply the agent reads the modules that the MOF names and downloads from the pull
+server those that the node does not have, in
+`C:\Program Files\WindowsPowerShell\Modules\<name>\<version>`. Several versions live side by
+side; the agent never removes one. `PSDesiredStateConfiguration` is part of Windows and is
+never downloaded. With `allow_module_overwrite` a version already there is downloaded and
+replaced at each new configuration. When a module cannot be installed nothing is applied, and
+the report says which one.
+
 ## MOF integrity and its limit
 
 The applied configuration is stored under

@@ -1,54 +1,30 @@
 package engine
 
 import (
-	"bytes"
-	"regexp"
+	"slices"
 	"strings"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/moflib"
 )
 
-// ModuleRef is a module required by a MOF, parsed from its document headers.
+// ModuleRef is a module that a configuration needs.
 type ModuleRef struct {
 	Name    string
 	Version string
 }
 
-// pragmaModuleRe matches the #pragma ModuleName/ModuleVersion lines the DSC
-// compiler emits in a MOF document header (case-insensitive, quotes optional).
-// The compiler writes the name either as `ModuleName` or `module`; both forms
-// and the version are matched here.
-var (
-	pragmaModuleRe  = regexp.MustCompile(`(?i)^\s*#pragma\s+module(?:name)?\s*=\s*["']?([^"'\s]+)["']?`)
-	pragmaVersionRe = regexp.MustCompile(`(?i)^\s*#pragma\s+moduleversion\s*=\s*["']?([^"'\s]+)["']?`)
-)
+// builtinModule is part of Windows: it is never on the pull server.
+const builtinModule = "PSDesiredStateConfiguration"
 
-// parseModules extracts the ModuleName/ModuleVersion pairs from a MOF document.
-// It parses the #pragma lines the compiler writes; a MOF with no module pragma
-// yields an empty list (a no-op for the module flow).
-func parseModules(mof []byte) []ModuleRef {
+// requiredModules lists the modules to have on the node before the apply, each version
+// once. RequiredModules is not followed: it gives no version to ask the server for.
+func requiredModules(mof []byte) []ModuleRef {
 	var out []ModuleRef
-	var cur ModuleRef
-	for _, raw := range bytes.Split(mof, []byte("\n")) {
-		s := strings.TrimSpace(string(raw))
-		if s == "" {
-			continue
+	for _, r := range moflib.ModuleRefs(mof) {
+		ref := ModuleRef{Name: r.Name, Version: r.Version}
+		if !strings.EqualFold(r.Name, builtinModule) && !slices.Contains(out, ref) {
+			out = append(out, ref)
 		}
-		if m := pragmaModuleRe.FindStringSubmatch(s); m != nil {
-			// A new module begins; flush any pending (name-only) module first.
-			if cur.Name != "" {
-				out = append(out, cur)
-			}
-			cur = ModuleRef{Name: m[1]}
-			continue
-		}
-		if m := pragmaVersionRe.FindStringSubmatch(s); m != nil {
-			if cur.Name != "" {
-				cur.Version = m[1]
-			}
-			continue
-		}
-	}
-	if cur.Name != "" {
-		out = append(out, cur)
 	}
 	return out
 }

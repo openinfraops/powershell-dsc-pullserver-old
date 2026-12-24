@@ -56,6 +56,7 @@ machine.
 | V-047 | F11 | The LCM does not resume by itself after a reboot with `ActionAfterReboot = StopConfiguration`. | Lab: LT-029; look for DSC events between the boot and the start of the service. | |
 | V-048 | F14 | Accented error messages are intact in the console of the server. | Lab: on a French server, apply a MOF whose resource fails with an accented message. Spike S12. | |
 | V-049 | F | After a **failed** apply, the neutral LCM does not try again by itself. Microsoft documents that `ApplyOnly` only takes effect once an apply has succeeded. | Spike S13. | |
+| V-050 | modules | A module that the agent installs in `<Modules>\<name>\<version>` is found by `Start-DscConfiguration` in the same run, also when another version of it was already loaded by the DSC host process. | Lab: apply a configuration that needs a module, then a second one with a newer version of it. | |
 
 > Add one line per `VERIFY` comment as it is introduced. Do not silently choose
 > an answer for a `VERIFY` item.
