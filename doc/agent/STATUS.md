@@ -30,6 +30,7 @@ One row per task of the correction specification.
 | F11 | done | `engine/reboot.go`: only an apply of the run creates `state.Reboot`; saved before the report and before `shutdown`; an unsent report is kept in the work directory; resume of the stored, verified MOF at service start or at the first cycle; safety stop after 5. `-Force` is always passed. `GetStringsValue` for `PendingFileRenameOperations`. `reboot.Decider`, `ResumeAfterReboot`, `Resume` removed. Choices: the count is also kept in `ConfigState` (`reboot_checksum`, `reboot_count`) because `StopConfiguration` clears `Reboot` at each start; a failed apply that waits for a reboot stays `Failure`; a boot time that moved in either direction by more than 2 minutes is a reboot; a triggered restart that somebody cancelled is not started again. | the 12 tests named in F11, plus `TestResumeWaitsForBusyLcm`, `TestRebootLoopStopsWithStopConfiguration`, `TestFailedApplyWaitingForReboot`, bench `install: warns about other reboot settings` | V-023, V-047; LT-029 to LT-032. |
 | F13 | done | `Store.Update` and `Store.Save` hold an exclusive lock on `state.lock` (`LockFileEx` / `flock`), 10 seconds at most. The engine writes only the fields it owns, with `Update`. `uninstall` stops the service, and waits, before it restores the LCM; if the service does not stop, nothing is changed. The state file is never removed before the rename (a reader took a missing file for a new node). | `TestEngineDoesNotOverwriteLCMPrevious`, `TestStateLockIsExclusive` (two stores and another process), `TestUninstallStopsServiceBeforeRestoringLCM` | The Windows lock runs in the Windows CI job. |
 | F14 | done | One shared function, `ConvertTo-AsciiJson`, applied once to the final JSON of every script (the two LCM scripts print a constant). `TestAccentedErrorReachesServer` cannot fail on Linux, where stdout is UTF-8: the bench case checks the bytes. | bench `apply: accented error is pure ASCII on stdout`, `TestEveryJSONIsMadeASCII`, `TestSharedBlocksAreIdentical`, `TestAccentedErrorReachesServer` | V-048. stderr is still in the console code page: accents in the message of a script that gives no JSON can be lost. |
+| F15 | done | `engine/preapply.go`: one entry in `Errors` per failure before the apply, a fixed cause then the escaped error. HTTP errors no longer carry the body. Free space is checked after the headers and before the body of each MOF and module, with the reader of `diag`. A 4xx on a **module** is a failure, not a refusal: that route knows no node, so it means that the module is not on the server. | `TestPreApplyFailureIsExplained` (one sub-test per cause, and a refusal), `TestDiskSpaceUnknownGoesOn`, `TestHTTPErrorHasNoBody` | See findings 2 and 3 below about modules. |
 <!-- end of corrections -->
 
 ### Found during the corrections (maintainer decision needed)
@@ -46,6 +47,21 @@ One row per task of the correction specification.
    `ConfigurationName`; the server then answers for the first bound name. Sending the
    checksum with an empty name would fix (a) without a server change, but not (b).
    Not changed: the specification does not cover it.
+2. **Required modules are never recognised in a real MOF.** `parseModules`
+   (`engine/mof.go`) looks for `#pragma ModuleName` / `#pragma ModuleVersion` lines. A MOF
+   compiled by PowerShell has `ModuleName = "cChoco";` and `ModuleVersion = "2.6.0.0";`
+   inside each `instance of` block (see the fixtures of
+   `internal/api/configuration_model_modules_test.go`), and no such `#pragma`. On a real
+   node the agent therefore installs nothing and says nothing; the apply then fails when
+   the module is not already there. The tests only use the `#pragma` form.
+3. **A module that is already installed blocks every later version of the configuration.**
+   `modules.Install` refuses an existing directory unless `allow_module_overwrite` is
+   true (the default is false), and the engine installs every module of the MOF at every
+   apply instead of the missing ones. Observed with the real server handlers: version 1
+   of a configuration with module `M 1.0.0` is applied, version 2 with the same module
+   ends with `module M 1.0.0 could not be installed: ... already exists`. The version is
+   not part of the installation path either (`<root>\<name>`, not
+   `<root>\<name>\<version>`). Today finding 2 hides this one.
 
 ## Phase A (T1-T5)
 

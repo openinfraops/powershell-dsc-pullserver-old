@@ -143,7 +143,7 @@ func TestRegisterInvalidAgentID(t *testing.T) {
 
 // TestRegisterRefused verifies a 403 (deny / closed window) maps to OutcomeRefused.
 func TestRegisterRefused(t *testing.T) {
-	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusForbidden, "deny")}
+	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusForbidden)}
 	flow := newTestFlow(reg, lcm.Settings{AgentId: testAgentID})
 	res, err := flow.Register(context.Background(), []byte("k"))
 	if err == nil {
@@ -155,7 +155,7 @@ func TestRegisterRefused(t *testing.T) {
 }
 
 func TestRegisterPending(t *testing.T) {
-	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusNotFound, "")}
+	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusNotFound)}
 	flow := newTestFlow(reg, lcm.Settings{AgentId: testAgentID})
 	res, _ := flow.Register(context.Background(), []byte("k"))
 	if res.Outcome != OutcomePending {
@@ -164,7 +164,7 @@ func TestRegisterPending(t *testing.T) {
 }
 
 func TestRegisterBackoff(t *testing.T) {
-	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusServiceUnavailable, "")}
+	reg := &fakeRegistrar{err: dscpm.NewHTTPError("register", http.StatusServiceUnavailable)}
 	flow := newTestFlow(reg, lcm.Settings{AgentId: testAgentID})
 	res, _ := flow.Register(context.Background(), []byte("k"))
 	if res.Outcome != OutcomeBackoff {

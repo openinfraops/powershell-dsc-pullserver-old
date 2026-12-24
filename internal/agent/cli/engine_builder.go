@@ -12,6 +12,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/diag"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
@@ -161,6 +162,8 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	// non-exportable LocalMachine\My key is spike-gated (review S1, V-036).
 	eng.Signer = buildMofSigner(certs)
 	eng.AgentVers = version.Short()
+	eng.Disk = diag.NewReaderSet().Disk
+	client.SetSpaceCheck(eng.CheckSpace)
 	eng.Reboot = reboot.Machine{}
 	eng.LCM = &lcmStater{lcm: a.lcmManager()}
 	return eng, nil

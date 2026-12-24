@@ -141,6 +141,8 @@ type Engine struct {
 	Reboot RebootHandler
 	// LCM gives the LCMState a resume waits for. When nil it does not wait.
 	LCM LCMStater
+	// Disk reads the free space before a download. When nil it is not checked.
+	Disk DiskReader
 	// Sleep is the wait of the engine. Injectable for tests.
 	Sleep func(ctx context.Context, d time.Duration) error
 	// seenReboot is the job id of the last reboot that was logged as performed.
@@ -545,7 +547,7 @@ func (at *applyAttempts) note(a *attempt, err error) {
 	if err == nil || errors.Is(err, errRebootPending) {
 		return
 	}
-	if serverRefused(err) {
+	if downloadRefused(err) {
 		at.refused = true
 		return
 	}
@@ -634,7 +636,7 @@ func unknownStatusValues(details []ActionDetail) []string {
 func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) (*attempt, error) {
 	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
 	if err != nil {
-		return nil, fmt.Errorf("download config %q: %w", configName, err)
+		return nil, downloadError(configName, err)
 	}
 	// A single job id is shared by every step of this apply attempt: it is the
 	// per-run dir name and the audit record id (R5). Pre-declared so even a
@@ -1107,10 +1109,10 @@ func (e *Engine) installModules(ctx context.Context, configName string, mof []by
 		// for the name/version); it is verified on the returned bytes.
 		data, _, err := e.Pull.ModuleContent(ctx, m.Name, m.Version, "")
 		if err != nil {
-			return fmt.Errorf("download module %q %q: %w", m.Name, m.Version, err)
+			return moduleError(m, err)
 		}
 		if _, err := e.Modules.Install(m.Name, m.Version, data, ""); err != nil {
-			return fmt.Errorf("install module %q %q: %w", m.Name, m.Version, err)
+			return moduleError(m, err)
 		}
 	}
 	return nil

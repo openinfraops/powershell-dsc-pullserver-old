@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
@@ -19,33 +18,26 @@ type CertProvider interface {
 	CertInfo() (CertInfo, error)
 }
 
-// errStatus is a non-2xx HTTP response with its status and body. It is the
-// common error type for all dscpm operations.
+// errStatus is a non-2xx HTTP response. It is the common error type for all dscpm
+// operations. The body is not kept: it is untrusted text that would end in the logs
+// and in the reports.
 type errStatus struct {
 	op   string
 	code int
-	body string
 }
 
 func (e *errStatus) Error() string {
-	return fmt.Sprintf("dscpm: %s: HTTP %d: %s", e.op, e.code, e.body)
+	return fmt.Sprintf("dscpm: %s: HTTP %d", e.op, e.code)
 }
 
-// newStatusError builds an errStatus from a response, reading a bounded body.
+// newStatusError builds an errStatus from a response.
 func newStatusError(op string, resp *http.Response) error {
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	return &errStatus{op: op, code: resp.StatusCode, body: string(body)}
+	return &errStatus{op: op, code: resp.StatusCode}
 }
 
-// NewHTTPError builds a dscpm HTTP status error with the given status code and
-// a bounded body. It lets callers (and tests) construct an error whose
-// HTTPStatus is a specific code, for example to exercise retry/refusal paths.
-func NewHTTPError(op string, code int, body string) error {
-	if len(body) > 4096 {
-		body = body[:4096]
-	}
-	return &errStatus{op: op, code: code, body: body}
-}
+// NewHTTPError builds a dscpm HTTP status error with the given status code. It lets
+// callers and tests exercise retry/refusal paths.
+func NewHTTPError(op string, code int) error { return &errStatus{op: op, code: code} }
 
 // isHTTPError reports whether err is a dscpm HTTP status error.
 func isHTTPError(err error) bool {

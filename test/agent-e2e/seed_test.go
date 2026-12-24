@@ -67,6 +67,15 @@ type recordingHandler struct {
 	checksumOverride map[string]string // path substring -> bad Checksum header value
 	mutateBody       map[string]bool   // path substring -> flip one body byte
 	configCalls      int32
+	failCode         int // when set, ConfigurationContent answers this code and failBody
+	failBody         string
+}
+
+// failConfig makes the server refuse, or fail, every configuration download.
+func (h *recordingHandler) failConfig(code int, body string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.failCode, h.failBody = code, body
 }
 
 func newRecordingHandler(next http.Handler) *recordingHandler {
@@ -79,6 +88,10 @@ func (h *recordingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	if strings.Contains(r.URL.Path, "ConfigurationContent") {
 		atomic.AddInt32(&h.configCalls, 1)
+		if h.failCode != 0 {
+			http.Error(w, h.failBody, h.failCode)
+			return
+		}
 	}
 	if bad, ok := h.checksumOverrideFor(r.URL.Path); ok {
 		w = &headerOverrideWriter{ResponseWriter: w, header: "Checksum", value: bad}
@@ -335,5 +348,6 @@ func newE2EEngine(t *testing.T, srv *e2eSrv, allowModuleOverwrite bool) (*engine
 	eng.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	eng.NewJobID = func() string { return e2eJobID }
 	eng.AgentVers = "e2e"
+	client.SetSpaceCheck(eng.CheckSpace)
 	return eng, fs, stStore, work, modRoot
 }

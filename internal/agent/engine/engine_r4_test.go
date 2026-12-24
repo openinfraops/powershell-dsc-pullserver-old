@@ -14,7 +14,7 @@ import (
 // failed with the error code server_refused and no local state is rewritten (R4).
 func TestRunServerRefusedSetsErrorCode(t *testing.T) {
 	pull := &fakePuller{}
-	pull.actionErr = dscpm.NewHTTPError("getdscaction", 403, "forbidden")
+	pull.actionErr = dscpm.NewHTTPError("getdscaction", 403)
 	e, _, stState := newTestEngine(t, pull)
 
 	if err := e.Run(context.Background()); err == nil {

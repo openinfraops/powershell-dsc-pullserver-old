@@ -80,6 +80,9 @@ func (c *Client) ConfigurationContent(ctx context.Context, agentID, configName s
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, newStatusError("configurationcontent", resp)
 	}
+	if err := c.checkSpace(resp.ContentLength); err != nil {
+		return nil, resp.Header, err
+	}
 	data, err := c.hc.ReadBody(ctx, resp)
 	if err != nil {
 		return nil, resp.Header, fmt.Errorf("dscpm: configurationcontent: read body: %w", err)
@@ -120,6 +123,9 @@ func (c *Client) ModuleContent(ctx context.Context, moduleName, moduleVersion, c
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
 		return nil, resp.Header, newStatusError("modulecontent", resp)
+	}
+	if err := c.checkSpace(resp.ContentLength); err != nil {
+		return nil, resp.Header, err
 	}
 	data, err := c.hc.ReadBody(ctx, resp)
 	if err != nil {

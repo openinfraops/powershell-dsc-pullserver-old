@@ -479,3 +479,20 @@ func mustBody(t *testing.T, v atomic.Value) []byte {
 	}
 	return v.Load().([]byte)
 }
+
+// TestHTTPErrorHasNoBody: the body of a refusal is untrusted text; it must not travel
+// in the error, which ends in the logs, the state and the reports.
+func TestHTTPErrorHasNoBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		http.Error(w, "SECRET-BODY", http.StatusForbidden)
+	}))
+	defer srv.Close()
+	hc, err := netclient.New(netclient.Options{ServerURL: srv.URL, Transport: http.DefaultTransport.(*http.Transport), MaxResponseBytes: 1 << 20})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = New(hc, srv.URL).ConfigurationContent(context.Background(), "11111111-1111-1111-1111-111111111111", "app")
+	if HTTPStatus(err) != http.StatusForbidden || strings.Contains(err.Error(), "SECRET-BODY") {
+		t.Fatalf("err = %v, want HTTP 403 without the body", err)
+	}
+}

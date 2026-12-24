@@ -85,7 +85,7 @@ func wireCases() []wireCase {
 		{name: "idle, nothing ever applied", action: actionOK("web"), run: RunStatus{Status: "Success"}, wire: "Success", result: "ok", checksum: "-"},
 		{name: "idle, last run failed", action: actionOK("web"), applied: true, run: failedRun, wire: "Failure", result: "failed", code: "last_run_failed", checksum: "abcdef"},
 		{name: "idle, last run failed then a check passed", action: actionOK("web"), applied: true, checkedAt: after, run: failedRun, wire: "Success", result: "ok", checksum: "abcdef"},
-		{name: "download refused", action: actionGet("web"), applied: true, contentErr: dscpm.NewHTTPError("configurationcontent", 403, "no"), run: okRun, wire: "Success", result: "failed", code: "server_refused", checksum: "abcdef"},
+		{name: "download refused", action: actionGet("web"), applied: true, contentErr: dscpm.NewHTTPError("configurationcontent", 403), run: okRun, wire: "Success", result: "failed", code: "server_refused", checksum: "abcdef"},
 		{name: "check passed", consistency: true, applied: true, test: TestResult{InDesiredState: true, ResourcesInDesiredState: drift.ResourcesInDesiredState}, wire: "Success", result: "ok", checksum: "abcdef", resources: 1},
 		{name: "monitored drift", consistency: true, applied: true, test: drift, wire: "Success", result: "drift", checksum: "abcdef", resources: 2},
 		{name: "drift corrected", mode: auto, consistency: true, applied: true, storeMOF: true, test: drift, apply: good, wire: "Success", result: "ok", applies: 1, checksum: "abcdef", resources: 1},
