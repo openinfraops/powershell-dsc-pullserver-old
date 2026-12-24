@@ -17,7 +17,10 @@ import (
 )
 
 // randInt63 returns a non-negative pseudo-random int64 used for retry jitter.
-func randInt63() int64 { return rand.Int63() }
+func randInt63() int64 {
+	// #nosec G404 -- spreads the delays between agents, it protects nothing
+	return rand.Int63()
+}
 
 // enrolRetryInterval is the initial backoff between enrolment retries. The
 // service doubles it up to enrolRetryMax (brief 7.2: retry every 15 minutes
