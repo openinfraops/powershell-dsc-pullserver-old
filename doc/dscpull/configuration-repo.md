@@ -64,6 +64,12 @@ The sync flow:
 
 > **Compilation only runs when the Git checkout actually changed** (fresh clone or fast-forward). Because the generated MOF is not byte-stable across runs, recompiling an unchanged repository would otherwise bump every configuration version and reset agents to `pending_apply` on every tick. A newly registered node always compiles, even when the repository is current.
 >
+> The server records the last commit whose configurations were **all** compiled and
+> imported (`last_imported_commit`). A commit whose compilation or import failed is
+> tried again at the next sync, and compiling a single node does not settle a commit
+> for the others. A node skipped by the compiler script itself (a warning, exit
+> code 0) is not retried.
+>
 > To match this, the **node compilation context is resolved lazily** on the scheduled worker: each node's properties/tags (`Node properties resolved`) are read **only when the repository has changed and a compilation is about to run**. When the repository is up to date (the common case), the periodic worker makes **no** per-node resolution pass.
 
 ### Credential encryption (per-node certificate)

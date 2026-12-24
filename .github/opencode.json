@@ -5,7 +5,7 @@
       "command": [
         "npx",
         "-y",
-        "@nanonets/graft",
+        "@nanonets/graft@0.31.0",
         "mcp"
       ],
       "enabled": true

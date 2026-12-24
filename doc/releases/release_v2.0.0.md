@@ -69,7 +69,9 @@ changing them will need a new major version:
   flagged `High`).
 
 **Behavioural (non-additive):** `ConfigurationContent` may now return `403` or
-`503` per the breaking changes above.
+`503` per the breaking changes above. `DELETE /api/v1/groups/{id}` may return `409`,
+and the `status` returned by `POST /api/v1/rollout/gates/{id}/unfreeze` is the real
+state of the gate, no longer always `open`.
 
 ## Changes
 
@@ -232,8 +234,9 @@ changing them will need a new major version:
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,
-  `synchronous=NORMAL`, `foreign_keys=1`) with a larger pool, so concurrent
-  polling writers no longer hit "database is locked". WAL creates `-wal`/`-shm`
+  `synchronous=NORMAL`, `foreign_keys=1`) with a larger pool. Transactions take the
+  write lock when they begin, so concurrent reports wait for each other instead of
+  failing with "database is locked". WAL creates `-wal`/`-shm`
   files next to the database; back up all three and do not put the database on a
   network share (see `doc/webui/storage.md`).
 - **The per-poll node read is consolidated** to two queries (one on `agents`,
@@ -245,6 +248,29 @@ changing them will need a new major version:
 - **`Dialect` interface** centralises the UTC `now` expression and the
   LIMIT/OFFSET vs OFFSET…FETCH pagination, so a query builder is exercised the
   same way on both dialects; the `mysql`/`postgres` branches are gone.
+
+### Fixes made between rc2 and rc3
+
+- **Upgrade from v1.16 on SQLite.** A database whose `AgentId` values are in upper
+  case no longer stops on `FOREIGN KEY constraint failed`. Node properties and error
+  occurrences follow the node. `migrate --check` now tries the rewrite and rolls it
+  back, so it reports a rewrite that would fail.
+- **Reports.** `SendReport` answers `500` when the report could not be stored; it
+  used to answer `200`.
+- **Registration.** The server answers `500` when the node could not be stored. A
+  node that registers over a pre-enrolled or ephemeral entry keeps its forced ring
+  and its maintenance.
+- **Git synchronisation.** A commit is settled only once it is fully imported (see
+  `doc/dscpull/configuration-repo.md`). An existing checkout is taken as imported at
+  the first start: if a commit was skipped by an earlier version, push a new one.
+- **Rollout.** Reverting a configuration goes through the gates like any other
+  publication. Unfreezing a ring re-evaluates its gate instead of opening it. Only
+  failures of the current version freeze a ring, so it can receive a correction.
+- **Rings.** A ring that has already been evaluated can be deleted. The deletion is
+  refused with `409` while another ring depends on it.
+- **Trash.** Purging works for a node that belongs to a deployment window.
+- **SQLite indexes.** Six indexes that existed only on SQL Server are added; storing
+  a report no longer scans the whole `reports` table.
 
 ### Logging (OPT4)
 

@@ -137,7 +137,7 @@ jobs:
           go install github.com/kisielk/errcheck@v1.30.0
           errcheck -ignoretests -exclude errcheck.exclude ./...
 
-      # errcheck does not flag `_ = x.QueryRow(...).Scan(...)`, so guard it
+      # errcheck does not flag `_ = x.QueryRow(...).Scan(...)` nor `_, _ = x.Exec(...)`, so guard it
       # separately: a swallowed DB read on a decision path (e.g. the rollout
       # gate-progress read) could silently treat a deleted/in-maintenance node as
       # healthy. Any `_ = <db call>` in non-test code must be replaced with an
@@ -146,7 +146,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          HITS=$(git grep -nE '^\s*_ = .*\.(QueryRow|Query|Exec)(Context)?\(' -- 'internal/*.go' | grep -v '_test\.go' || true)
+          HITS=$(git grep -nE '^\s*(_, )?_ = .*\.(QueryRow|Query|Exec)(Context)?\(' -- 'internal/*.go' | grep -v '_test\.go' || true)
           if [ -n "$HITS" ]; then
             echo "::error::Swallowed DB results in non-test code (handle the error or use QueryOptional):"
             echo "${HITS}"

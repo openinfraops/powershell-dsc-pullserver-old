@@ -408,9 +408,12 @@ are readable by **any authenticated user**; every mutating endpoint is
 - Audited (`rollout.gate.manual_freeze`) and historized.
 
 ### POST `/api/v1/rollout/gates/{id}/unfreeze`
-- **Admin only.** Clears a manual freeze, returning the gate to automatic
-  evaluation. Mandatory non-empty `reason`.
+- **Admin only.** Clears a manual freeze and re-evaluates the gate at once. The
+  ring opens only if its conditions are met. Mandatory non-empty `reason`.
 - Body: `{ "reason": string }`.
+- Response: `{ "status": string }`, the state of the gate without the freeze
+  (`open`, `closed`, `manual_wait`, `frozen` when the failure rate is too high…).
+- Audited (`rollout.gate.unfreeze`) and historized (`unfreeze` event).
 
 ### POST `/api/v1/rollout/gates/{id}/approve`
 - **Admin only.** Releases a `manual` ring that is waiting for approval. The
@@ -460,7 +463,9 @@ quarantine, dependencies, matching priority) see
 ### `GET` / `PUT` / `DELETE` `/api/v1/groups/{id}`
 - `GET`: read a group and its policy.
 - `PUT`: update the group (`name`, `position`).
-- `DELETE`: delete the group. A group with nodes or rules is refused.
+- `DELETE`: delete the group with its rules, forced assignments, policy and gate
+  history. Its nodes are placed again by the remaining rules. Refused with `409`
+  while another ring depends on it.
 
 ### `GET` / `POST` `/api/v1/groups/{id}/rules` — `PUT` / `DELETE` `/api/v1/groups/rules/{ruleId}`
 Membership rules of a ring. A rule has `match_on` (`tag` | `both`), `tag_key`,
