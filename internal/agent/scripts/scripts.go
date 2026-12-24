@@ -21,17 +21,8 @@ const (
 	// absPathRe matches an absolute path (Windows drive or a rooted POSIX path)
 	// with no shell metacharacters or control characters.
 	absPathRe = `^([A-Za-z]:[\\/]|/)[^;|&<>\r\n]*$`
-	// refreshModeRe matches the valid LCM refresh modes.
-	refreshModeRe = `^(Push|Pull|Disabled)$`
-	// configModeRe matches the valid LCM configuration modes.
-	configModeRe = `^(ApplyOnly|ApplyAndMonitor|ApplyAndAutoCorrect)$`
-	// boolRe matches a boolean literal.
-	boolRe = `^(true|false)$`
 	// thumbprintRe matches a certificate thumbprint (SHA-1, 40 hex chars).
 	thumbprintRe = `^[0-9a-fA-F]{40}$`
-	// freeTextRe matches a possibly-empty, bounded, control-free value (used for
-	// the repository manager blobs the restore script re-applies).
-	freeTextRe = `^[^;\r\n]{0,4096}$`
 )
 
 // Script identifies an embedded PowerShell script.
@@ -90,41 +81,23 @@ var scripts = []Script{
 		PermittedArgs: []string{},
 	},
 	{
-		Name:     "set-lcm-agent-mode",
-		Filename: "set-lcm-agent-mode.ps1",
-		Path:     "set-lcm-agent-mode",
-		PermittedArgs: []string{
-			"-RefreshMode", "RefreshMode",
-			"-ConfigurationMode", "ConfigurationMode",
-			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
-			"-CertificateID", "CertificateID",
-		},
+		Name:          "set-lcm-agent-mode",
+		Filename:      "set-lcm-agent-mode.ps1",
+		Path:          "set-lcm-agent-mode",
+		PermittedArgs: []string{"-WorkDir", "WorkDir", "-CertificateID", "CertificateID"},
 		ArgValuePatterns: map[string]string{
-			"RefreshMode":        refreshModeRe,
-			"ConfigurationMode":  configModeRe,
-			"RebootNodeIfNeeded": boolRe,
-			"CertificateID":      thumbprintRe,
+			"WorkDir":       absPathRe,
+			"CertificateID": thumbprintRe,
 		},
 	},
 	{
-		Name:     "restore-lcm-mode",
-		Filename: "restore-lcm-mode.ps1",
-		Path:     "restore-lcm-mode",
-		PermittedArgs: []string{
-			"-RefreshMode", "RefreshMode",
-			"-ConfigurationMode", "ConfigurationMode",
-			"-RebootNodeIfNeeded", "RebootNodeIfNeeded",
-			"-CertificateID", "CertificateID",
-			"-ConfigurationRepositoryWeb", "ConfigurationRepositoryWeb",
-			"-ReportServerWeb", "ReportServerWeb",
-		},
+		Name:          "restore-lcm-mode",
+		Filename:      "restore-lcm-mode.ps1",
+		Path:          "restore-lcm-mode",
+		PermittedArgs: []string{"-WorkDir", "WorkDir", "-SettingsFile", "SettingsFile"},
 		ArgValuePatterns: map[string]string{
-			"RefreshMode":                refreshModeRe,
-			"ConfigurationMode":          configModeRe,
-			"RebootNodeIfNeeded":         boolRe,
-			"CertificateID":              thumbprintRe,
-			"ConfigurationRepositoryWeb": freeTextRe,
-			"ReportServerWeb":            freeTextRe,
+			"WorkDir":      absPathRe,
+			"SettingsFile": absPathRe,
 		},
 	},
 	{
@@ -214,14 +187,14 @@ func All() []Script {
 // It is kept in sync with the actual .ps1 files; a mismatch causes Load to fail
 // (WP6). Regenerate with: Get-FileHash internal/agent/scripts/*.ps1 -Algorithm SHA256.
 var hashes = map[string]string{
-	"lcm.ps1":                   "1309afc7972c30ec6880d65c00e739734fc3c6b3c99b792a904b1cf23c646c8e",
-	"apply.ps1":                 "459b4c7b33b205321a657147bd7de1f70cdbe4ca8c35ed5042d8925d859dcc44",
-	"report.ps1":                "30fd43c0774e8e57dfa1a246aded09da069ac70ac4fa021fc785fcd4b2ded21d",
-	"test-state.ps1":            "d5e0e8b5daf3c1f103ed66b924ffa656431c478f02354a37f79b59e3ebb34cc1",
-	"get-lcm-settings.ps1":      "48781221cbd16bbeaeb82568e9dadc40ff3de1300629cf33b5895626de334b79",
-	"set-lcm-agent-mode.ps1":    "8039fb1bb5491444fbd35bddb56acfa1e94fdb26112e7e3380604a33c8e8909f",
-	"restore-lcm-mode.ps1":      "099b1c4ffe7194b0d9fe1b08642e7d2278cdc7acb22ac7ce4b8bfda3e3e5bf75",
-	"new-agent-certificate.ps1": "28627af1fb68cff95e00cd46b57f79f3fab921cbdb0d95fed7306970a2d37158",
+	"lcm.ps1":                   "14094022b1b0da4c81137d2ea0cf43a5e8d89d71f49e12c7efd1da2b069cbdd0",
+	"apply.ps1":                 "ff2419d1f519097db86fdece6031f6f2b13dac11eef666bc2bf8fae36e844945",
+	"report.ps1":                "a339a3dff990a74bc49630b724fc2d5834e6cc7f9965cc179d1e607c0c194ffd",
+	"test-state.ps1":            "3fdd34b9a8f48c7fc80b2641bf2ba1305b5a91f7d4d36cc75eaab917a0d088fd",
+	"get-lcm-settings.ps1":      "2aa4280b080ccf7c5c4e0431807ffee34277aa71f1990a4c4db0ea1f8e9b6b6c",
+	"set-lcm-agent-mode.ps1":    "65ecb230069aac4ee65657694aef3839e133f03644b84f527c0bd6414b906520",
+	"restore-lcm-mode.ps1":      "719ea4c50c2fa7f7d0826dc98fed465aee6c0bd2eeb5f1eae57c14f13b497cb4",
+	"new-agent-certificate.ps1": "621ae07505a0147d5b3f926718f56f73a0bf61e149bfc5a8bd63b7aa9e5c0cf5",
 }
 
 // hashFor computes the lowercase hex SHA-256 of data (tests).

@@ -9,7 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -29,7 +30,7 @@ func (fakeProtector) Unprotect(b []byte) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(strings.TrimPrefix(s, "enc:"))
 }
 
-// testApp builds an App with buffers, an injected fake enrolment store and a
+// testApp builds an App with buffers, an injected fake pending-key store and a
 // fake env/file functions.
 type testApp struct {
 	*App
@@ -37,6 +38,7 @@ type testApp struct {
 	stderr  *bytes.Buffer
 	env     map[string]string
 	removed []string
+	lcm     *fakeLCM
 }
 
 func newTestApp(t *testing.T, dir string) *testApp {
@@ -56,9 +58,12 @@ func newTestApp(t *testing.T, dir string) *testApp {
 		ReadFile:   os.ReadFile,
 		RemoveFile: func(p string) error { ta.removed = append(ta.removed, p); return os.Remove(p) },
 	}
-	ta.App.Enrolment = func() *enrolment.Store {
-		return enrolment.NewStore(filepath.Join(dir, "pending-registration.key"), fakeProtector{}, time.Hour)
+	ta.App.Enrolment = func() *pendingkey.Store {
+		return pendingkey.NewStore(filepath.Join(dir, "pending-registration.key"), fakeProtector{}, time.Hour)
 	}
+	// Most commands need a neutral LCM; a test that wants another one replaces it.
+	ta.lcm = &fakeLCM{s: neutralLCM()}
+	ta.App.LCM = func() lcm.Manager { return ta.lcm }
 	return ta
 }
 

@@ -143,6 +143,7 @@ func (c *Client) doWithRetry(ctx context.Context, req *http.Request) (*http.Resp
 			}
 			r.Body = b
 		}
+		// #nosec G704 -- the address is the pull server of the administrator's configuration
 		resp, err := c.hc.Do(r)
 		if err == nil && !isRetryableStatus(resp.StatusCode) {
 			return resp, nil

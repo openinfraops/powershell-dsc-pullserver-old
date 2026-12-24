@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -12,12 +13,14 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/diag"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/engine"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/netclient"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
@@ -94,9 +97,6 @@ func (a *App) newEnrolFlow() (*enrol.Flow, error) {
 	if err != nil {
 		return nil, err
 	}
-	// The LCM manager writes its embedded scripts into the protected directory
-	// (review S2), so a local user cannot replace them between hash-verify and run.
-	lcm.SetScriptDir(a.protectedScriptDir())
 	return &enrol.Flow{
 		Registrar: client,
 		LCM:       a.lcmManager(),
@@ -159,40 +159,50 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		stStore,
 		logger,
 	)
-	// R9: sign the applied-configuration checksum with the agent certificate key
-	// (brief §7.4). It is the portable software key today; the Windows
-	// non-exportable LocalMachine\My key is spike-gated (review S1, V-036).
-	eng.Signer = buildMofSigner(certs)
+	eng.Signer = newMofSigner(certs, logger)
 	eng.AgentVers = version.Short()
-	// Wire reboot detection/triggering (WP9).
-	eng.Reboot = &rebootHandler{logger: logger}
+	eng.Disk = diag.NewReaderSet().Disk
+	client.SetSpaceCheck(eng.CheckSpace)
+	eng.Reboot = reboot.Machine{}
+	eng.LCM = &lcmStater{lcm: a.lcmManager()}
 	return eng, nil
 }
 
-// buildMofSigner adapts the certificate store to the engine's MofSigner using
-// the agent certificate key. It returns nil when the certificate/key cannot be
-// loaded, so the engine degrades to the hash-only integrity check.
-func buildMofSigner(certs *certstore.Store) engine.MofSigner {
-	if certs == nil {
+// newMofSigner returns the signer of the engine. Without one the engine still runs, but
+// it says so in every report and trusts no signed configuration (B3).
+func newMofSigner(certs *certstore.Store, logger *logx.Logger) mofstore.MofSigner {
+	signer, err := buildMofSigner(certs)
+	if err != nil {
+		logger.Event(logx.EventCertProblem, logx.LevelError, "cert", "certificate problem: no signer for the applied configurations",
+			map[string]any{"error": logx.Escape(err.Error())})
 		return nil
+	}
+	return signer
+}
+
+// buildMofSigner makes a signer from the agent certificate key: the software key of
+// the certificate store until R8.
+func buildMofSigner(certs *certstore.Store) (mofstore.MofSigner, error) {
+	if certs == nil {
+		return nil, errors.New("no certificate store")
 	}
 	_, key, err := certs.Signer()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the private key: %w", err)
 	}
 	c, err := certs.Ensure()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the certificate: %w", err)
 	}
 	der, err := base64.StdEncoding.DecodeString(c.DER)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("decode the certificate: %w", err)
 	}
 	xc, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("parse the certificate: %w", err)
 	}
-	return engine.NewMofSigner(key, xc)
+	return mofstore.NewMofSigner(key, xc), nil
 }
 
 // psModuleRoot is the PowerShell module path the LCM reads modules from. The
@@ -203,19 +213,12 @@ func psModuleRoot() string {
 	return `C:\Program Files\WindowsPowerShell\Modules`
 }
 
-// rebootHandler adapts the reboot package (trigger + resume) to the engine's
-// RebootHandler interface. The engine decides whether to reboot from the run's
-// own requested-reboot flag (S5); it never consults the OS pending-reboot state.
-type rebootHandler struct {
-	logger *logx.Logger
-}
+// lcmStater gives the engine the LCMState a resume waits for.
+type lcmStater struct{ lcm lcm.Manager }
 
-func (h *rebootHandler) TriggerReboot(ctx context.Context) error {
-	return reboot.Reboot(ctx)
-}
-
-func (h *rebootHandler) Resume(ctx context.Context) error {
-	return reboot.ResumeAfterReboot(ctx)
+func (l *lcmStater) LCMState(ctx context.Context) (string, error) {
+	s, err := l.lcm.Read(ctx)
+	return s.LCMState, err
 }
 
 // hostname returns the machine hostname for the certificate CN.

@@ -11,14 +11,16 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // randInt63 returns a non-negative pseudo-random int64 used for retry jitter.
-func randInt63() int64 { return rand.Int63() }
+func randInt63() int64 {
+	// #nosec G404 -- spreads the delays between agents, it protects nothing
+	return rand.Int63()
+}
 
 // enrolRetryInterval is the initial backoff between enrolment retries. The
 // service doubles it up to enrolRetryMax (brief 7.2: retry every 15 minutes
@@ -34,51 +36,11 @@ func (a *App) certStore() *certstore.Store {
 	return certstore.NewStore(dir, hostname(), 2048, 365*24*time.Hour, 30)
 }
 
-// currentCertID returns the agent certificate thumbprint used to keep the LCM
-// pointing at the agent certificate when it is neutralised (WP8).
-func (a *App) currentCertID() (string, error) {
-	c, err := a.certStore().Ensure()
-	if err != nil {
-		return "", err
-	}
-	if c.Thumbprint == "" {
-		return "", fmt.Errorf("certificate thumbprint is empty")
-	}
-	return c.Thumbprint, nil
-}
-
-// neutraliseLCM persists the current LCM settings (so restore works after a
-// restart) and then neutralises the LCM. It is idempotent: if the LCM is already
-// neutral it only re-applies the neutral settings without overwriting the saved
-// previous settings (WP8, review F6).
-func (a *App) neutraliseLCM(ctx context.Context, certID string) error {
-	m := a.lcmManager()
-	cur, err := m.Read(ctx)
-	if err != nil {
-		return fmt.Errorf("read LCM settings before neutralising: %w", err)
-	}
-	if !lcm.IsNeutral(cur, certID) {
-		stStore := a.stateStore()
-		if err := stStore.Update(func(st *state.State) error {
-			if st.LCMPrevious == nil {
-				st.LCMPrevious = &cur
-			}
-			return nil
-		}); err != nil {
-			return fmt.Errorf("persist previous LCM settings: %w", err)
-		}
-	}
-	if err := m.Neutralise(ctx, certID); err != nil {
-		return fmt.Errorf("neutralise LCM: %w", err)
-	}
-	return nil
-}
-
-// completeEnrolment records the enrolment in state (so the service never
-// re-registers) and then neutralises the LCM. Enrolment is recorded first so an
-// LCM neutralise failure is reported but does not leave the node unenrolled
-// with a live pending key (§7.2).
-func (a *App) completeEnrolment(ctx context.Context, agentID string) error {
+// completeEnrolment records the enrolment in the state, so the service never
+// registers again, and only then deletes the pending key: a crash in between must
+// not leave a node that is neither enrolled nor able to retry. The LCM is not
+// touched: the deployment neutralised it before.
+func (a *App) completeEnrolment(agentID string) error {
 	if err := a.stateStore().Update(func(st *state.State) error {
 		st.Enrolled = true
 		st.AgentID = agentID
@@ -87,11 +49,10 @@ func (a *App) completeEnrolment(ctx context.Context, agentID string) error {
 	}); err != nil {
 		return fmt.Errorf("record enrolment: %w", err)
 	}
-	certID, err := a.currentCertID()
-	if err != nil {
-		return fmt.Errorf("read agent certificate for LCM neutralise: %w", err)
+	if err := a.enrolmentStore().Clear(); err != nil {
+		return fmt.Errorf("enrolled, but the pending key could not be deleted: %w", err)
 	}
-	return a.neutraliseLCM(ctx, certID)
+	return nil
 }
 
 // ensureEnrolled attempts to reach the enrolled state. It returns true when the
@@ -104,20 +65,22 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 	if err != nil {
 		return false, fmt.Errorf("load state: %w", err)
 	}
+	store := a.enrolmentStore()
 	if st.Enrolled {
+		// A crash between recording the enrolment and deleting the key leaves the key.
+		_ = store.Clear()
 		return true, nil
 	}
 
-	store := a.enrolmentStore()
 	key, err := store.Get()
-	if err == enrolment.ErrExpired {
+	if err == pendingkey.ErrExpired {
 		// Expired: destroy the file and mark expired; an admin must re-enroll.
 		_ = store.Clear()
 		_ = stStore.Update(func(s *state.State) error { s.Enrolment = "expired"; return nil })
-		logger.Warn("svc", "enrolment key expired; run `dsc-agent enroll`", nil)
+		logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment key expired; run `dsc-agent enroll`", nil)
 		return false, nil
 	}
-	if errors.Is(err, os.ErrNotExist) || store.State() == enrolment.StateNone {
+	if errors.Is(err, os.ErrNotExist) || store.State() == pendingkey.StateNone {
 		logger.Info("svc", "not enrolled and no pending key; run `dsc-agent enroll`", nil)
 		return false, nil
 	}
@@ -125,24 +88,27 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 		return false, fmt.Errorf("read pending enrolment key: %w", err)
 	}
 
+	// Registering replaces the certificate the server knows for this node, so the
+	// LCM must be neutral first (F5).
+	if !a.lcmGuard(ctx, logger) {
+		return false, nil
+	}
 	res, rerr := a.attemptEnrol(ctx, key)
 	if rerr != nil {
 		// Network or internal failure: keep the pending key and retry later.
-		logger.Warn("svc", "enrolment attempt failed; will retry", map[string]any{"error": rerr.Error()})
+		logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment attempt failed; will retry", map[string]any{"error": rerr.Error()})
 		return false, nil
 	}
 	if res.Outcome == enrol.OutcomeEnrolled {
-		if err := store.Clear(); err != nil {
-			logger.Warn("svc", "could not delete pending key after enrolment", map[string]any{"error": err.Error()})
+		if err := a.completeEnrolment(res.AgentID); err != nil {
+			logger.Warn("svc", "enrolment recorded with a problem", map[string]any{"error": err.Error()})
+			st, lerr := stStore.Load()
+			return lerr == nil && st.Enrolled, nil
 		}
-		if err := a.completeEnrolment(ctx, res.AgentID); err != nil {
-			logger.Warn("svc", "enrolled but LCM neutralise failed", map[string]any{"error": err.Error()})
-		} else {
-			logger.Info("svc", "enrolled", map[string]any{"agent_id": res.AgentID})
-		}
+		logger.Event(logx.EventEnrolmentSuccess, logx.LevelInfo, "svc", "enrolment success", map[string]any{"agent_id": res.AgentID})
 		return true, nil
 	}
-	logger.Warn("svc", "enrolment not accepted yet; will retry", map[string]any{"outcome": res.Outcome.String()})
+	logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment not accepted yet; will retry", map[string]any{"outcome": res.Outcome.String()})
 	return false, nil
 }
 
@@ -171,24 +137,5 @@ func (a *App) waitEnrolled(ctx context.Context, logger *logx.Logger) error {
 		if backoff > enrolRetryMax {
 			backoff = enrolRetryMax
 		}
-	}
-}
-
-// checkLcmNeutral verifies the LCM is still neutralised at each cycle and reports
-// (does not fight) when someone changed it (WP8). It is the service's "state
-// change" guard: it never re-applies, it only observes and logs.
-func (a *App) checkLcmNeutral(ctx context.Context, logger *logx.Logger) {
-	certID, err := a.currentCertID()
-	if err != nil {
-		logger.Warn("svc", "cannot check LCM neutrality: no certificate", map[string]any{"error": err.Error()})
-		return
-	}
-	s, err := a.lcmManager().Read(ctx)
-	if err != nil {
-		logger.Warn("svc", "cannot read LCM to check neutrality", map[string]any{"error": err.Error()})
-		return
-	}
-	if !lcm.IsNeutral(s, certID) {
-		logger.Warn("svc", "LCM is no longer neutral; run `dsc-agent lcm restore` or re-install", map[string]any{"mode": s.ConfigurationMode, "refresh": s.RefreshMode})
 	}
 }

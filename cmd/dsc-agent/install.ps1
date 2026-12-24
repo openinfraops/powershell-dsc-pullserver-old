@@ -1,102 +1,112 @@
-# install.ps1 — install or upgrade the dsc-agent Windows service.
+# install.ps1 - install or upgrade the dsc-agent Windows service.
 #
-# Shipped next to dsc-agent.exe. This is the first-version installer: it lays down
-# the binary and scripts into C:\Program Files\DscAgent, writes a default config
-# if none exists, calls `dsc-agent install` (which re-applies service settings and
-# the data-directory ACLs) and starts the service. It is idempotent: re-running it
-# updates an existing service without failing (brief WP2/WP11).
+#   install.ps1 -ConfigTemplate <path> [-KeyFile <path>] [-BinaryPath <path>]
 #
-# The agent never replaces its own binary. To upgrade: stop the service, copy the
-# new dsc-agent.exe over the old one, run install.ps1 again, start the service.
+#   -ConfigTemplate  config.json for this site. Mandatory when the node has no
+#                    config.json yet; an existing config.json is never overwritten.
+#                    There is no built-in server URL.
+#   -KeyFile         one-shot registration key file; the agent deletes it after
+#                    reading. DSC_AGENT_KEY is accepted too. Without a key the node
+#                    is not enrolled and the command to run is printed.
+#   -BinaryPath      dsc-agent.exe to install (default: next to this script).
+#   -ProgramDir, -DataDir   other directories, for the tests of this script only.
 #
-# VERIFY(WP11): run on a real node and confirm the service installs/runs/stops
-# cleanly and the ACL read-back succeeds; confirmed in the Windows lab.
+# Order: checks (nothing is changed), stop the service, copy the binary, write
+# config.json, "dsc-agent install", "dsc-agent lcm neutralise", "dsc-agent enroll",
+# start the service. The script stops at the first failure. The LCM is neutralised
+# before the enrolment because registering replaces the certificate the LCM uses: if
+# that step fails, the node is not enrolled and the service is not started.
 #
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File install.ps1 [-BinaryPath <path>] [-KeyFile <path>]
-#
-#   -BinaryPath  Path to the dsc-agent.exe to install (defaults to the script dir).
-#   -KeyFile     One-shot registration key file, passed to `dsc-agent enroll
-#                --key-file`; the agent deletes it after reading. When omitted the
-#                agent reads the key from standard input or DSC_AGENT_KEY.
-
+# Upgrade: run it again with the new binary. The agent never replaces its own binary.
+# VERIFY(V-037): twice on a node, and once with the LCM busy.
 [CmdletBinding()]
 param(
-    [string]$BinaryPath = "",
-    [string]$KeyFile = ""
+    [string]$ConfigTemplate = '',
+    [string]$KeyFile = '',
+    [string]$BinaryPath = '',
+    [string]$ProgramDir = 'C:\Program Files\DscAgent',
+    [string]$DataDir = 'C:\ProgramData\DscAgent'
 )
 
-$ErrorActionPreference = "Stop"
+$ErrorActionPreference = 'Stop'
 
-$programDir = "C:\Program Files\DscAgent"
-$dataDir    = "C:\ProgramData\DscAgent"
-$exe        = Join-Path $programDir "dsc-agent.exe"
-
-if (-not (Test-Path $programDir)) {
-    New-Item -ItemType Directory -Path $programDir -Force | Out-Null
+# $ErrorActionPreference does not cover native programs: check each exit code.
+function Invoke-Agent([string]$exe, [string[]]$arguments, [string]$consequence) {
+    & $exe @arguments
+    if ($LASTEXITCODE -ne 0) {
+        throw "'dsc-agent $($arguments -join ' ')' failed with exit code $LASTEXITCODE. $consequence"
+    }
 }
 
-if ($BinaryPath -eq "") {
-    $BinaryPath = Join-Path $PSScriptRoot "dsc-agent.exe"
-}
-if (-not (Test-Path $BinaryPath)) {
-    throw "binary not found: $BinaryPath"
-}
-
-# Lay down the binary. Stop a running service first so the file is not locked; the
-# service is not replaced by itself (the agent never replaces its own binary).
-$svc = Get-Service -Name "DscAgent" -ErrorAction SilentlyContinue
-if ($svc -and $svc.Status -ne "Stopped") {
-    Stop-Service -Name "DscAgent" -Force
-}
-
-Copy-Item -Path $BinaryPath -Destination $exe -Force
-
-# Write a default config if there is none yet. Any existing config is preserved so
-# re-running install never silently overwrites operator settings.
-$config = Join-Path $dataDir "config.json"
-if (-not (Test-Path $config)) {
-    New-Item -ItemType Directory -Path $dataDir -Force | Out-Null
-    @'
-{
-  "server_url": "https://dsc.contoso.local:8080",
-  "log_level": "info",
-  "log_max_mb": 10,
-  "log_files": 5,
-  "mof_retention": 3,
-  "enrolment_timeout_hours": 72,
-  "proxy": { "url": "", "bypass": ["<local>"], "credential_ref": "" },
-  "policy": {
-    "configuration_mode": "ApplyAndMonitor",
-    "refresh_interval_minutes": 30,
-    "consistency_interval_minutes": 15,
-    "reboot_if_needed": false,
-    "action_after_reboot": "ContinueConfiguration",
-    "allow_module_overwrite": false,
-    "max_download_mb": 500,
-    "status_retention_days": 10
-  }
-}
-'@ | Set-Content -Path $config -Encoding UTF8
+# Write-RebootDifference warns when the LCM, before it is neutralised, treats reboots
+# otherwise than the new configuration of the agent. Nothing is changed.
+function Write-RebootDifference {
+    $text = & $exe @($global + @('lcm', 'show')) | Out-String
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'The LCM settings could not be read to compare the reboot settings.'; return }
+    $lcm = ConvertFrom-Json -InputObject $text
+    if ($lcm.refresh_mode -eq 'Push' -and $lcm.configuration_mode -eq 'ApplyOnly' -and $lcm.action_after_reboot -eq 'StopConfiguration') {
+        return # already neutral: these are not the settings of the administrator
+    }
+    $policy = (ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($config))).policy
+    $reboot = $false; $action = 'ContinueConfiguration' # the defaults of the agent
+    if ($null -ne $policy.reboot_if_needed) { $reboot = [bool]$policy.reboot_if_needed }
+    if ($policy.action_after_reboot) { $action = [string]$policy.action_after_reboot }
+    if ([bool]$lcm.reboot_node_if_needed -ne $reboot) {
+        Write-Warning "The LCM has RebootNodeIfNeeded = $([bool]$lcm.reboot_node_if_needed); the agent will use reboot_if_needed = $reboot."
+    }
+    if ($lcm.action_after_reboot -and $lcm.action_after_reboot -ne $action) {
+        Write-Warning "The LCM has ActionAfterReboot = $($lcm.action_after_reboot); the agent will use action_after_reboot = $action."
+    }
 }
 
-# Install/update the service and ACLs (idempotent).
-& $exe install
+# --- 1. Checks: nothing is changed before all of them pass -------------------
+if (-not [Environment]::Is64BitProcess) { throw 'Run this script in a 64-bit PowerShell. Nothing was changed.' }
+if ($BinaryPath -eq '') { $BinaryPath = Join-Path $PSScriptRoot 'dsc-agent.exe' }
+if (-not (Test-Path -LiteralPath $BinaryPath -PathType Leaf)) { throw "Binary not found: $BinaryPath. Nothing was changed." }
+$BinaryPath = (Resolve-Path -LiteralPath $BinaryPath).ProviderPath
+if ($KeyFile -ne '') {
+    if (-not (Test-Path -LiteralPath $KeyFile -PathType Leaf)) { throw "Key file not found: $KeyFile. Nothing was changed." }
+    $KeyFile = (Resolve-Path -LiteralPath $KeyFile).ProviderPath
+}
 
-# Attempt enrolment. The registration key is never persisted by the agent beyond a
-# machine-DPAPI-protected pending file, and is never logged. If enrolment cannot
-# complete now (server unreachable, deny mode, ...) the service retries while the
-# pending key exists.
-if ($KeyFile -ne "") {
-    & $exe enroll --key-file $KeyFile
+$exe = Join-Path $ProgramDir 'dsc-agent.exe'
+$config = Join-Path $DataDir 'config.json'
+$writeConfig = -not (Test-Path -LiteralPath $config)
+$toValidate = $config
+if ($writeConfig) {
+    if ($ConfigTemplate -eq '') { throw "This node has no $config`: -ConfigTemplate is mandatory. Nothing was changed." }
+    if (-not (Test-Path -LiteralPath $ConfigTemplate -PathType Leaf)) { throw "Template not found: $ConfigTemplate. Nothing was changed." }
+    $toValidate = (Resolve-Path -LiteralPath $ConfigTemplate).ProviderPath
+} elseif ($ConfigTemplate -ne '') {
+    Write-Host "Keeping the existing $config; the template is not used."
+}
+Invoke-Agent $BinaryPath @('config', 'validate', $toValidate) 'Nothing was changed.'
+
+# --- 2. Service, binary, configuration ---------------------------------------
+$service = Get-Service -Name 'DscAgent' -ErrorAction SilentlyContinue
+if ($service -and $service.Status -ne 'Stopped') { Stop-Service -Name 'DscAgent' -Force }
+
+if (-not (Test-Path -LiteralPath $ProgramDir)) { New-Item -ItemType Directory -Path $ProgramDir | Out-Null }
+if ($BinaryPath -ne $exe) { Copy-Item -LiteralPath $BinaryPath -Destination $exe -Force }
+if ($writeConfig) {
+    if (-not (Test-Path -LiteralPath $DataDir)) { New-Item -ItemType Directory -Path $DataDir | Out-Null }
+    # No byte-order mark: Set-Content -Encoding UTF8 of Windows PowerShell writes one.
+    [IO.File]::WriteAllText($config, [IO.File]::ReadAllText($toValidate), (New-Object Text.UTF8Encoding($false)))
+}
+
+# --- 3 to 6. Agent -----------------------------------------------------------
+$global = @()
+if ($DataDir -ne 'C:\ProgramData\DscAgent') { $global = @('--config', $config) }
+Invoke-Agent $exe ($global + @('install')) 'The node is not enrolled and the service is not started.'
+if ($writeConfig) { Write-RebootDifference }
+Invoke-Agent $exe ($global + @('lcm', 'neutralise')) 'The node is not enrolled and the service is not started.'
+if ($KeyFile -ne '') {
+    Invoke-Agent $exe ($global + @('enroll', '--key-file', $KeyFile)) 'The service is not started.'
+} elseif ($env:DSC_AGENT_KEY) {
+    Invoke-Agent $exe ($global + @('enroll')) 'The service is not started.'
 } else {
-    & $exe enroll
+    Write-Host "No registration key given. To enrol this node, run: & '$exe' enroll --key-file <path>"
 }
-
-# Start the service if it is installed.
-if (Get-Service -Name "DscAgent" -ErrorAction SilentlyContinue) {
-    Start-Service -Name "DscAgent"
-    Write-Host "DscAgent service installed and started."
-} else {
-    Write-Host "DscAgent service installed (not started)."
-}
+Start-Service -Name 'DscAgent'
+Write-Host 'The DscAgent service is installed and started.'
+exit 0

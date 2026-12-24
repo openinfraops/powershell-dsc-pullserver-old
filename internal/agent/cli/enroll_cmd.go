@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // envAgentKey is the environment variable that may carry the registration key.
@@ -50,6 +51,20 @@ func (a *App) runEnroll(args []string) int {
 		}
 	}
 
+	// Check the LCM before the key is read, so that a one-shot key file is not
+	// consumed for nothing (F5).
+	ctx, cancelCtx := context.WithTimeout(context.Background(), 5*time.Minute)
+	defer cancelCtx()
+	switch status, err := a.checkLcm(ctx); status {
+	case state.LCMNeutral:
+	case state.LCMNotNeutral:
+		a.errorf("enroll: the LCM is not neutral; %s first", neutraliseHint)
+		return 1
+	default:
+		a.errorf("enroll: cannot read the LCM: %v", err)
+		return 1
+	}
+
 	key, cleanup, err := a.readRegistrationKey(keyFile)
 	if err != nil {
 		a.errorf("enroll: %v", err)
@@ -59,19 +74,13 @@ func (a *App) runEnroll(args []string) int {
 	// Attempt registration immediately (WP1). The key is stored as a pending
 	// DPAPI blob only if registration does not succeed yet; on success it is
 	// destroyed and the node is recorded as enrolled (§7.2).
-	ctx, cancelCtx := context.WithTimeout(context.Background(), 60*time.Second)
-	defer cancelCtx()
 	res, rerr := a.attemptEnrol(ctx, key)
 	if rerr == nil && res.Outcome == enrol.OutcomeEnrolled {
 		if err := cleanup(); err != nil {
 			a.errorf("enroll: warning: %v", err)
 		}
-		if err := a.enrolmentStore().Clear(); err != nil {
-			a.errorf("enroll: clear pending key: %v", err)
-			return 1
-		}
-		if err := a.completeEnrolment(ctx, res.AgentID); err != nil {
-			a.errorf("enroll: registered but LCM neutralise failed: %v", err)
+		if err := a.completeEnrolment(res.AgentID); err != nil {
+			a.errorf("enroll: %v", err)
 			return 1
 		}
 		fmt.Fprintln(a.Stdout, "enrolment successful")

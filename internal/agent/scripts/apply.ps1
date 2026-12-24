@@ -1,13 +1,13 @@
-# apply.ps1 - apply a downloaded MOF to the LCM and report the result as JSON.
-# The agent hands over a per-run DIRECTORY that contains the MOF named
-# <target>.mof (the file name Start-DscConfiguration expects for this server:
-# <computername>.mof or localhost.mof). Start-DscConfiguration -Path takes the
-# containing directory, NOT the file (review F5).
+# apply.ps1 - apply a downloaded MOF with the LCM and report the result as JSON.
+# Start-DscConfiguration -Path takes the DIRECTORY that holds <target>.mof.
 # Arguments (allow-listed by psrun):
-#   -RunDir <path>   absolute path to the directory containing <target>.mof
-#   -ModulePath <path>  optional module install root (unused by the LCM apply)
-#   -Force   re-apply even if the LCM reports the config is already present
-# Only one JSON object is written to stdout; diagnostics go to stderr.
+#   -RunDir <path>      absolute path of the directory that holds the MOF
+#   -ModulePath <path>  accepted for compatibility, not used by the apply
+#   -Force              always passed by the agent: an apply can be refused while
+#                       the LCM holds a pending configuration
+# stdout is one JSON object with the same keys on every path: Status (Success or
+# Failure), RebootRequested, Errors (strings), StatusData ([] or one string).
+# Exit code 0 for Success, 1 otherwise.
 param(
     [Parameter(Mandatory=$true)]
     [string]$RunDir,
@@ -17,76 +17,130 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-function Write-Json([hashtable]$o) {
-    Write-Output (ConvertTo-Json -Compress -InputObject $o)
+# >>> shared: ascii-json
+function ConvertTo-AsciiJson([string]$json) {
+    # Windows PowerShell writes a redirected stdout in the console code page, not in
+    # UTF-8. Pure ASCII is the same in both. It also covers the JSON string that is
+    # inside StatusData.
+    return [regex]::Replace($json, '[^\x00-\x7F]', { param($m) '\u{0:x4}' -f [int][char]$m.Value })
+}
+# <<< shared: ascii-json
+
+# >>> shared: resource-list
+function ConvertTo-ResourceList($items, [bool]$inState) {
+    # Callers wrap the call in @() so that zero or one resource is still a JSON
+    # array. "return ,$out" is avoided: Windows PowerShell 5.1 can print such an
+    # array as {"value":[...],"Count":n}.
+    foreach ($r in @($items)) {
+        if ($null -eq $r) { continue }
+        $state = $inState
+        if ($null -ne $r.InDesiredState) { $state = [bool]$r.InDesiredState }
+        [ordered]@{
+            ResourceId = [string]$r.ResourceId; ResourceName = [string]$r.ResourceName
+            InstanceName = [string]$r.InstanceName; ModuleName = [string]$r.ModuleName
+            ConfigurationName = [string]$r.ConfigurationName
+            InDesiredState = $state; StateChanged = [bool]$r.StateChanged
+            RebootRequested = [bool]$r.RebootRequested; Error = [string]$r.Error
+        }
+    }
+}
+# <<< shared: resource-list
+
+# >>> shared: status-entry
+function New-StatusEntry($run) {
+    # One JSON *string*: the server unmarshals each StatusData element from a string.
+    $start = ''; $end = ''
+    if ($null -ne $run.StartDate) {
+        $start = $run.StartDate.ToUniversalTime().ToString('o')
+        $end = $run.StartDate.AddSeconds([double]$run.DurationInSeconds).ToUniversalTime().ToString('o')
+    }
+    $entry = [ordered]@{
+        MetaData = [string]$run.MetaData; JobID = [string]$run.JobID
+        Status = [string]$run.Status; Type = [string]$run.Type; Mode = [string]$run.Mode
+        StartDate = $start; EndDate = $end
+        DurationInSeconds = [string]$run.DurationInSeconds
+        NumberOfResources = [string]$run.NumberOfResources
+        RebootRequested = [string][bool]$run.RebootRequested
+        Error = [string]$run.Error
+        ResourcesInDesiredState = @(ConvertTo-ResourceList $run.ResourcesInDesiredState $true)
+        ResourcesNotInDesiredState = @(ConvertTo-ResourceList $run.ResourcesNotInDesiredState $false)
+    }
+    return (ConvertTo-Json -Compress -Depth 5 -InputObject $entry)
+}
+# <<< shared: status-entry
+
+function Write-Result([bool]$ok, [bool]$reboot, [string[]]$errors, [string[]]$statusData) {
+    $status = 'Failure'; $code = 1
+    if ($ok) { $status = 'Success'; $code = 0 }
+    $out = [ordered]@{
+        Status          = $status
+        RebootRequested = $reboot
+        Errors          = @($errors | Where-Object { $_ })
+        StatusData      = @($statusData | Where-Object { $_ })
+    }
+    Write-Output (ConvertTo-AsciiJson (ConvertTo-Json -Compress -Depth 5 -InputObject $out))
+    exit $code
 }
 
 if (-not (Test-Path -LiteralPath $RunDir -PathType Container)) {
-    [Console]::Error.WriteLine("apply: run directory not found: $RunDir")
-    Write-Json @{ Status = 'Failure'; Error = 'apply: run directory not found' }
-    exit 1
+    Write-Result $false $false @('apply: run directory not found') @()
+}
+# Exactly one .mof, so that a stray file is never applied.
+$mof = @(Get-ChildItem -LiteralPath $RunDir -Filter '*.mof' -File)
+if ($mof.Count -ne 1) {
+    Write-Result $false $false @("apply: $($mof.Count) .mof files in the run directory, want 1") @()
 }
 
-# Locate the MOF in the run directory. We look for exactly one .mof so a stray
-# file cannot be picked up; the agent names it <target>.mof.
-$mof = Get-ChildItem -LiteralPath $RunDir -Filter '*.mof' -File -ErrorAction SilentlyContinue
-if ($null -eq $mof -or $mof.Count -eq 0) {
-    [Console]::Error.WriteLine("apply: no .mof in run directory: $RunDir")
-    Write-Json @{ Status = 'Failure'; Error = 'apply: no .mof in run directory' }
-    exit 1
+# DSC keeps StartDate to the second at best: compare with the whole second.
+$started = (Get-Date).ToUniversalTime()
+$started = $started.AddTicks(-($started.Ticks % [TimeSpan]::TicksPerSecond))
+
+# The warning stream is written to stdout by "powershell -File" and would break
+# the JSON: stream 3 is redirected on every DSC cmdlet. A preference variable is
+# not inherited by module functions.
+$errors = @()
+$params = @{ Path = $RunDir; Wait = $true; Verbose = $false; ErrorAction = 'Stop' }
+if ($Force) { $params.Force = $true }
+try {
+    Start-DscConfiguration @params 3>$null | Out-Null
+} catch {
+    # Usual when a resource fails: the run status is still read and reported.
+    $errors += [string]$_.Exception.Message
 }
-if ($mof.Count -gt 1) {
-    [Console]::Error.WriteLine("apply: multiple .mof files in run directory: $RunDir")
-    Write-Json @{ Status = 'Failure'; Error = 'apply: ambiguous MOF in run directory' }
-    exit 1
+
+$run = $null
+try {
+    $run = @(Get-DscConfigurationStatus -ErrorAction Stop 3>$null)[0]
+} catch {
+    $errors += "Get-DscConfigurationStatus failed: $($_.Exception.Message)"
+}
+if ($null -eq $run -or $null -eq $run.StartDate -or $run.StartDate.ToUniversalTime() -lt $started) {
+    $errors += 'no run status for this apply'
+    Write-Result $false $false $errors @()
+}
+$data = @(New-StatusEntry $run)
+$ok = ($errors.Count -eq 0)
+if ([string]$run.Status -ne 'Success') {
+    $ok = $false
+    $errors += "run status is '$($run.Status)'"
+    if ($run.Error) { $errors += [string]$run.Error }
+}
+
+# A run that waits for a reboot is legitimately out of state: do not test it.
+if ([bool]$run.RebootRequested) {
+    Write-Result $ok $true $errors $data
 }
 
 try {
-    $params = @{ Path = $RunDir; Wait = $true; Verbose = $false; ErrorAction = 'Stop' }
-    if ($Force) { $params.Force = $true }
-    Start-DscConfiguration @params | Out-Null
-
-    # A successful Start-DscConfiguration does not mean the node is compliant
-    # (it may have failed a resource); the authoritative answer comes from the
-    # last run status and a configuration test, never from a hard-coded value.
-    $statusRun = Get-DscConfigurationStatus -ErrorAction Stop
-    $status = 'Failure'
-    $reboot = $false
-    $errors = @()
-    $statusData = @()
-    if ($null -ne $statusRun) {
-        $status = [string]$statusRun.Status
-        $reboot = [bool]$statusRun.RebootRequested
-        if ($statusRun.StatusData) { $statusData = @($statusRun.StatusData) }
-        if ($statusRun.Errors) {
-            foreach ($e in $statusRun.Errors) { $errors += [string]$e }
-        }
+    $test = Test-DscConfiguration -Detailed -ErrorAction Stop 3>$null
+    if ($null -eq $test) { throw 'no result' }
+    if (-not [bool]$test.InDesiredState) {
+        $ok = $false
+        $ids = @($test.ResourcesNotInDesiredState | Where-Object { $null -ne $_ } | ForEach-Object { [string]$_.ResourceId })
+        $errors += "not in the desired state after the apply: $($ids -join ', ')"
     }
-
-    # Cross-check with the configuration test so a resource that failed is never
-    # reported as success (review F3: a failed apply must not validate the node).
-    $test = Test-DscConfiguration -ErrorAction Stop
-    if ($null -eq $test -or -not [bool]$test.InDesiredState) {
-        $status = 'Failure'
-        $errors += 'Test-DscConfiguration reported the node is not in the desired state'
-    } elseif ($status -ne 'Success') {
-        # The test passed but the run status is not success; trust the test only
-        # when the run status is absent, otherwise keep the run status.
-        if ([string]::IsNullOrEmpty($status) -or $status -eq 'OK') {
-            $status = 'Success'
-        }
-    }
-
-    Write-Json @{
-        Status          = $status
-        RebootRequested = $reboot
-        Errors          = $errors
-        StatusData      = $statusData
-    }
-    if ($status -ne 'Success') { exit 1 }
-    exit 0
 } catch {
-    [Console]::Error.WriteLine("apply: $($_.Exception.Message)")
-    Write-Json @{ Status = 'Failure'; Error = $_.Exception.Message }
-    exit 1
+    $ok = $false
+    $errors += "Test-DscConfiguration could not run: $($_.Exception.Message)"
 }
+Write-Result $ok $false $errors $data

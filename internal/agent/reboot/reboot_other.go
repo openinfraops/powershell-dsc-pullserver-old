@@ -2,7 +2,10 @@
 
 package reboot
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // newPlatformDetector returns a stub detector on non-Windows platforms. The
 // dsc-agent is Windows-only; this keeps it testable and cross-compilable.
@@ -20,6 +23,6 @@ func trigger(ctx context.Context) error {
 	return ErrNotSupported
 }
 
-func resume(ctx context.Context) error {
-	return ErrNotSupported
+func bootTime() (time.Time, error) {
+	return time.Time{}, ErrNotSupported
 }

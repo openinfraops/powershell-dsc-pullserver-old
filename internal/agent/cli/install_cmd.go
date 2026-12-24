@@ -2,14 +2,15 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"os"
 	"path/filepath"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // runInstall installs the DscAgent service. On a non-Windows build it reports
@@ -20,20 +21,17 @@ func (a *App) runInstall(args []string) int {
 		a.errorf("install: %v", err)
 		return 1
 	}
-	// Write the default configuration template only when none exists (brief
-	// WP11 / V-037); never overwrite an operator's config. The agent must be
-	// installable before the operator supplies the real server_url.
-	created, err := config.EnsureDefaultConfig(a.ConfigPath)
-	if err != nil {
-		a.errorf("install: write default config: %v", err)
+	// The agent never invents a server: without a valid configuration nothing is
+	// changed on the node (F12).
+	if _, err := config.Load(a.ConfigPath); err != nil {
+		if os.IsNotExist(err) {
+			a.errorf("install: %s is missing; write it first. Nothing was changed.", a.ConfigPath)
+		} else {
+			a.errorf("install: %s is not valid: %v. Nothing was changed.", a.ConfigPath, err)
+		}
 		return 1
 	}
-	if created {
-		fmt.Fprintf(a.Stdout, "wrote default config %s (edit server_url before enrolling)\n", a.ConfigPath)
-	} else {
-		fmt.Fprintf(a.Stdout, "config %s already exists\n", a.ConfigPath)
-	}
-	if err := installer.Install(a.installOptions(exe)); err != nil {
+	if err := a.installService(a.installOptions(exe)); err != nil {
 		a.errorf("install: %v", err)
 		return 1
 	}
@@ -60,11 +58,18 @@ func (a *App) runUninstall(args []string) int {
 		}
 	}
 
+	// Stop the service first: it must not run a cycle, or write its state, while the
+	// LCM is being restored (F13).
+	if err := a.stopService(); err != nil {
+		a.errorf("uninstall: %v. Nothing was changed.", err)
+		return 1
+	}
+
 	// Restore the LCM before removing the service, unless the operator asked to
 	// keep it neutral. Failure to restore is a warning, not a hard stop: the
 	// service must still be removable (WP4.8 / brief §7.7).
 	if !keepNeutral {
-		if err := a.restoreLCMBestEffort(); err != nil {
+		if err := a.restoreLCMForUninstall(); err != nil {
 			a.errorf("uninstall: restore lcm: %v (continuing)", err)
 		}
 	}
@@ -80,7 +85,7 @@ func (a *App) runUninstall(args []string) int {
 		a.errorf("uninstall: %v", err)
 		return 1
 	}
-	if err := installer.Uninstall(a.installOptions(exe), purge); err != nil {
+	if err := a.uninstallService(a.installOptions(exe), purge); err != nil {
 		a.errorf("uninstall: %v", err)
 		return 1
 	}
@@ -88,23 +93,14 @@ func (a *App) runUninstall(args []string) int {
 	return 0
 }
 
-// restoreLCMBestEffort re-applies the persisted previous LCM settings, then
-// clears them. It is a no-op (no error) when there is nothing recorded. It is
-// used by uninstall to reverse the neutralisation (WP8, review F6).
-func (a *App) restoreLCMBestEffort() error {
-	st, err := a.stateStore().Load()
-	if err != nil {
-		return fmt.Errorf("load state: %w", err)
-	}
-	if st.LCMPrevious == nil {
-		return nil
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+// restoreLCMForUninstall reverses the neutralisation. Nothing recorded is not an
+// error: the LCM was never neutralised by this agent.
+func (a *App) restoreLCMForUninstall() error {
+	ctx, cancel := context.WithTimeout(context.Background(), lcmTimeout)
 	defer cancel()
-	if err := a.lcmManager().Restore(ctx, *st.LCMPrevious); err != nil {
-		return fmt.Errorf("restore lcm: %w", err)
+	if err := a.restoreLCM(ctx); err != nil && !errors.Is(err, errNothingToRestore) {
+		return err
 	}
-	_ = a.stateStore().Update(func(s *state.State) error { s.LCMPrevious = nil; return nil })
 	return nil
 }
 
@@ -126,4 +122,26 @@ func (a *App) installOptions(exe string) installer.Options {
 		WorkDir:    filepath.Join(dataDir, "work"),
 		LogDir:     filepath.Join(dataDir, "logs"),
 	}
+}
+
+// installService creates or updates the service. It is injectable for tests.
+func (a *App) installService(opts installer.Options) error {
+	if a.Install != nil {
+		return a.Install(opts)
+	}
+	return installer.Install(opts)
+}
+
+func (a *App) stopService() error {
+	if a.StopService != nil {
+		return a.StopService()
+	}
+	return installer.StopService()
+}
+
+func (a *App) uninstallService(opts installer.Options, purge bool) error {
+	if a.Uninstall != nil {
+		return a.Uninstall(opts, purge)
+	}
+	return installer.Uninstall(opts, purge)
 }

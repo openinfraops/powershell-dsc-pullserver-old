@@ -11,7 +11,7 @@ func TestStatusGetConfigurationApplies(t *testing.T) {
 	pull := &fakePuller{action: actionGet("web"), mof: []byte("// mof")}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -26,7 +26,7 @@ func TestStatusOKDoesNotApply(t *testing.T) {
 	pull := &fakePuller{action: actionOK("web")}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -50,7 +50,7 @@ func TestUnknownStatusDoesNotApply(t *testing.T) {
 	}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -62,9 +62,9 @@ func TestUnknownStatusDoesNotApply(t *testing.T) {
 	if pull.contentCalls != 0 {
 		t.Fatalf("content calls = %d, want 0 for an unknown status", pull.contentCalls)
 	}
-	// No configuration was applied, so the run reports InDesiredState.
-	if pull.report == nil || pull.report.Status != "InDesiredState" {
-		t.Fatalf("report status = %q, want InDesiredState", pull.report.Status)
+	// Nothing was applied on a healthy node: the wire status is Success (F3).
+	if pull.report == nil || pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success", pull.report.Status)
 	}
 }
 
@@ -72,16 +72,13 @@ func TestUnknownStatusAddsWarningMarker(t *testing.T) {
 	pull := &fakePuller{
 		action: &ActionResponse{
 			NodeStatus: "Apply",
-			Details: []ActionDetail{
-				{ConfigurationName: "web", Status: "Bogus"},
-				{ConfigurationName: "other", Status: "AlsoBogus"},
-			},
+			Details:    []ActionDetail{{ConfigurationName: "web", Status: "Bogus"}},
 		},
 		mof: []byte("// mof"),
 	}
 	e, _, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {

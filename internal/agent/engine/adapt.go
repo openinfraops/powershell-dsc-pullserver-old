@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/psrun"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 )
@@ -95,98 +96,145 @@ func NewScripter(r *psrun.Runner) Scripter {
 	return &scriptAdapter{r: r}
 }
 
-// Apply runs apply.ps1 against the per-run directory and maps the JSON result to
-// an ApplyResult. A non-zero exit code is preserved as a failure signal (F3).
+// Apply runs apply.ps1 against the per-run directory. A non-zero exit code is
+// always a failure, whatever the JSON says; without JSON the escaped stderr is
+// the reason. The error return is for a script that could not be run or whose
+// output breaks the contract. -Force is always passed: an apply can be refused while
+// the LCM holds a pending configuration.
 func (s *scriptAdapter) Apply(ctx context.Context, runDir string) (ApplyResult, error) {
-	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-RunDir", runDir}})
+	res, err := s.r.Run(ctx, psrun.Script{Name: "apply", Args: []string{"-RunDir", runDir, "-Force"}})
 	if err != nil {
 		return ApplyResult{}, err
 	}
-	out := ApplyResult{
-		Status:          jsonString(res.Value, "Status"),
-		RebootRequested: jsonBool(res.Value, "RebootRequested"),
-		Errors:          jsonStrings(res.Value, "Errors"),
-		StatusData:      jsonStrings(res.Value, "StatusData"),
+	if res.ExitCode != 0 && res.Value == nil {
+		return ApplyResult{Status: report.StatusFailed, Errors: []string{scriptFailure("apply", res).Error()}}, nil
 	}
-	// A non-zero exit code or a non-success status is a failure, never a success.
+	f := scriptFields{script: "apply", v: res.Value}
+	out := ApplyResult{
+		Status:          f.str("Status"),
+		RebootRequested: f.boolean("RebootRequested"),
+		Errors:          f.strings("Errors"),
+		StatusData:      f.strings("StatusData"),
+	}
+	if f.err != nil {
+		return ApplyResult{}, f.err
+	}
 	if res.ExitCode != 0 {
-		if out.Status == "" {
-			out.Status = "Failure"
-		}
-		out.Errors = append(out.Errors, fmt.Sprintf("apply script exited with code %d", res.ExitCode))
+		out.Status = report.StatusFailed
+		out.Errors = append(out.Errors, fmt.Sprintf("the apply script exited with code %d", res.ExitCode))
 	}
 	return out, nil
 }
 
-// TestState runs test-state.ps1 and maps the result.
+// TestState runs test-state.ps1. A non-zero exit code means that the check could
+// not run: it is an error, never "out of the desired state".
 func (s *scriptAdapter) TestState(ctx context.Context) (TestResult, error) {
 	res, err := s.r.Run(ctx, psrun.Script{Name: "test-state", Args: []string{"-Json"}})
 	if err != nil {
 		return TestResult{}, err
 	}
-	return TestResult{
-		InDesiredState: jsonBool(res.Value, "InDesiredState"),
-		Errors:         jsonStrings(res.Value, "Errors"),
-	}, nil
+	if res.ExitCode != 0 {
+		return TestResult{}, scriptFailure("test-state", res)
+	}
+	f := scriptFields{script: "test-state", v: res.Value}
+	out := TestResult{
+		InDesiredState:             f.boolean("InDesiredState"),
+		ResourcesInDesiredState:    f.objects("ResourcesInDesiredState"),
+		ResourcesNotInDesiredState: f.objects("ResourcesNotInDesiredState"),
+	}
+	return out, f.err
 }
 
-// Report runs report.ps1 and maps the collected run status.
+// Report runs report.ps1. A non-zero exit code means that the status cannot be
+// read and is an error; an empty history is a valid answer with an empty Status.
 func (s *scriptAdapter) Report(ctx context.Context) (RunStatus, error) {
 	res, err := s.r.Run(ctx, psrun.Script{Name: "report", Args: []string{"-Json"}})
 	if err != nil {
 		return RunStatus{}, err
 	}
-	return RunStatus{
-		JobId:           jsonString(res.Value, "JobId"),
-		Status:          jsonString(res.Value, "Status"),
-		StartTime:       jsonString(res.Value, "StartTime"),
-		EndTime:         jsonString(res.Value, "EndTime"),
-		RebootRequested: jsonBool(res.Value, "RebootRequested"),
-		Errors:          jsonStrings(res.Value, "Errors"),
-		StatusData:      jsonStrings(res.Value, "StatusData"),
-	}, nil
+	if res.ExitCode != 0 {
+		return RunStatus{}, scriptFailure("report", res)
+	}
+	f := scriptFields{script: "report", v: res.Value}
+	out := RunStatus{
+		JobId:           f.str("JobId"),
+		Status:          f.str("Status"),
+		RebootRequested: f.boolean("RebootRequested"),
+		Errors:          f.strings("Errors"),
+		StatusData:      f.strings("StatusData"),
+	}
+	return out, f.err
 }
 
-// jsonString reads a string field from a JSON map (empty when missing).
-func jsonString(m map[string]any, key string) string {
-	if v, ok := m[key]; ok {
-		if s, ok := v.(string); ok {
-			return s
-		}
-		if f, ok := v.(float64); ok {
-			return fmt.Sprintf("%v", f)
-		}
-	}
-	return ""
+// scriptFailure is the error of a script that exited with a non-zero code. Its
+// stderr is untrusted text and is escaped.
+func scriptFailure(name string, res psrun.Result) error {
+	return fmt.Errorf("script %s exited with code %d: %s", name, res.ExitCode, logx.Escape(string(res.Stderr)))
 }
 
-// jsonBool reads a bool field (false when missing or non-bool).
-func jsonBool(m map[string]any, key string) bool {
-	if v, ok := m[key]; ok {
-		if b, ok := v.(bool); ok {
-			return b
-		}
-	}
-	return false
+// scriptFields reads typed fields from the JSON object of a script. A missing
+// field or one of another type is an error (the first one is kept in err): it is
+// never dropped, because a silently empty field looks like a healthy answer.
+type scriptFields struct {
+	script string
+	v      map[string]any
+	err    error
 }
 
-// jsonStrings reads a string slice field; a single string is wrapped.
-func jsonStrings(m map[string]any, key string) []string {
-	if v, ok := m[key]; ok {
-		switch t := v.(type) {
-		case []any:
-			out := make([]string, 0, len(t))
-			for _, e := range t {
-				if s, ok := e.(string); ok {
-					out = append(out, s)
-				}
-			}
-			return out
-		case string:
-			if t != "" {
-				return []string{t}
-			}
-		}
+func (f *scriptFields) fail(key, want string) {
+	if f.err == nil {
+		f.err = fmt.Errorf("script %s: field %q is missing or is not %s", f.script, key, want)
 	}
-	return nil
+}
+
+func (f *scriptFields) str(key string) string {
+	s, ok := f.v[key].(string)
+	if !ok {
+		f.fail(key, "a string")
+	}
+	return s
+}
+
+func (f *scriptFields) boolean(key string) bool {
+	b, ok := f.v[key].(bool)
+	if !ok {
+		f.fail(key, "a Boolean")
+	}
+	return b
+}
+
+func (f *scriptFields) strings(key string) []string {
+	list, ok := f.v[key].([]any)
+	if !ok {
+		f.fail(key, "an array of strings")
+		return nil
+	}
+	out := make([]string, 0, len(list))
+	for _, item := range list {
+		s, ok := item.(string)
+		if !ok {
+			f.fail(key, "an array of strings")
+			return nil
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+func (f *scriptFields) objects(key string) []Resource {
+	list, ok := f.v[key].([]any)
+	if !ok {
+		f.fail(key, "an array of objects")
+		return nil
+	}
+	out := make([]Resource, 0, len(list))
+	for _, item := range list {
+		m, ok := item.(map[string]any)
+		if !ok {
+			f.fail(key, "an array of objects")
+			return nil
+		}
+		out = append(out, m)
+	}
+	return out
 }

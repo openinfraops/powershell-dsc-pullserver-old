@@ -5,19 +5,16 @@ package engine
 import (
 	"context"
 	"crypto/rand"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"os"
-	"sort"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/apply"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
@@ -63,34 +60,31 @@ type Scripter interface {
 	// the real run result. It never fabricates success: a non-zero exit or a
 	// non-success Status is surfaced (review F3).
 	Apply(ctx context.Context, runDir string) (ApplyResult, error)
-	// TestState runs the consistency check and reports whether the node is in the
-	// desired state (review F7).
+	// TestState runs the consistency check. An error means that the check could not
+	// run, which is not the same as a drift.
 	TestState(ctx context.Context) (TestResult, error)
-	// Report collects the last run status for the SendReport payload, including
-	// the per-resource StatusData (review F4).
+	// Report returns the last DSC run of the node.
 	Report(ctx context.Context) (RunStatus, error)
 }
 
-// ApplyResult is the outcome of applying a configuration.
-type ApplyResult struct {
-	Status          string
-	RebootRequested bool
-	Errors          []string
-	StatusData      []string
-}
+// ApplyResult is what the apply script returned.
+type ApplyResult = apply.ScriptResult
 
-// TestResult is the outcome of a consistency check.
+// Resource is one resource of a check, as the script returns it.
+type Resource = report.Resource
+
+// TestResult is the outcome of a consistency check that ran.
 type TestResult struct {
-	InDesiredState bool
-	Errors         []string
+	InDesiredState             bool
+	ResourcesInDesiredState    []Resource
+	ResourcesNotInDesiredState []Resource
 }
 
-// RunStatus is the collected last-run status used to build a report.
+// RunStatus is the last DSC run as the node reports it. Status is empty when the
+// history is empty.
 type RunStatus struct {
 	JobId           string
 	Status          string
-	StartTime       string
-	EndTime         string
 	RebootRequested bool
 	Errors          []string
 	StatusData      []string
@@ -104,7 +98,6 @@ type ModuleInstaller interface {
 // StateStore persists agent state (satisfied by *state.Store).
 type StateStore interface {
 	Load() (state.State, error)
-	Save(st state.State) error
 	Update(fn func(*state.State) error) error
 }
 
@@ -130,27 +123,23 @@ type Engine struct {
 	// AgentVers is the agent version, placed in the DscAgent report marker.
 	AgentVers string
 
-	// Signer signs/verifies the applied-configuration checksum (brief §7.4, R8).
-	// It is optional: when nil the agent does not produce or verify a MOF
-	// signature (the integrity check degrades to the hash-only check). The
-	// production value is built from the agent's certificate key; the Windows
-	// non-exportable key is spike-gated (review S1).
-	Signer MofSigner
+	// Signer signs and verifies the applied configurations (brief 7.4, R9). When it is
+	// nil each report says so, and a configuration that has a signature is not trusted.
+	Signer mofstore.MofSigner
+	// signerProblem: in this run nothing could be signed or verified.
+	signerProblem bool
 
-	// Reboot handles pending/requested reboot detection and triggering (WP9). It
-	// is optional; when nil no reboot is performed.
+	// Reboot restarts the machine and gives its boot time (F11). When nil no reboot
+	// is performed or detected.
 	Reboot RebootHandler
-}
-
-// RebootHandler triggers a reboot after a run that requested one. It is
-// satisfied by the reboot package's trigger plus a resume mark. The engine only
-// reboots for a reboot the run itself requested (review S5); it never acts on an
-// unrelated pending OS reboot.
-type RebootHandler interface {
-	// Resume marks the run as resumable after reboot.
-	Resume(ctx context.Context) error
-	// TriggerReboot reboots the machine.
-	TriggerReboot(ctx context.Context) error
+	// LCM gives the LCMState a resume waits for. When nil it does not wait.
+	LCM LCMStater
+	// Disk reads the free space before a download. When nil it is not checked.
+	Disk DiskReader
+	// Sleep is the wait of the engine. Injectable for tests.
+	Sleep func(ctx context.Context, d time.Duration) error
+	// seenReboot is the job id of the last reboot that was logged as performed.
+	seenReboot string
 }
 
 // New returns an Engine bound to agentID with the given dependencies. The bound
@@ -169,6 +158,7 @@ func New(agentID string, cfg config.Config, work *paths.Layout, pull Puller, scr
 		Log:      log,
 		Now:      time.Now,
 		NewJobID: newGUID,
+		Sleep:    sleep,
 	}
 }
 
@@ -198,30 +188,32 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 		return ErrNotEnrolled
 	}
 
+	// The machine may have rebooted since the last run: with ContinueConfiguration the
+	// stored configuration comes first.
+	if handled, err := e.afterReboot(ctx, &st); handled || err != nil {
+		return err
+	}
+
 	start := e.Now()
 	jobID := e.newJobID()
-	st.LastRun.Type = runType
-	st.LastRun.Start = start
-	st.LastRun.Checksum = checksumForRun(st)
-	st.LastRun.Result = state.ResultOK
-	st.LastRun.ErrorCode = ""
-
+	e.beginRun(&st, runType, start)
 	if runType == state.RunTypeConsistency {
 		err = e.runConsistency(ctx, &st, jobID, start)
 	} else {
 		err = e.runRefresh(ctx, &st, jobID, start)
 	}
-	return e.noteRun(&st, start, err)
+	err = e.noteRun(&st, err)
+	e.rebootIfRequested(ctx, &st)
+	return err
 }
 
-// serverRefused reports whether err is a pull-refusal from the server (a 4xx
-// on a DSC request). A quarantined, trashed, pending-reregistration or gated
-// node answers 401/403/404; the agent must treat a non-2xx as "no change, retry
-// next cycle" and never delete or rewrite local state (R4). It follows the wrap
-// chain, so a wrapped dscpm error is still recognised.
-func serverRefused(err error) bool {
-	code := dscpm.HTTPStatus(err)
-	return code >= 400 && code < 500
+// beginRun starts the record of a run.
+func (e *Engine) beginRun(st *state.State, runType string, start time.Time) {
+	st.LastRun = state.RunInfo{Type: runType, Start: start, Checksum: recordedChecksum(st), Result: state.ResultOK}
+	e.signerProblem = e.Signer == nil
+	if e.Signer == nil {
+		e.event(logx.EventCertProblem, logx.LevelWarn, "sign", "no signer: the applied configuration is checked by its hash only", nil)
+	}
 }
 
 // runRefresh handles a pull cycle.
@@ -232,6 +224,8 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		if serverRefused(err) {
 			e.warn("pull", "server refused pull", map[string]any{"http_status": dscpm.HTTPStatus(err)})
 			st.LastRun.ErrorCode = "server_refused"
+		} else {
+			e.event(logx.EventServerUnreachable, logx.LevelWarn, "pull", "server unreachable", map[string]any{"error": logx.Escape(err.Error())})
 		}
 		return fmt.Errorf("engine: get dsc action: %w", err)
 	}
@@ -245,14 +239,14 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	if err := validateActionNames(action); err != nil {
 		return err
 	}
+	if several(action.Details) {
+		return e.refuseSeveral(ctx, st, jobID, start, state.RunTypeRefresh)
+	}
 	if len(action.Details) > 0 {
 		// Learn/refresh the bound names and drop any Configs entry no longer bound
 		// (R1). Files are not deleted here; retention (R5) handles cleanup.
 		updateBoundConfigs(st, action.Details)
-		if err := e.State.Update(func(s *state.State) error {
-			updateBoundConfigs(s, action.Details)
-			return nil
-		}); err != nil {
+		if err := e.saveState(st); err != nil {
 			return fmt.Errorf("engine: update bound configs: %w", err)
 		}
 	} else {
@@ -260,39 +254,15 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		e.warn("pull", "server returned no configuration details", nil)
 	}
 
-	appliedAny, repairFailures, applyFailures, refused, unknownStatuses := e.applyRequested(ctx, st, action)
+	at := e.applyRequested(ctx, st, action)
+	out := e.refreshOutcome(ctx, st, at)
 
-	// Report the run (always report, even when nothing was applied, so the server
-	// sees an InDesiredState/progress heartbeat).
-	rep := e.buildRunReport(ctx, st, jobID, start, appliedAny, repairFailures, applyFailures, unknownStatuses)
-	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
+	// Always report, even when nothing was applied, so the server sees the node.
+	rep := e.buildRunReport(st, jobID, start, &out, at, unknownStatusValues(action.Details))
+	if err := e.sendReport(ctx, st, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
-
-	// Reboot handling (WP9): only when the run requested one and the policy allows
-	// it. Other pending reboots are reported, never acted on (review S5).
-	if e.shouldReboot(rep) {
-		st.LastRun.Result = state.ResultReboot
-	}
-	st.LastRun.Checksum = checksumForRun(*st)
-
-	// A failed apply or an unrepaired integrity mismatch is a failed run (F3).
-	// The report was already sent so the server sees a Failure; the error
-	// propagates so the run is not "validated".
-	if applyFailures > 0 || repairFailures > 0 {
-		st.LastRun.Result = state.ResultFailed
-		if refused {
-			// The server refused the request (quarantine/gate/trash/pending). The
-			// agent retries at the next cycle and never fakes a local failure (R4).
-			st.LastRun.ErrorCode = "server_refused"
-		} else if repairFailures > 0 {
-			// A stored MOF failed integrity and could not be re-downloaded: the
-			// local copy is untrusted and the node is not in a trusted state (R6).
-			st.LastRun.ErrorCode = "mof_integrity_failure"
-		}
-		return fmt.Errorf("engine: %d configuration(s) failed to apply", applyFailures+repairFailures)
-	}
-	return nil
+	return e.recordOutcome(st, out)
 }
 
 // runConsistency handles a consistency cycle per the configuration mode (R3).
@@ -303,281 +273,64 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 		e.debug("consistency", "ApplyOnly: consistency check skipped", nil)
 		return nil
 	}
-
-	// Not yet pulled: no bound configuration. Report Success with no apply; this
-	// is a normal start, never a failure (R3).
-	if len(st.ConfigNames) == 0 {
-		rep := e.buildReport(ctx, st, jobID, start, report.Result{
-			JobId:         jobID,
-			OperationType: "Consistency",
-			Status:        "Success",
-		})
-		if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
-			return fmt.Errorf("engine: send report: %w", err)
-		}
-		st.LastRun.Result = state.ResultOK
-		return nil
+	if len(st.ConfigNames) > 1 {
+		return e.refuseSeveral(ctx, st, jobID, start, state.RunTypeConsistency)
 	}
-
-	test, err := e.Script.TestState(ctx)
-	if err != nil {
-		return fmt.Errorf("engine: test state: %w", err)
-	}
-
-	status := "Success"
-	var integrityFailures []string
-	if !test.InDesiredState {
-		switch e.Config.Policy.ConfigurationMode {
-		case "ApplyAndAutoCorrect":
-			// Re-apply the stored MOF of every bound configuration that has an
-			// applied checksum, after verifying the stored file hash (R3).
-			appliedAny, applyFailures, integ := e.correctDrift(ctx, st)
-			integrityFailures = integ
-			if applyFailures > 0 {
-				status = "Failure"
-			} else if appliedAny > 0 {
-				status = "Success"
-			} else {
-				status = "OutOfDesiredState"
-			}
-		default: // ApplyAndMonitor and anything else: report drift, do not fix (R3).
-			status = "OutOfDesiredState"
-		}
-	}
-
-	res := report.Result{
-		JobId:         jobID,
-		OperationType: "Consistency",
-		Status:        status,
-		Errors:        test.Errors,
-	}
-	for _, name := range integrityFailures {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity:" + name})
-	}
-	rep := e.buildReport(ctx, st, jobID, start, res)
-	if err := e.deliverReport(ctx, st.AgentID, rep); err != nil {
+	var at applyAttempts
+	out := e.checkOutcome(ctx, st, &at)
+	rep := e.buildConsistencyReport(st, jobID, start, &out, at)
+	if err := e.sendReport(ctx, st, rep); err != nil {
 		return fmt.Errorf("engine: send report: %w", err)
 	}
-	if status == "OutOfDesiredState" {
-		st.LastRun.Result = state.ResultDrift
-	} else if status == "Failure" {
-		st.LastRun.Result = state.ResultFailed
-	} else {
-		st.LastRun.Result = state.ResultOK
-	}
-	st.LastRun.Checksum = checksumForRun(*st)
-	return nil
+	return e.recordOutcome(st, out)
 }
 
-// correctDrift re-applies the stored MOF of every bound configuration that has
-// an applied checksum, after verifying the stored file hash (R3). It returns how
-// many were applied, how many failed to apply, and the names whose stored MOF
-// failed the hash check (those are reported as DscAgentIntegrity, never applied
-// from a tampered copy; the re-download on a tamper is R6).
-func (e *Engine) correctDrift(ctx context.Context, st *state.State) (appliedAny, applyFailures int, integrityFailures []string) {
-	for _, name := range st.ConfigNames {
-		checksum := st.Configs[name].Checksum
-		if checksum == "" {
-			continue
-		}
-		if !e.storedMofMatches(name, checksum) {
-			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{"config_name": name})
-			integrityFailures = append(integrityFailures, name)
-			continue
-		}
-		if err := e.applyStored(ctx, name, checksum); err != nil {
-			applyFailures++
-			e.info("apply", "stored config re-apply failed", map[string]any{
-				"config_name": name,
-				"error":       err.Error(),
-			})
-			continue
-		}
-		appliedAny++
-	}
-	return
-}
-
-// storedMofMatches recomputes the SHA-256 of the stored MOF and compares it to
-// the recorded checksum. A non-SHA-256-hex checksum (a test fixture) cannot be
-// verified, so it is treated as a match. A mismatch or a missing file is false,
-// so the caller never applies from a tampered copy (R3).
-func (e *Engine) storedMofMatches(name, checksum string) bool {
-	if !isSHA256Hex(checksum) {
-		return true
-	}
-	path, err := e.Work.MOFPath(name, checksum)
-	if err != nil {
-		return false
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	sum := sha256.Sum256(data)
-	return hex.EncodeToString(sum[:]) == checksum
-}
-
-// applyRequested downloads and applies each configuration the server wants, and
-// first repairs any stored MOF that failed its integrity check (R6). It returns
-// whether anything was applied, how many integrity repairs failed, how many
-// configurations failed to apply, whether any failure was a server refusal (4xx,
-// R4), and the distinct unknown action statuses seen (R2). A config whose stored
-// MOF is tampered is re-downloaded (the server's checksum is authoritative) and
-// re-applied; a failed repair is never applied from the tampered copy.
-func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *ActionResponse) (appliedAny bool, repairFailures, failures int, refused bool, unknown []string) {
-	appliedAny = false
-
-	// R6: first restore every config whose stored MOF no longer matches its
-	// recorded checksum. Re-applying re-downloads the authoritative MOF and
-	// writes a correct copy; a failed restore leaves the local copy untrusted.
-	repaired := map[string]bool{}
-	for _, name := range e.storedIntegrityFailures(st) {
-		repaired[name] = true
-		if err := e.applyOne(ctx, st, name); err != nil {
-			repairFailures++
-			e.info("apply", "integrity repair failed", map[string]any{
-				"config_name": name,
-				"error":       err.Error(),
-			})
-		}
-	}
-
-	for _, d := range action.Details {
-		if repaired[d.ConfigurationName] {
-			// Already handled (repaired or a repair failed) above.
-			continue
-		}
-		if !e.shouldApply(d) {
-			continue
-		}
-		if err := e.applyOne(ctx, st, d.ConfigurationName); err != nil {
-			failures++
-			if serverRefused(err) {
-				refused = true
-			}
-			e.info("apply", "configuration failed", map[string]any{
-				"config_name": d.ConfigurationName,
-				"error":       err.Error(),
-			})
-			continue
-		}
-		appliedAny = true
-	}
-	return appliedAny, repairFailures, failures, refused, unknownStatusValues(action.Details)
-}
-
-// unknownStatusValues returns the distinct unknown status values in the response,
-// each escaped, so the caller can log warn-once per value (R2).
-func unknownStatusValues(details []ActionDetail) []string {
-	seen := unknownActionStatuses(details)
-	out := make([]string, 0, len(seen))
-	for v := range seen {
-		out = append(out, logx.Escape(v))
-	}
-	sort.Strings(out)
-	return out
-}
-
-// applyOne downloads, verifies, installs modules for and applies one
-// configuration. On success it records the per-config applied checksum in state
-// (R1, F8). On failure at any step after the download it records the failed
-// checksum and an escaped error, leaving the applied Checksum untouched.
-func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) error {
-	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
-	if err != nil {
-		return fmt.Errorf("download config %q: %w", configName, err)
-	}
-	// A single job id is shared by every step of this apply attempt: it is the
-	// per-run dir name and the audit record id (R5). Pre-declared so even a
-	// write/module failure records which job tried and failed.
-	jobID := e.newJobID()
-	// The checksum was verified by the adapter (fail closed); store the MOF.
-	if _, err := e.writeMof(configName, checksum, mof); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
-	}
-	// Install any modules the MOF requires (F9). A module failure keeps the
-	// previous applied configuration and reports; it does not apply.
-	if err := e.installModules(ctx, configName, mof); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
-	}
-
-	// Copy the verified MOF into the per-run directory and apply that copy (no
-	// gap between check and use, brief 7.4). start less the mofName is resolved
-	// by the layout so no server text reaches the command line (S7).
-	runDir, err := e.Work.RunDir(jobID)
-	if err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
-	}
-	if err := e.Guard.Ensure(runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
-	}
-	if _, err := e.copyMofToRunDir(configName, checksum, runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return err
-	}
-	defer e.removeRunDir(runDir)
-
-	// Verify the run copy before applying (brief §7.4 "no gap between check and
-	// use"): a tamper between the download and the apply is detected here and the
-	// run is never applied from that copy (R6).
-	if err := e.verifyRunCopy(configName, checksum, runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return fmt.Errorf("verify run copy for %q: %w", configName, err)
-	}
-
-	res, err := e.Script.Apply(ctx, runDir)
-	if err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return fmt.Errorf("apply config %q: %w", configName, err)
-	}
-	// F3: a non-success apply result is a failure, never a silent success.
-	if !isApplySuccess(res.Status) {
-		failErr := fmt.Errorf("status %q", nonEmpty(res.Status, "unknown"))
-		e.recordApplyFailure(st, configName, checksum, jobID, failErr)
-		return fmt.Errorf("apply config %q: %w", configName, failErr)
-	}
-
+// recordApplied records a successful apply: the meta.json files, the checksum and
+// its signature in the state, and the retention of the older versions.
+func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID string) error {
 	// On a successful apply the previous applied version is superseded (R5) and
 	// this version is recorded as applied.
 	previous := st.Configs[configName].Checksum
 	if previous != "" && previous != checksum {
-		e.markMofMetaSuperseded(configName, previous)
+		_ = e.store().MarkStatus(configName, previous, mofstore.MetaStatusSuperseded)
 	}
-	e.markMofMetaApplied(configName, checksum, jobID)
+	e.store().MarkApplied(configName, checksum, jobID)
+	e.event(logx.EventApplied, logx.LevelInfo, "apply", "configuration applied", map[string]any{"config_name": configName, "checksum": checksum})
 
 	// F8: only a successful apply advances the per-config checksum, clears the
-	// recorded failure and stamps the time (R1). A signature over the applied
-	// checksum is recorded when a signer is available (brief §7.4, R9) so a
-	// substituted state file (a checksum swapped to match a tampered MOF) is
-	// detectable.
-	sig := ""
-	if e.Signer != nil {
-		s, err := e.Signer.Sign(checksum)
-		if err != nil {
-			e.warn("sign", "could not sign applied checksum", map[string]any{
-				"config_name": configName,
-				"error":       err.Error(),
-			})
-		} else {
-			sig = s
-		}
-	}
+	// recorded failure and stamps the time (R1).
+	sig := e.sign(configName, checksum, st.AgentID)
 	now := e.Now()
-	if err := e.State.Update(func(s *state.State) error {
-		s.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
-		return nil
-	}); err != nil {
+	old := st.Configs[configName]
+	st.Configs[configName] = state.ConfigState{
+		Checksum: checksum, AppliedAt: now, Signature: sig,
+		RebootChecksum: old.RebootChecksum, RebootCount: old.RebootCount,
+	}
+	if err := e.saveState(st); err != nil {
 		return fmt.Errorf("record applied checksum: %w", err)
 	}
-	st.Configs[configName] = state.ConfigState{Checksum: checksum, AppliedAt: now, Signature: sig}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
-	e.pruneConfigVersions(configName, checksum)
-	return nil
+	return e.store().Retain(*st)
+}
+
+// sign returns the signature of an applied configuration (brief 7.4, R9), or "" when it
+// cannot be made: the report then says signer_unavailable.
+func (e *Engine) sign(configName, checksum, agentID string) string {
+	if e.Signer == nil {
+		return ""
+	}
+	payload, err := mofstore.MofSignaturePayload(configName, checksum, agentID)
+	if err == nil {
+		var sig string
+		if sig, err = e.Signer.Sign(payload); err == nil {
+			return sig
+		}
+	}
+	e.signerProblem = true
+	e.event(logx.EventCertProblem, logx.LevelError, "sign", "the applied configuration could not be signed", map[string]any{
+		"config_name": configName, "error": logx.Escape(err.Error()),
+	})
+	return ""
 }
 
 // recordApplyFailure records a per-config failure after a download: the failed
@@ -585,174 +338,39 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 // failed (R5). It leaves the applied Checksum untouched so a failed apply never
 // silently "succeeds" (R1, F8).
 func (e *Engine) recordApplyFailure(st *state.State, configName, checksum, jobID string, cause error) {
-	cs := st.Configs[configName]
-	cs.LastFailedChecksum = checksum
-	cs.LastError = logx.Escape(cause.Error())
-	st.Configs[configName] = cs
-	e.markMofMetaFailed(configName, checksum, jobID, cause)
-	_ = e.State.Update(func(s *state.State) error {
-		c := s.Configs[configName]
+	e.updateConfig(st, configName, func(c *state.ConfigState) {
 		c.LastFailedChecksum = checksum
 		c.LastError = logx.Escape(cause.Error())
-		s.Configs[configName] = c
-		return nil
+	})
+	e.store().MarkFailed(configName, checksum, jobID, cause)
+}
+
+// clearFailure forgets the recorded failure of the applied configuration.
+func (e *Engine) clearFailure(st *state.State, name string) {
+	e.updateConfig(st, name, func(c *state.ConfigState) {
+		if c.LastFailedChecksum == c.Checksum {
+			c.LastFailedChecksum, c.LastError = "", ""
+		}
 	})
 }
 
-// applyStored copies the stored MOF for name/checksum into a fresh per-run
-// directory, applies it and removes that directory on every path (review B4).
-func (e *Engine) applyStored(ctx context.Context, name, checksum string) error {
-	runDir, err := e.Work.RunDir(e.newJobID())
-	if err != nil {
-		return err
-	}
-	if err := e.Guard.Ensure(runDir); err != nil {
-		return err
-	}
-	defer e.removeRunDir(runDir)
-	if _, err := e.copyMofToRunDir(name, checksum, runDir); err != nil {
-		return err
-	}
-	res, err := e.Script.Apply(ctx, runDir)
-	if err != nil {
-		return fmt.Errorf("apply stored config %q: %w", name, err)
-	}
-	if !isApplySuccess(res.Status) {
-		return fmt.Errorf("apply stored config %q: status %q", name, nonEmpty(res.Status, "unknown"))
-	}
-	return nil
-}
-
-// shouldApply reports whether a detail requires an apply. Only a
-// "GetConfiguration" status does (R2): "OK" and "NoAction" never apply, and any
-// other value is treated as "do not apply" (the caller logs it and adds a report
-// marker, never applying on an unknown status — review B3).
-func (e *Engine) shouldApply(d ActionDetail) bool {
-	return d.Status == "GetConfiguration"
-}
-
-// classifyStatus reports whether a detail status is a known "no-action" value.
-// An unknown status is any value that is not GetConfiguration (apply), OK,
-// NoAction or empty (the latter two are a no-action, not an error).
-func isKnownNoAction(status string) bool {
-	switch status {
-	case "", "OK", "NoAction":
-		return true
-	default:
-		return false
-	}
-}
-
-// unknownActionStatuses returns the distinct unknown status values in a response,
-// keyed for warn-once-per-value logging and the report marker (R2).
-func unknownActionStatuses(details []ActionDetail) map[string]bool {
-	seen := map[string]bool{}
-	for _, d := range details {
-		if d.Status == "GetConfiguration" || isKnownNoAction(d.Status) {
-			continue
-		}
-		if d.Status != "" {
-			seen[d.Status] = true
-		}
-	}
-	return seen
-}
-
-// buildRunReport builds the report for a refresh run (real run status data).
-// The Status is derived from the apply outcome (F3: a failed apply is never a
-// success); the collected run status supplies the per-resource StatusData, the
-// reboot flag and the errors (F4). The StatusData carries the MOF MetaData the
-// server reads to detect an applied configuration.
-func (e *Engine) buildRunReport(ctx context.Context, st *state.State, jobID string, start time.Time, appliedAny bool, repairFailures, failures int, unknownStatuses []string) report.WireReport {
-	status := "Success"
-	if !appliedAny {
-		status = "InDesiredState"
-	}
-	if failures > 0 || repairFailures > 0 {
-		status = "Failure"
-	}
-
-	// Log warn-once per unknown action status and mark the report so the server
-	// operator can see the agent refused to apply on a value it does not know
-	// (review B3). The marker value is fixed; the actual value is in the log.
-	for _, v := range unknownStatuses {
-		e.warn("apply", "unknown action status", map[string]any{"status": v})
-	}
-
-	// Gather the real per-resource status (including the MOF MetaData). A missing
-	// report must not fabricate success, so its absence is logged, not guessed.
-	stR, err := e.Script.Report(ctx)
-	if err != nil {
-		e.info("report", "could not collect run status", map[string]any{"error": err.Error()})
-	}
-	res := report.Result{
-		JobId:           jobID,
-		OperationType:   "Initial",
-		Status:          status,
-		RebootRequested: stR.RebootRequested,
-		Errors:          stR.Errors,
-		StatusData:      stR.StatusData,
-	}
-	if len(unknownStatuses) > 0 {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "unknown-action-status"})
-	}
-	// A stored MOF that failed integrity and could not be re-downloaded is a
-	// tamper/accident the operator must see (brief §7.4, R6).
-	if repairFailures > 0 {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentIntegrity", Value: "stored-mof-integrity"})
-	}
-	return e.buildReport(ctx, st, jobID, start, res)
-}
-
-// buildReport turns an engine report.Result into the wire report, adding the
-// DscAgent marker (and the lcm-to-agent-switch event on the first report).
-func (e *Engine) buildReport(ctx context.Context, st *state.State, jobID string, start time.Time, res report.Result) report.WireReport {
-	if res.JobId == "" {
-		res.JobId = jobID
-	}
-	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgent", Value: e.AgentVers})
-	if !st.ReportedSwitch {
-		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentEvent", Value: "lcm-to-agent-switch"})
-		_ = e.State.Update(func(s *state.State) error {
-			s.ReportedSwitch = true
-			return nil
-		})
-	}
-	return report.Map(res, "", checksumForRun(*st), start, e.Now())
-}
-
-// deliverReport sends the report to the server.
-func (e *Engine) deliverReport(ctx context.Context, agentID string, rep report.WireReport) error {
-	e.info("report", rep.String(), nil)
-	return e.Pull.SendReport(ctx, agentID, rep)
-}
-
-// currentStatuses builds the ClientStatus list from the bound configuration
-// names and their per-config checksums (R1). When no configuration is bound it
-// returns an empty, non-nil slice so the body serialises as {"ClientStatus":[]}
-// and never as null (that is how the agent learns its bound names).
-func (e *Engine) currentStatuses(st state.State) []ClientStatus {
-	out := make([]ClientStatus, 0, len(st.ConfigNames))
+// recordCheckPassed notes that a check found the node in the desired state.
+func (e *Engine) recordCheckPassed(st *state.State) {
+	now := e.Now()
 	for _, name := range st.ConfigNames {
-		out = append(out, ClientStatus{
-			Checksum:          st.Configs[name].Checksum,
-			ChecksumAlgorithm: "SHA-256",
-			ConfigurationName: name,
-		})
+		e.updateConfig(st, name, func(c *state.ConfigState) { c.CheckedAt = now })
+		e.clearFailure(st, name)
 	}
-	return out
 }
 
-// validateActionNames rejects a GetDscAction response whose configuration names
-// are not valid identifiers. An invalid name means the server (or a MITM) is not
-// trustworthy: the caller changes nothing and downloads nothing (R1).
-func validateActionNames(action *ActionResponse) error {
-	for _, d := range action.Details {
-		if err := names.ConfigName(d.ConfigurationName); err != nil {
-			return fmt.Errorf("engine: server returned an invalid configuration name %q", d.ConfigurationName)
-		}
+// updateConfig changes the state of one configuration in memory and on disk.
+func (e *Engine) updateConfig(st *state.State, name string, fn func(*state.ConfigState)) {
+	c := st.Configs[name]
+	fn(&c)
+	st.Configs[name] = c
+	if err := e.saveState(st); err != nil {
+		e.warn("state", "cannot save the state", map[string]any{"error": err.Error()})
 	}
-	return nil
 }
 
 // updateBoundConfigs sets the state's bound names to the response order (deduped)
@@ -776,40 +394,18 @@ func updateBoundConfigs(st *state.State, details []ActionDetail) {
 	}
 }
 
-// checksumForRun returns the checksum to record for a run: the applied checksum
-// of the only bound configuration when exactly one is bound, otherwise "" (R1).
-func checksumForRun(st state.State) string {
+// recordedChecksum returns the applied checksum of the bound configuration, or ""
+// when nothing was applied or when not exactly one configuration is bound.
+func recordedChecksum(st *state.State) string {
 	if len(st.ConfigNames) != 1 {
 		return ""
 	}
 	return st.Configs[st.ConfigNames[0]].Checksum
 }
 
-// shouldReboot decides whether a run must reboot. It only reboots when the run
-// itself requested a reboot and the policy allows it (review S5); it never acts
-// on an unrelated pending OS reboot.
-func (e *Engine) shouldReboot(rep report.WireReport) bool {
-	if !rep.RebootRequested || e.Reboot == nil {
-		return false
-	}
-	if !e.Config.Policy.RebootIfNeeded {
-		return false
-	}
-	// Persist the resumable state so a reboot does not lose the run (S5).
-	if err := e.Reboot.Resume(context.Background()); err != nil {
-		e.info("reboot", "resume mark failed", map[string]any{"error": err.Error()})
-	}
-	e.info("reboot", "triggering reboot", nil)
-	if err := e.Reboot.TriggerReboot(context.Background()); err != nil {
-		e.info("reboot", "trigger failed", map[string]any{"error": err.Error()})
-		return false
-	}
-	return true
-}
-
 // noteRun records the run outcome in state (last run + history) and returns a
 // non-nil error when the run failed.
-func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
+func (e *Engine) noteRun(st *state.State, runErr error) error {
 	st.LastRun.End = e.Now()
 	if runErr != nil {
 		if st.LastRun.Result == state.ResultOK || st.LastRun.Result == "" {
@@ -825,84 +421,22 @@ func (e *Engine) noteRun(st *state.State, start time.Time, runErr error) error {
 	if len(st.Runs) > 50 {
 		st.Runs = st.Runs[len(st.Runs)-50:]
 	}
-	if err := e.State.Save(*st); err != nil {
+	if err := e.saveState(st); err != nil {
 		return fmt.Errorf("engine: save state: %w", err)
 	}
 	return runErr
 }
 
-// writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
-// path to the stored file. The write is atomic (temp file then rename) so a
-// partial or failed write never leaves a corrupt MOF in the configuration
-// directory (brief §7.4). It also records the per-version meta.json (R5): the
-// audit entry is best-effort (a record failure never fails the apply), but on a
-// healthy filesystem it is written alongside the MOF.
-func (e *Engine) writeMof(configName, checksum string, mof []byte) (string, error) {
-	dir, err := e.Work.VersionDir(configName, checksum)
-	if err != nil {
-		return "", err
-	}
-	if err := e.Guard.Ensure(dir); err != nil {
-		return "", err
-	}
-	path, err := e.Work.MOFPath(configName, checksum)
-	if err != nil {
-		return "", err
-	}
-	stored, err := writeMOFFile(path, mof)
-	if err != nil {
-		return "", err
-	}
-	if err := e.writeMofMeta(configName, checksum, mof); err != nil {
-		e.warn("meta", "could not write meta.json", map[string]any{
-			"config_name": configName,
-			"checksum":    checksum,
-			"error":       err.Error(),
-		})
-	}
-	return stored, nil
-}
-
-// copyMofToRunDir copies the stored MOF into the per-run directory as
-// <target>.mof (the file name Start-DscConfiguration expects). It re-reads the
-// MOF from disk so the copy is the on-disk bytes, not the in-memory value, then
-// hashes the copy to prove it is unchanged (brief 7.4).
-func (e *Engine) copyMofToRunDir(configName, checksum, runDir string) (string, error) {
-	src, err := e.Work.MOFPath(configName, checksum)
-	if err != nil {
-		return "", err
-	}
-	dst, err := e.Work.RunMOFWithinDir(runDir)
-	if err != nil {
-		return "", err
-	}
-	return copyFile(src, dst)
-}
-
-// removeRunDir best-effort removes a per-run directory after the run (brief 7.4).
-func (e *Engine) removeRunDir(dir string) {
-	_ = removeAll(dir)
-}
-
-// installModules downloads and installs every module the MOF requires. When a
-// module cannot be installed the error is returned so the caller keeps the
-// previous applied configuration and reports (brief §7.4). A MOF with no module
-// pragma is a no-op.
-func (e *Engine) installModules(ctx context.Context, configName string, mof []byte) error {
-	mods := parseModules(mof)
-	for _, m := range mods {
-		e.info("modules", "install", map[string]any{"module": m.Name, "version": m.Version, "config": configName})
-		// The checksum is unknown before download (the server serves the latest
-		// for the name/version); it is verified on the returned bytes.
-		data, _, err := e.Pull.ModuleContent(ctx, m.Name, m.Version, "")
-		if err != nil {
-			return fmt.Errorf("download module %q %q: %w", m.Name, m.Version, err)
-		}
-		if _, err := e.Modules.Install(m.Name, m.Version, data, ""); err != nil {
-			return fmt.Errorf("install module %q %q: %w", m.Name, m.Version, err)
-		}
-	}
-	return nil
+// saveState writes the fields the engine owns, and only these: a command (lcm
+// neutralise, lcm restore, enroll) can change the others during a run, among them
+// LCMPrevious, the only copy of the former LCM settings (F13).
+func (e *Engine) saveState(st *state.State) error {
+	return e.State.Update(func(s *state.State) error {
+		s.ConfigNames, s.Configs = st.ConfigNames, st.Configs
+		s.LastRun, s.Runs = st.LastRun, st.Runs
+		s.ReportedSwitch, s.Reboot = st.ReportedSwitch, st.Reboot
+		return nil
+	})
 }
 
 // RunTimeout returns the per-run timeout, derived from the configured policy
@@ -938,6 +472,13 @@ func (e *Engine) debug(phase, msg string, extra map[string]any) {
 	}
 }
 
+// event logs a message with an explicit event ID.
+func (e *Engine) event(id logx.EventID, level logx.Level, phase, msg string, extra map[string]any) {
+	if e.Log != nil {
+		e.Log.Event(id, level, phase, msg, extra)
+	}
+}
+
 // warn logs a best-effort warning (warnings/errors also reach the event log).
 func (e *Engine) warn(phase, msg string, extra map[string]any) {
 	if e.Log != nil {
@@ -955,23 +496,4 @@ func newGUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// isApplySuccess reports whether an apply Status means the configuration is in
-// the desired/applyable state.
-func isApplySuccess(status string) bool {
-	switch nonEmpty(status, "") {
-	case "Success", "InDesiredState", "OK":
-		return true
-	default:
-		return false
-	}
-}
-
-// nonEmpty returns s, or def when s is empty.
-func nonEmpty(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

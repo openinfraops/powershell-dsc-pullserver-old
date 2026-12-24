@@ -59,80 +59,71 @@ func TestSettingsRoundTrip(t *testing.T) {
 	}
 }
 
-func TestNeutralMode(t *testing.T) {
-	n := NeutralMode("thumb")
-	if n.RefreshMode != "Push" {
-		t.Fatalf("NeutralMode RefreshMode = %q, want Push", n.RefreshMode)
-	}
-	if n.ConfigurationMode != "ApplyOnly" {
-		t.Fatalf("NeutralMode ConfigurationMode = %q, want ApplyOnly", n.ConfigurationMode)
-	}
-	if n.RebootNodeIfNeeded {
-		t.Fatalf("NeutralMode must not reboot on its own")
-	}
-	if n.CertificateID != "thumb" {
-		t.Fatalf("NeutralMode CertificateID = %q, want thumb", n.CertificateID)
-	}
+// neutral is an LCM as set-lcm-agent-mode.ps1 leaves it; the LCM prints PUSH.
+func neutral() Settings {
+	return Settings{RefreshMode: "PUSH", ConfigurationMode: "ApplyOnly", ActionAfterReboot: "StopConfiguration", CertificateID: "t"}
 }
 
 func TestIsNeutral(t *testing.T) {
-	cases := []struct {
-		name string
-		s    Settings
-		cert string
-		want bool
-	}{
-		{"matches", Settings{RefreshMode: "Push", ConfigurationMode: "ApplyOnly", CertificateID: "t"}, "t", true},
-		{"pull not neutral", Settings{RefreshMode: "Pull", ConfigurationMode: "ApplyOnly", CertificateID: "t"}, "t", false},
-		{"monitor not neutral", Settings{RefreshMode: "Push", ConfigurationMode: "ApplyAndMonitor", CertificateID: "t"}, "t", false},
-		{"different cert not neutral", Settings{RefreshMode: "Push", ConfigurationMode: "ApplyOnly", CertificateID: "x"}, "t", false},
-		{"empty refresh neutral", Settings{RefreshMode: "", ConfigurationMode: "ApplyOnly", CertificateID: "t"}, "t", true},
-		{"empty config neutral", Settings{RefreshMode: "Push", ConfigurationMode: "", CertificateID: "t"}, "t", true},
-		{"empty cert tolerated", Settings{RefreshMode: "Push", ConfigurationMode: "ApplyOnly", CertificateID: ""}, "", true},
+	if !IsNeutral(neutral()) {
+		t.Fatal("the neutral settings are not neutral")
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			if got := IsNeutral(c.s, c.cert); got != c.want {
-				t.Fatalf("IsNeutral(%+v, %q) = %v, want %v", c.s, c.cert, got, c.want)
-			}
-		})
+	web := []WebManager{{Name: "p", ServerURL: "https://p"}}
+	for name, change := range map[string]func(*Settings){
+		"pull":             func(s *Settings) { s.RefreshMode = "Pull" },
+		"monitor":          func(s *Settings) { s.ConfigurationMode = "ApplyAndMonitor" },
+		"reboots":          func(s *Settings) { s.RebootNodeIfNeeded = true },
+		"resumes":          func(s *Settings) { s.ActionAfterReboot = "ContinueConfiguration" },
+		"download manager": func(s *Settings) { s.DownloadManagers = web },
+		"module manager":   func(s *Settings) { s.ModuleManagers = web },
+		"report manager":   func(s *Settings) { s.ReportManagers = web },
+		"file share":       func(s *Settings) { s.NotRestorable = []string{"download manager [ConfigurationRepositoryShare]S"} },
+	} {
+		s := neutral()
+		change(&s)
+		if IsNeutral(s) {
+			t.Errorf("%s: want not neutral", name)
+		}
+	}
+}
+
+// TestIsNeutralRejectsEmpty: an empty value means "not read", never "neutral".
+func TestIsNeutralRejectsEmpty(t *testing.T) {
+	for name, change := range map[string]func(*Settings){
+		"everything":        func(s *Settings) { *s = Settings{} },
+		"RefreshMode":       func(s *Settings) { s.RefreshMode = "" },
+		"ConfigurationMode": func(s *Settings) { s.ConfigurationMode = "" },
+		"ActionAfterReboot": func(s *Settings) { s.ActionAfterReboot = "" },
+	} {
+		s := neutral()
+		change(&s)
+		if IsNeutral(s) {
+			t.Errorf("empty %s: want not neutral", name)
+		}
 	}
 }
 
 func TestSettingsFromJSON(t *testing.T) {
-	got := settingsFromJSON(map[string]any{
-		"AgentId":                    "11111111-1111-1111-1111-111111111111",
-		"NodeName":                   "node1",
-		"LCMVersion":                 "2.0",
-		"CertificateID":              "ab12",
-		"ConfigurationMode":          "ApplyOnly",
-		"RefreshMode":                "Push",
-		"RefreshIntervalMinutes":     float64(30),
-		"ConsistencyIntervalMinutes": float64(15),
-		"RebootNodeIfNeeded":         false,
-		"StatusRetentionTimeInDays":  float64(10),
-	})
-	if got.AgentId != "11111111-1111-1111-1111-111111111111" {
-		t.Fatalf("AgentId = %q", got.AgentId)
+	v := map[string]any{
+		"AgentId": "11111111-1111-1111-1111-111111111111", "ConfigurationMode": "ApplyOnly", "RefreshMode": "Push",
+		"RefreshIntervalMinutes": float64(30), "StatusRetentionTimeInDays": float64(10),
+		"DownloadManagers": []any{map[string]any{"Name": "P", "ServerURL": "https://p", "ConfigurationNames": []any{"App"}}},
 	}
-	if got.ConfigurationMode != "ApplyOnly" || got.RefreshMode != "Push" {
-		t.Fatalf("mode/refresh = %q/%q", got.ConfigurationMode, got.RefreshMode)
+	got, err := settingsFromJSON(v)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if got.RefreshIntervalMinutes != 30 || got.StatusRetentionTimeInDays != 10 {
-		t.Fatalf("intervals = %d/%d", got.RefreshIntervalMinutes, got.StatusRetentionTimeInDays)
+	if got.AgentId != "11111111-1111-1111-1111-111111111111" || got.RefreshIntervalMinutes != 30 || got.StatusRetentionTimeInDays != 10 {
+		t.Fatalf("settings = %+v", got)
 	}
-}
-
-func TestSettingsFromJSONSnakeCase(t *testing.T) {
-	got := settingsFromJSON(map[string]any{
-		"agent_id":           "11111111-1111-1111-1111-111111111111",
-		"configuration_mode": "ApplyOnly",
-		"refresh_mode":       "Push",
-	})
-	if got.AgentId != "11111111-1111-1111-1111-111111111111" {
-		t.Fatalf("AgentId = %q", got.AgentId)
+	if len(got.DownloadManagers) != 1 || got.DownloadManagers[0].ConfigurationNames[0] != "App" {
+		t.Fatalf("managers = %+v", got.DownloadManagers)
 	}
-	if got.ConfigurationMode != "ApplyOnly" || got.RefreshMode != "Push" {
-		t.Fatalf("mode/refresh = %q/%q", got.ConfigurationMode, got.RefreshMode)
+	v["RebootNodeIfNeeded"] = "no"
+	if _, err := settingsFromJSON(v); err == nil {
+		t.Fatal("a field of the wrong type must be an error")
+	}
+	if _, err := settingsFromJSON(map[string]any{"RefreshMode": "Push"}); err == nil {
+		t.Fatal("a missing ConfigurationMode must be an error")
 	}
 }

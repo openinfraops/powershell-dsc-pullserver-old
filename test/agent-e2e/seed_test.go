@@ -67,6 +67,15 @@ type recordingHandler struct {
 	checksumOverride map[string]string // path substring -> bad Checksum header value
 	mutateBody       map[string]bool   // path substring -> flip one body byte
 	configCalls      int32
+	failCode         int // when set, ConfigurationContent answers this code and failBody
+	failBody         string
+}
+
+// failConfig makes the server refuse, or fail, every configuration download.
+func (h *recordingHandler) failConfig(code int, body string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.failCode, h.failBody = code, body
 }
 
 func newRecordingHandler(next http.Handler) *recordingHandler {
@@ -79,6 +88,10 @@ func (h *recordingHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.mu.Unlock()
 	if strings.Contains(r.URL.Path, "ConfigurationContent") {
 		atomic.AddInt32(&h.configCalls, 1)
+		if h.failCode != 0 {
+			http.Error(w, h.failBody, h.failCode)
+			return
+		}
 	}
 	if bad, ok := h.checksumOverrideFor(r.URL.Path); ok {
 		w = &headerOverrideWriter{ResponseWriter: w, header: "Checksum", value: bad}
@@ -182,7 +195,7 @@ func (f *fakeScripter) Apply(ctx context.Context, runDir string) (engine.ApplyRe
 	f.applied = true
 	f.applyCount++
 	f.lastRunDir = runDir
-	return engine.ApplyResult{Status: "Success"}, nil
+	return engine.ApplyResult{Status: "Success", StatusData: f.lastEntry()}, nil
 }
 
 func (f *fakeScripter) TestState(ctx context.Context) (engine.TestResult, error) {
@@ -192,9 +205,21 @@ func (f *fakeScripter) TestState(ctx context.Context) (engine.TestResult, error)
 func (f *fakeScripter) Report(ctx context.Context) (engine.RunStatus, error) {
 	status := f.runStatus
 	if status == "" {
-		status = "InDesiredState"
+		status = "Success"
 	}
-	return engine.RunStatus{Status: status, StatusData: f.metaEntries}, nil
+	return engine.RunStatus{Status: status, StatusData: f.lastEntry()}, nil
+}
+
+// lastEntry is the entry of the most recent apply: DSC keeps one last run.
+func (f *fakeScripter) lastEntry() []string {
+	if f.applyCount == 0 {
+		return nil
+	}
+	i := f.applyCount - 1
+	if i >= len(f.metaEntries) {
+		i = len(f.metaEntries) - 1
+	}
+	return f.metaEntries[i : i+1]
 }
 
 // --- seeding + MetaData fixture ---
@@ -242,17 +267,12 @@ func seedModule(t *testing.T, db *sql.DB, name, version, checksum string, zip []
 // set mofApplied, and store.ReportChecksum reads "CurrentChecksum".
 func metaDataEntry(configName, checksum string) string {
 	m := map[string]any{
-		"MetaData": map[string]any{
-			"ConfigurationName": configName,
-			"ConfigurationId":   "00000000-0000-0000-0000-000000000000",
-			"Checksum":          checksum,
-			"ModuleName":        "",
-			"ModuleVersion":     "0.0.0.0",
-			"ResourceId":        "[x]main",
-		},
-		"CurrentChecksum":         checksum,
-		"ResourcesInDesiredState": []any{},
-		"RebootRequested":         false,
+		// On a node MetaData is a string (Author, Name, Version...), not an object.
+		"MetaData":                   "Author: e2e; Name: " + configName + ";",
+		"CurrentChecksum":            checksum,
+		"ResourcesInDesiredState":    []any{},
+		"ResourcesNotInDesiredState": []any{},
+		"RebootRequested":            "False",
 	}
 	b, _ := json.Marshal(m)
 	return string(b)
@@ -328,5 +348,6 @@ func newE2EEngine(t *testing.T, srv *e2eSrv, allowModuleOverwrite bool) (*engine
 	eng.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	eng.NewJobID = func() string { return e2eJobID }
 	eng.AgentVers = "e2e"
+	client.SetSpaceCheck(eng.CheckSpace)
 	return eng, fs, stStore, work, modRoot
 }

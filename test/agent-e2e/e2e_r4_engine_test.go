@@ -117,42 +117,56 @@ func TestE2EServerUpdatesMOF(t *testing.T) {
 	}
 }
 
-// TestE2ETwoConfigurations: a node bound to two configurations applies both with
-// different checksums, then the second cycle downloads nothing.
-func TestE2ETwoConfigurations(t *testing.T) {
+// TestE2ESeveralConfigurationsRefused: a new node bound to two configurations
+// applies none and reports why, and comes back to normal when one is left.
+//
+// The node must be new: the server only answers about the names the agent sends, and
+// lists all the bound ones only when it sends none. A name added to a node that
+// already knows its configuration is not visible (see doc/agent/STATUS.md).
+func TestE2ESeveralConfigurationsRefused(t *testing.T) {
 	srv := startServerWrapped(t)
-	mofA := []byte("// mof a")
-	mofB := []byte("// mof b")
-	csA := seedConfig(t, srv.db, "a", mofA)
-	csB := seedConfig(t, srv.db, "b", mofB)
-	seedAgent(t, srv.db, e2eAgentID, e2eNodeName, "OK", "")
-	linkConfig(t, srv.db, e2eAgentID, "a")
+	csA := seedConfig(t, srv.db, "a", []byte("// mof a"))
+	seedConfig(t, srv.db, "b", []byte("// mof b"))
+	seedAgent(t, srv.db, e2eAgentID, e2eNodeName, "OK", "a")
 	linkConfig(t, srv.db, e2eAgentID, "b")
 	disableQuarantine(t, srv.db)
-
 	eng, fs, stStore, _, _ := newE2EEngine(t, srv, false)
-	fs.metaEntries = []string{metaDataEntry("a", csA), metaDataEntry("b", csB)}
+	fs.metaEntries = []string{metaDataEntry("a", csA)}
 
-	if err := eng.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
+	if err := eng.Run(context.Background()); err == nil {
+		t.Fatal("two configurations: Run must fail")
 	}
 	st, _ := stStore.Load()
-	if st.Configs["a"].Checksum != csA || st.Configs["b"].Checksum != csB {
-		t.Fatalf("checksums = a %q b %q, want a %q b %q", st.Configs["a"].Checksum, st.Configs["b"].Checksum, csA, csB)
+	if srv.rec.configContentCalls() != 0 || fs.applied {
+		t.Fatalf("two configurations: downloads = %d, applied = %v", srv.rec.configContentCalls(), fs.applied)
 	}
-	if csA == csB {
-		t.Fatalf("the two configs must have different checksums")
+	if len(st.ConfigNames) != 0 || st.LastRun.ErrorCode != "multiple_configurations" {
+		t.Fatalf("two configurations: names = %v, code = %q", st.ConfigNames, st.LastRun.ErrorCode)
 	}
-	first := srv.rec.configContentCalls()
-	if first != 2 {
-		t.Fatalf("first cycle ConfigurationContent calls = %d, want 2", first)
+	var status, additional string
+	if err := srv.db.QueryRow(`SELECT status, additional_data FROM reports WHERE agent_id = ?`, e2eAgentID).Scan(&status, &additional); err != nil {
+		t.Fatalf("read report: %v", err)
 	}
+	if status != "Failure" || !strings.Contains(additional, "multiple-configurations-unsupported") {
+		t.Fatalf("report: status = %q, additional data = %s", status, additional)
+	}
+
+	mustExecDB(t, srv.db, `DELETE FROM agent_configurations WHERE configuration_name = 'b'`)
 	if err := eng.Run(context.Background()); err != nil {
-		t.Fatalf("second Run: %v", err)
+		t.Fatalf("one configuration again: %v", err)
 	}
-	if got := srv.rec.configContentCalls(); got != first {
-		t.Fatalf("second cycle downloaded again: %d -> %d", first, got)
+	if st, _ = stStore.Load(); st.Configs["a"].Checksum != csA || agentState(t, srv) != "Success" {
+		t.Fatalf("one configuration again: %+v, server state %q", st.Configs, agentState(t, srv))
 	}
+}
+
+func agentState(t *testing.T, srv *e2eSrv) string {
+	t.Helper()
+	var s string
+	if err := srv.db.QueryRow(`SELECT state FROM agents WHERE agent_id = ?`, e2eAgentID).Scan(&s); err != nil {
+		t.Fatalf("query agent state: %v", err)
+	}
+	return s
 }
 
 // TestE2EChecksumTamperRefused: a middleman rewrites the Checksum header; the

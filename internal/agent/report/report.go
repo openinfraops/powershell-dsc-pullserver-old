@@ -6,17 +6,11 @@ import (
 	"time"
 )
 
-// Status values for a report.
+// Status values of a report. The server knows only these two: it marks a node as
+// failed for any status other than Success.
 const (
-	// StatusSuccess indicates the configuration was applied and is in the desired
-	// state.
 	StatusSuccess = "Success"
-	// StatusFailed indicates the most recent run failed.
-	StatusFailed = "Failure"
-	// StatusInDesiredState indicates a consistency check found no drift.
-	StatusInDesiredState = "InDesiredState"
-	// StatusOutOfDesiredState indicates a consistency check found drift.
-	StatusOutOfDesiredState = "OutOfDesiredState"
+	StatusFailed  = "Failure"
 )
 
 // Result is the engine outcome mapped to a report.
@@ -51,8 +45,9 @@ type KeyValue struct {
 // applied configuration name. It is the single place that turns engine state
 // into the SendReport payload so the protocol shape is not scattered.
 func Map(res Result, configName, appliedChecksum string, start, end time.Time) WireReport {
-	status := res.Status
-	if status == "" {
+	// Fail closed: only the exact value Success is a success.
+	status := StatusFailed
+	if res.Status == StatusSuccess {
 		status = StatusSuccess
 	}
 	refreshMode := res.RefreshMode
@@ -72,8 +67,8 @@ func Map(res Result, configName, appliedChecksum string, start, end time.Time) W
 		StartTime:           start.UTC().Format(time.RFC3339),
 		EndTime:             end.UTC().Format(time.RFC3339),
 		RebootRequested:     res.RebootRequested,
-		Errors:              res.Errors,
-		StatusData:          res.StatusData,
+		Errors:              notNil(res.Errors),
+		StatusData:          notNil(res.StatusData),
 	}
 	for _, kv := range res.AdditionalData {
 		rep.AdditionalData = append(rep.AdditionalData, KeyValue{Key: kv.Key, Value: kv.Value})
@@ -85,6 +80,14 @@ func Map(res Result, configName, appliedChecksum string, start, end time.Time) W
 		rep.AdditionalData = append(rep.AdditionalData, KeyValue{Key: "ConfigurationName", Value: configName})
 	}
 	return rep
+}
+
+// notNil keeps an empty list serialised as [] and never as null.
+func notNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
 }
 
 // WireReport is the exact JSON shape the server expects for SendReport. Field

@@ -1,8 +1,8 @@
-// Package enrolment persists the pending registration key on the node so a
+// Package pendingkey persists the pending registration key on the node so a
 // service retry can complete enrolment without a human. The key is held only
 // while pending: it is stored as a machine-DPAPI blob, never in plain text, and
 // is destroyed on success, on expiry or on `enroll --cancel`.
-package enrolment
+package pendingkey
 
 import (
 	"encoding/json"

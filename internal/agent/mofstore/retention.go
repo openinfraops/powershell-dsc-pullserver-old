@@ -1,4 +1,4 @@
-package engine
+package mofstore
 
 import (
 	"os"
@@ -6,18 +6,18 @@ import (
 	"sort"
 )
 
-// pruneConfigVersions keeps at most MofRetention version directories for a
+// Prune keeps at most Keep version directories for a
 // configuration and deletes the older ones, so a node does not accumulate every
 // version it has ever pulled (brief §7.4 retention). The currently-applied
 // checksum (applied) is always retained, and the kept set is the most-recently-written
 // versions. It is a best-effort cleanup: a deletion failure is logged and never
 // aborts the run.
-func (e *Engine) pruneConfigVersions(configName, applied string) {
-	keep := e.Config.MofRetention
+func (s *Store) Prune(configName, applied string) {
+	keep := s.Keep
 	if keep < 1 {
 		keep = 1
 	}
-	dir, err := e.Work.ConfigDir(configName)
+	dir, err := s.Layout.ConfigDir(configName)
 	if err != nil {
 		return
 	}
@@ -64,8 +64,8 @@ func (e *Engine) pruneConfigVersions(configName, applied string) {
 		if kept[entry.Name()] {
 			continue
 		}
-		if err := removeAll(filepath.Join(dir, entry.Name())); err != nil {
-			e.info("retention", "could not remove old version", map[string]any{
+		if err := RemoveAll(filepath.Join(dir, entry.Name())); err != nil {
+			s.info("retention", "could not remove old version", map[string]any{
 				"config_name": configName,
 				"version":     entry.Name(),
 				"error":       err.Error(),

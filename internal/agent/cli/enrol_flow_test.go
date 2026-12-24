@@ -9,31 +9,52 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
-// fakeLCM is an injectable lcm.Manager for the CLI enrolment/restore tests.
+// fakeLCM is an injectable lcm.Manager. Neutralise and Restore change what Read
+// returns next, like the real one.
 type fakeLCM struct {
-	s         lcm.Settings
-	readErr   error
-	neutral   bool
-	restored  *lcm.Settings
-	readCalls int
+	s          lcm.Settings
+	readErr    error
+	neutralErr error
+	restoreErr error
+	neutral    bool
+	restored   *lcm.Settings
+	onChange   func()
 }
 
-func (f *fakeLCM) Read(ctx context.Context) (lcm.Settings, error) {
-	f.readCalls++
-	return f.s, f.readErr
+func neutralLCM() lcm.Settings {
+	return lcm.Settings{RefreshMode: "PUSH", ConfigurationMode: "ApplyOnly", ActionAfterReboot: "StopConfiguration"}
 }
-func (f *fakeLCM) Neutralise(ctx context.Context, certificateID string) error {
-	f.neutral = true
+
+func pullLCM() lcm.Settings {
+	return lcm.Settings{
+		RefreshMode: "Pull", ConfigurationMode: "ApplyAndMonitor", ActionAfterReboot: "ContinueConfiguration", RebootNodeIfNeeded: true,
+		DownloadManagers: []lcm.WebManager{{Name: "PullServer", ServerURL: "https://pull.example.com/svc"}},
+		NotRestorable:    []string{"partial configuration [PartialConfiguration]Base"},
+	}
+}
+
+func (f *fakeLCM) Read(ctx context.Context) (lcm.Settings, error) { return f.s, f.readErr }
+func (f *fakeLCM) Neutralise(ctx context.Context) error {
+	if f.onChange != nil {
+		f.onChange()
+	}
+	if f.neutralErr != nil {
+		return f.neutralErr
+	}
+	f.neutral, f.s = true, neutralLCM()
 	return nil
 }
 func (f *fakeLCM) Restore(ctx context.Context, prev lcm.Settings) error {
-	f.restored = &prev
+	if f.restoreErr != nil {
+		return f.restoreErr
+	}
+	f.restored, f.s = &prev, prev
 	return nil
 }
 
@@ -86,14 +107,14 @@ func TestEnsureEnrolledExpiredKeyClearsAndMarksExpired(t *testing.T) {
 	// Build a store with a controllable clock and seed a key that is already
 	// past its expiry.
 	path := enrolmentKeyPath(ta.ConfigPath)
-	myStore := enrolment.NewStore(path, fakeProtector{}, time.Hour)
+	myStore := pendingkey.NewStore(path, fakeProtector{}, time.Hour)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	myStore.SetClock(func() time.Time { return base })
 	if err := myStore.Set([]byte("expiredkey")); err != nil {
 		t.Fatalf("set key: %v", err)
 	}
 	myStore.SetClock(func() time.Time { return base.Add(2 * time.Hour) })
-	ta.App.Enrolment = func() *enrolment.Store { return myStore }
+	ta.App.Enrolment = func() *pendingkey.Store { return myStore }
 
 	done, err := ta.ensureEnrolled(context.Background(), logx.New(nil, logx.LevelInfo, nil))
 	if err != nil {
@@ -120,8 +141,6 @@ func TestEnsureEnrolledSuccess(t *testing.T) {
 	if err := ta.Enrolment().Set([]byte("key")); err != nil {
 		t.Fatalf("set key: %v", err)
 	}
-	fake := &fakeLCM{s: lcm.Settings{RefreshMode: "Pull", ConfigurationMode: "ApplyAndMonitor"}}
-	ta.App.LCM = func() lcm.Manager { return fake }
 	ta.App.EnrolAttempt = enrolmentAttempt(enrol.Result{AgentID: "11111111-1111-1111-1111-111111111111", Outcome: enrol.OutcomeEnrolled}, nil, nil)
 
 	done, err := ta.ensureEnrolled(context.Background(), logx.New(nil, logx.LevelInfo, nil))
@@ -135,11 +154,8 @@ func TestEnsureEnrolledSuccess(t *testing.T) {
 	if !st.Enrolled || st.AgentID != "11111111-1111-1111-1111-111111111111" {
 		t.Fatalf("state not enrolled: %+v", st)
 	}
-	if st.LCMPrevious == nil || st.LCMPrevious.ConfigurationMode != "ApplyAndMonitor" {
-		t.Fatalf("previous LCM settings not persisted: %+v", st.LCMPrevious)
-	}
-	if !fake.neutral {
-		t.Fatalf("LCM was not neutralised on successful enrolment")
+	if st.LCMPrevious != nil || ta.lcm.neutral {
+		t.Fatalf("enrolment must not touch the LCM: saved %+v, neutralised %v", st.LCMPrevious, ta.lcm.neutral)
 	}
 	if _, err := os.Stat(enrolmentKeyPath(ta.ConfigPath)); !os.IsNotExist(err) {
 		t.Fatalf("pending key was not cleared after a successful enrolment")
@@ -169,25 +185,23 @@ func TestEnsureEnrolledRefusedKeepsKey(t *testing.T) {
 	}
 }
 
-// TestCompleteEnrolmentPersistsThenNeutralises verifies the ordering: previous
-// LCM settings are persisted before the LCM is neutralised (WP8).
-func TestCompleteEnrolmentPersistsThenNeutralises(t *testing.T) {
+// TestEnrolmentRecordedBeforeKeyDeleted: when the state cannot be written, the
+// pending key is still there and the service can retry.
+func TestEnrolmentRecordedBeforeKeyDeleted(t *testing.T) {
 	dir := t.TempDir()
 	ta := newTestApp(t, dir)
-	fake := &fakeLCM{s: lcm.Settings{RefreshMode: "Pull", ConfigurationMode: "ApplyAndMonitor", RebootNodeIfNeeded: true}}
-	ta.App.LCM = func() lcm.Manager { return fake }
-	if err := ta.completeEnrolment(context.Background(), "11111111-1111-1111-1111-111111111111"); err != nil {
-		t.Fatalf("completeEnrolment: %v", err)
+	if err := ta.Enrolment().Set([]byte("key")); err != nil {
+		t.Fatal(err)
 	}
-	st, _ := state.NewStore(statePath(ta.ConfigPath)).Load()
-	if st.LCMPrevious == nil || st.LCMPrevious.RebootNodeIfNeeded != true {
-		t.Fatalf("previous settings not persisted: %+v", st.LCMPrevious)
+	// A directory in place of the state file: every write fails.
+	if err := os.MkdirAll(filepath.Join(statePath(ta.ConfigPath), "x"), 0o700); err != nil {
+		t.Fatal(err)
 	}
-	if !fake.neutral {
-		t.Fatalf("LCM not neutralised")
+	if err := ta.completeEnrolment("11111111-1111-1111-1111-111111111111"); err == nil {
+		t.Fatal("completeEnrolment must fail when the state cannot be written")
 	}
-	if fake.readCalls != 1 {
-		t.Fatalf("LCM read calls = %d, want 1", fake.readCalls)
+	if !ta.Enrolment().Exists() {
+		t.Fatal("the pending key was deleted before the enrolment was recorded")
 	}
 }
 

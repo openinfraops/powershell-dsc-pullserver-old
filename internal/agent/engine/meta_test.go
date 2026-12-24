@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -20,15 +21,15 @@ func TestWriteMofWritesMetaApplied(t *testing.T) {
 	if checksum != "abcdef" {
 		t.Fatalf("applied checksum = %q, want abcdef", checksum)
 	}
-	meta, err := readMofMeta(e, "web", checksum)
+	meta, err := e.store().ReadMeta("web", checksum)
 	if err != nil {
 		t.Fatalf("read meta: %v", err)
 	}
 	if meta.Checksum != checksum {
 		t.Fatalf("meta checksum = %q, want %q", meta.Checksum, checksum)
 	}
-	if meta.Algorithm != MetaAlgorithm {
-		t.Fatalf("meta algorithm = %q, want %q", meta.Algorithm, MetaAlgorithm)
+	if meta.Algorithm != mofstore.MetaAlgorithm {
+		t.Fatalf("meta algorithm = %q, want %q", meta.Algorithm, mofstore.MetaAlgorithm)
 	}
 	if meta.Size != int64(len("// mof")) {
 		t.Fatalf("meta size = %d, want %d", meta.Size, len("// mof"))
@@ -36,7 +37,7 @@ func TestWriteMofWritesMetaApplied(t *testing.T) {
 	if meta.ServerHost != "pull.example.com" {
 		t.Fatalf("meta server host = %q, want pull.example.com", meta.ServerHost)
 	}
-	if meta.Status != MetaStatusApplied {
+	if meta.Status != mofstore.MetaStatusApplied {
 		t.Fatalf("meta status = %q, want applied", meta.Status)
 	}
 	if meta.JobID != testJobID {
@@ -57,11 +58,11 @@ func TestMetaMarkedFailedOnApplyFailure(t *testing.T) {
 	if err := e.Run(context.Background()); err == nil {
 		t.Fatalf("Run must fail when apply reports a non-success status")
 	}
-	meta, err := readMofMeta(e, "web", "abcdef")
+	meta, err := e.store().ReadMeta("web", "abcdef")
 	if err != nil {
 		t.Fatalf("read meta: %v", err)
 	}
-	if meta.Status != MetaStatusFailed {
+	if meta.Status != mofstore.MetaStatusFailed {
 		t.Fatalf("meta status = %q, want failed", meta.Status)
 	}
 	if meta.Error == "" {
@@ -76,10 +77,10 @@ func TestMetaMarkedSupersededWhenNewVersionApplied(t *testing.T) {
 	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof v2"), mofChecksum: "beef01"}
 	e, _, stState := newTestEngine(t, pull)
 	// Seed the previously-applied version on disk and in state.
-	if _, err := e.writeMof("web", "aaaaaa", []byte("// mof v1")); err != nil {
+	if err := e.store().Save("web", "aaaaaa", []byte("// mof v1")); err != nil {
 		t.Fatalf("write v1: %v", err)
 	}
-	e.markMofMetaApplied("web", "aaaaaa", testJobID)
+	e.store().MarkApplied("web", "aaaaaa", testJobID)
 	stState.st.Configs["web"] = state.ConfigState{Checksum: "aaaaaa"}
 
 	if err := e.Run(context.Background()); err != nil {
@@ -88,18 +89,18 @@ func TestMetaMarkedSupersededWhenNewVersionApplied(t *testing.T) {
 	if stState.st.Configs["web"].Checksum != "beef01" {
 		t.Fatalf("applied checksum = %q, want beef01", stState.st.Configs["web"].Checksum)
 	}
-	v1, err := readMofMeta(e, "web", "aaaaaa")
+	v1, err := e.store().ReadMeta("web", "aaaaaa")
 	if err != nil {
 		t.Fatalf("read v1 meta: %v", err)
 	}
-	if v1.Status != MetaStatusSuperseded {
+	if v1.Status != mofstore.MetaStatusSuperseded {
 		t.Fatalf("v1 meta status = %q, want superseded", v1.Status)
 	}
-	v2, err := readMofMeta(e, "web", "beef01")
+	v2, err := e.store().ReadMeta("web", "beef01")
 	if err != nil {
 		t.Fatalf("read v2 meta: %v", err)
 	}
-	if v2.Status != MetaStatusApplied {
+	if v2.Status != mofstore.MetaStatusApplied {
 		t.Fatalf("v2 meta status = %q, want applied", v2.Status)
 	}
 }
@@ -108,7 +109,7 @@ func TestMetaMarkedSupersededWhenNewVersionApplied(t *testing.T) {
 // error (the per-version audit record must exist for an applied version).
 func TestReadMofMetaMissingIsError(t *testing.T) {
 	e, _, _ := newTestEngine(t, &fakePuller{action: &ActionResponse{NodeStatus: "OK"}})
-	if _, err := readMofMeta(e, "web", "deadbeef"); err == nil {
+	if _, err := e.store().ReadMeta("web", "deadbeef"); err == nil {
 		t.Fatalf("reading a missing meta must return an error")
 	}
 }

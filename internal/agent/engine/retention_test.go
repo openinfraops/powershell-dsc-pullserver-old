@@ -55,7 +55,7 @@ func TestPruneConfigVersionsKeepsAppliedAndNewest(t *testing.T) {
 	writeVersion(t, cfgDir, "new", base.Add(3*time.Hour))
 	writeVersion(t, cfgDir, "keep-me", base.Add(4*time.Hour))
 
-	e.pruneConfigVersions("web", "keep-me")
+	e.store().Prune("web", "keep-me")
 
 	remaining := versionDirs(t, cfgDir)
 	if len(remaining) != 3 {
@@ -95,7 +95,7 @@ func TestPruneConfigVersionsNeverRemovesApplied(t *testing.T) {
 	writeVersion(t, cfgDir, "temp", base.Add(time.Hour))
 	writeVersion(t, cfgDir, "temp2", base.Add(2*time.Hour))
 
-	e.pruneConfigVersions("web", "applied-old")
+	e.store().Prune("web", "applied-old")
 
 	remaining := versionDirs(t, cfgDir)
 	if len(remaining) != 1 {

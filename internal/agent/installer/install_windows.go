@@ -53,6 +53,12 @@ func Install(opts Options) error {
 	if err := s.SetRecoveryActions(recoveryActions(), resetPeriod); err != nil {
 		return fmt.Errorf("install: set recovery actions: %w", err)
 	}
+	// Without this flag the actions only run after a crash, not when the service
+	// stops with an error code. Microsoft documents that the change takes effect the
+	// next time the system starts, so it does not help before the first reboot.
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return fmt.Errorf("install: set recovery on failures: %w", err)
+	}
 
 	// Register the Application event-log source with the binary as its message
 	// file (Error + Warning + Info). If it is already registered, eventlog.Install
@@ -65,6 +71,44 @@ func Install(opts Options) error {
 		}
 	}
 	return nil
+}
+
+// stopTimeout bounds the wait for the service to stop: a running script has to end.
+const stopTimeout = 90 * time.Second
+
+// StopService stops the service and waits until it is stopped. A service that does
+// not exist, or is already stopped, is not an error.
+func StopService() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("stop: connect SCM: %w", err)
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stop: open service: %w", err)
+	}
+	defer s.Close()
+	asked := false
+	for deadline := time.Now().Add(stopTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("stop: query service: %w", err)
+		}
+		if st.State == svc.Stopped {
+			return nil
+		}
+		if !asked && st.State != svc.StopPending {
+			if _, err := s.Control(svc.Stop); err != nil {
+				return fmt.Errorf("stop: %w", err)
+			}
+			asked = true
+		}
+	}
+	return errors.New("stop: the service did not stop in time")
 }
 
 // Uninstall stops and removes the service and its event-log source. Data is

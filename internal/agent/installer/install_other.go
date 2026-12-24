@@ -13,3 +13,8 @@ func Install(opts Options) error {
 func Uninstall(opts Options, purge bool) error {
 	return errors.New("installer.Uninstall is unsupported on this platform")
 }
+
+// StopService is unsupported off Windows.
+func StopService() error {
+	return errors.New("installer.StopService is unsupported on this platform")
+}

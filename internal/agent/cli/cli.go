@@ -12,8 +12,9 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -29,7 +30,7 @@ type App struct {
 	Stdin      io.Reader
 
 	// Enrolment returns a store bound to the current config directory.
-	Enrolment func() *enrolment.Store
+	Enrolment func() *pendingkey.Store
 	// EnrolAttempt performs one registration attempt. When nil, the App builds a
 	// real enrolment flow from the config/certificate/LCM. It is injectable so
 	// tests can drive the enrolment state machine deterministically.
@@ -45,6 +46,13 @@ type App struct {
 	RemoveFile func(string) error
 	// Executable returns the absolute path to the running dsc-agent binary.
 	Executable func() (string, error)
+
+	// Install creates or updates the service. When nil, installer.Install is used.
+	Install func(installer.Options) error
+	// StopService stops the service and waits; Uninstall removes it. When nil, the
+	// functions of the installer package are used.
+	StopService func() error
+	Uninstall   func(opts installer.Options, purge bool) error
 
 	// LogProblem records a non-fatal logging problem (e.g. a log directory that
 	// cannot be written), so `dsc-agent status` can report it (brief §7.5). It is
@@ -67,14 +75,14 @@ func NewApp(configPath string) *App {
 	}
 }
 
-// resolution returns a default enrolment store for the config path.
-func (a *App) enrolmentStore() *enrolment.Store {
+// resolution returns a default pending-key store for the config path.
+func (a *App) enrolmentStore() *pendingkey.Store {
 	if a.Enrolment != nil {
 		return a.Enrolment()
 	}
 	dir := filepath.Dir(a.ConfigPath)
 	cfg := config.Default()
-	return enrolment.NewStore(filepath.Join(dir, pendingKeyName), enrolment.NewMachineProtector(), time.Duration(cfg.EnrolmentTimeoutHours)*time.Hour)
+	return pendingkey.NewStore(filepath.Join(dir, pendingKeyName), pendingkey.NewMachineProtector(), time.Duration(cfg.EnrolmentTimeoutHours)*time.Hour)
 }
 
 // stateStore returns a state store bound to the config directory.
@@ -87,13 +95,14 @@ func statePath(configPath string) string {
 	return filepath.Join(filepath.Dir(configPath), "state.json")
 }
 
-// lcmManager returns the configured LCM manager, or the platform default. It is
+// lcmManager returns the configured LCM manager, or the platform default bound to
+// the protected directory: every command that uses the LCM goes through here. It is
 // injectable so tests can simulate a neutralised or reverted LCM.
 func (a *App) lcmManager() lcm.Manager {
 	if a.LCM != nil {
 		return a.LCM()
 	}
-	return lcm.NewManager()
+	return lcm.NewManager(a.protectedScriptDir())
 }
 
 // attemptEnrol performs one registration attempt with key. When EnrolAttempt is

@@ -22,6 +22,8 @@ const SchemaVersion = 2 // +1 for each incompatible change
 const (
 	RunTypeRefresh     = "refresh"
 	RunTypeConsistency = "consistency"
+	// RunTypeResume is the re-apply of the stored configuration after a reboot.
+	RunTypeResume = "resume"
 )
 
 // RunResult is the outcome of a run.
@@ -30,6 +32,13 @@ const (
 	ResultDrift  = "drift"
 	ResultFailed = "failed"
 	ResultReboot = "reboot"
+)
+
+// Values of State.LCMStatus.
+const (
+	LCMNeutral    = "neutral"
+	LCMNotNeutral = "not_neutral"
+	LCMUnreadable = "unreadable"
 )
 
 // RunInfo is a single recorded run for `dsc-agent status`.
@@ -52,14 +61,42 @@ type ConfigState struct {
 	Checksum string `json:"checksum"`
 	// AppliedAt is when the checksum was last recorded as applied.
 	AppliedAt time.Time `json:"applied_at"`
+	// CheckedAt is when a consistency check last found the applied configuration in
+	// the desired state. A check that passed after a failed DSC run means that the
+	// node is healthy again.
+	CheckedAt time.Time `json:"checked_at"`
 	// LastFailedChecksum is the checksum of the last MOF that failed to apply,
 	// when one is recorded.
 	LastFailedChecksum string `json:"last_failed_checksum,omitempty"`
 	// LastError is the escaped, capped error for the last failed apply.
 	LastError string `json:"last_error,omitempty"`
+	// RebootChecksum and RebootCount count the consecutive reboots the agent
+	// triggered for one checksum. They outlive the RebootState, which is cleared after
+	// each reboot, so a configuration that always asks for one is stopped.
+	RebootChecksum string `json:"reboot_checksum,omitempty"`
+	RebootCount    int    `json:"reboot_count,omitempty"`
 	// Signature is the base64 PKCS1v15 SHA-256 signature over the canonical
 	// signed MOF string (brief §7.4, R9). Stored when a signer is available.
 	Signature string `json:"signature,omitempty"`
+}
+
+// Phases of a RebootState.
+const (
+	RebootRequested = "requested" // an apply asked for a reboot, nothing was started
+	RebootTriggered = "triggered" // the agent asked Windows to restart
+)
+
+// RebootState is a reboot that an apply of the agent asked for. It exists from the
+// apply until the machine has rebooted; only an apply of the agent creates it.
+type RebootState struct {
+	JobID          string    `json:"job_id"`
+	ConfigName     string    `json:"config_name"`
+	Checksum       string    `json:"checksum"`
+	Phase          string    `json:"phase"`
+	RequestedAt    time.Time `json:"requested_at"`
+	BootTimeBefore time.Time `json:"boot_time_before"`
+	// Attempts counts the consecutive reboots triggered for this checksum.
+	Attempts int `json:"attempts"`
 }
 
 // State is the persisted agent state.
@@ -79,10 +116,14 @@ type State struct {
 	// field.
 	Configs map[string]ConfigState `json:"configs"`
 	// LCMPrevious holds the LCM settings captured before the agent neutralised
-	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it after a
-	// restart or crash (WP8). It is only written at enrolment; it survives a
-	// process restart because it lives in the state file, not in memory.
+	// the LCM, so `dsc-agent lcm restore` and uninstall can reverse it (WP8). Only
+	// `dsc-agent lcm neutralise` writes it, and never over a saved value.
 	LCMPrevious *lcm.Settings `json:"lcm_previous,omitempty"`
+	// LCMStatus is what the last check of the LCM saw: neutral, not_neutral or
+	// unreadable; empty when it was never checked.
+	LCMStatus string `json:"lcm_status,omitempty"`
+	// Reboot is the reboot in progress, nil when there is none.
+	Reboot *RebootState `json:"reboot,omitempty"`
 	// ReportedSwitch records that the lcm-to-agent-switch event was already added
 	// to a report, so it is only sent once (brief WP4 / SendReport marker).
 	ReportedSwitch bool      `json:"reported_switch"`
@@ -91,13 +132,18 @@ type State struct {
 }
 
 // Store persists State to a single file.
+//
+// A caller that changes the state uses Update and touches only the fields it owns:
+// the engine owns ConfigNames, Configs, LastRun, Runs, ReportedSwitch and Reboot; the
+// CLI and the service code outside the engine own everything else.
 type Store struct {
-	path string
-	mu   sync.Mutex
+	path     string
+	mu       sync.Mutex
+	lockWait time.Duration
 }
 
 // NewStore returns a Store reading/writing path.
-func NewStore(path string) *Store { return &Store{path: path} }
+func NewStore(path string) *Store { return &Store{path: path, lockWait: lockWait} }
 
 // Default returns a fresh, valid State.
 func Default() State {
@@ -119,32 +165,46 @@ func (s State) AppliedChecksumOf(name string) string {
 	return s.Configs[name].Checksum
 }
 
-// Load reads the state file, returning Default() when it does not exist yet.
+// Load reads the state file, returning Default() when it does not exist yet. It takes
+// no inter-process lock: the file is replaced by a rename, so a reader always sees a
+// complete state.
 func (s *Store) Load() (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.load()
+	st, migrated, err := s.read()
+	if err != nil || !migrated {
+		return st, err
+	}
+	// Write the migrated state back, from what is on disk once the lock is held.
+	if err := s.change(func(*State) error { return nil }); err != nil {
+		return State{}, err
+	}
+	return st, nil
 }
 
-// Save persists st atomically.
+// Save replaces the whole state. Only tests and the first creation of the file need
+// it: a program that may run next to another one uses Update.
 func (s *Store) Save(st State) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if st.SchemaVersion == 0 {
-		st.SchemaVersion = SchemaVersion
-	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return fmt.Errorf("state: marshal: %w", err)
-	}
-	return s.write(data)
+	return s.change(func(cur *State) error { *cur = st; return nil })
 }
 
 // Update loads, applies fn and saves the result in one locked step.
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, err := s.load()
+	return s.change(fn)
+}
+
+// change is the read-change-write cycle under the inter-process lock.
+func (s *Store) change(fn func(*State) error) error {
+	release, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	st, _, err := s.read()
 	if err != nil {
 		return err
 	}
@@ -161,52 +221,34 @@ func (s *Store) Update(fn func(*State) error) error {
 	return s.write(data)
 }
 
-func (s *Store) load() (State, error) {
+// read decodes the state file and migrates it in memory; migrated tells whether the
+// file is of an older schema.
+func (s *Store) read() (st State, migrated bool, err error) {
 	data, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
-		return Default(), nil
+		return Default(), false, nil
 	}
 	if err != nil {
-		return State{}, err
+		return State{}, false, err
 	}
-	var st State
 	if err := json.Unmarshal(data, &st); err != nil {
-		return State{}, fmt.Errorf("state: decode: %w", err)
+		return State{}, false, fmt.Errorf("state: decode: %w", err)
 	}
 	if st.SchemaVersion == 0 {
 		st.SchemaVersion = SchemaVersion
 	}
-	// Migrate an older schema to the current one. There is no installed base for
-	// the pre-2 schema, so schema 1 is read and its node-wide applied_checksum is
-	// dropped: the per-config Configs map starts empty and the next cycle
-	// re-pulls and re-applies (a one-time re-pull is acceptable and intended).
-	if st.SchemaVersion < SchemaVersion {
-		if err := s.migrate(&st); err != nil {
-			return State{}, err
-		}
-	}
 	if st.SchemaVersion > SchemaVersion {
-		return State{}, fmt.Errorf("state: written by a newer agent (schema %d, want <= %d)", st.SchemaVersion, SchemaVersion)
+		return State{}, false, fmt.Errorf("state: written by a newer agent (schema %d, want <= %d)", st.SchemaVersion, SchemaVersion)
 	}
-	return st, nil
-}
-
-// migrate upgrades st (already decoded) from an older schema to the current one,
-// writing the migrated value back atomically.
-func (s *Store) migrate(st *State) error {
-	if st.SchemaVersion < 2 {
-		// 1 -> 2: the node-wide applied_checksum is replaced by a per-config
-		// Configs map. The old field is simply dropped (json ignores unknown
-		// fields on read, so it is already gone); set the map to empty so the
-		// next cycle re-pulls and re-applies.
+	if st.SchemaVersion < SchemaVersion {
+		// 1 -> 2: the node-wide applied_checksum is replaced by the per-configuration
+		// Configs map, which starts empty: the next cycle pulls and applies again.
+		// There is no installed base of schema 1.
 		st.Configs = map[string]ConfigState{}
+		st.SchemaVersion = SchemaVersion
+		migrated = true
 	}
-	st.SchemaVersion = SchemaVersion
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return fmt.Errorf("state: migrate marshal: %w", err)
-	}
-	return s.write(data)
+	return st, migrated, nil
 }
 
 func (s *Store) write(data []byte) error {
@@ -231,13 +273,18 @@ func (s *Store) write(data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("state: close temp: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		if rmErr := os.Remove(s.path); rmErr != nil && !os.IsNotExist(rmErr) {
-			return fmt.Errorf("state: remove existing: %w", rmErr)
+	// On Windows the rename fails while another process reads the file: try again for a
+	// moment. The old file is never removed first: a reader would take a missing file
+	// for a new node.
+	for i := 0; ; i++ {
+		err := os.Rename(tmpName, s.path)
+		if err == nil {
+			break
 		}
-		if err := os.Rename(tmpName, s.path); err != nil {
+		if i >= renameRetries {
 			return fmt.Errorf("state: rename: %w", err)
 		}
+		time.Sleep(lockRetry)
 	}
 	// The state file's restrictive ACL is inherited from the hardened data
 	// directory (applied by installer ensureDirs with OICI propagation); it is

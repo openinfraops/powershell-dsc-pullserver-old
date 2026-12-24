@@ -16,35 +16,74 @@ format. It neutralises the LCM so there is a single actor, and can restore it.
 
 ## Install
 
-The first-version install is scripted:
+One thing must be true on a node: **the LCM is neutral before the agent registers.**
+Registering replaces the certificate the server knows for the node, and the agent
+does nothing while the LCM is not neutral. Only the deployment neutralises the LCM,
+with `dsc-agent lcm neutralise`; the service never does.
+
+### With `install.ps1`
+
+Write a `config.json` for your site (see [Configuration](#configuration)), then, in a
+64-bit PowerShell as an administrator:
 
 ```powershell
-# From a release package (install.ps1 sits next to dsc-agent.exe):
-powershell -ExecutionPolicy Bypass -File install.ps1 -KeyFile .\registration.key
+powershell -ExecutionPolicy Bypass -File install.ps1 -ConfigTemplate .\site.json -KeyFile .\registration.key
 ```
 
-`install.ps1` lays down the binary and scripts into
-`C:\Program Files\DscAgent`, writes the **default config template** if none exists
-(never overwriting an operator's `config.json`), calls
-`dsc-agent install` (which creates/reconfigures the `DscAgent` service, applies
-the data-directory ACLs and writes a default config when none exists) and starts
-the service. It is idempotent.
+- `-ConfigTemplate` is mandatory when the node has no `config.json`. An existing
+  `config.json` is never overwritten. There is no built-in server URL.
+- Without `-KeyFile` (or the variable `DSC_AGENT_KEY`) the node is not enrolled and
+  the command to run is printed.
+- The script checks everything it can before it changes anything, and stops at the
+  first failure. If the LCM cannot be neutralised, the node is not enrolled and the
+  service is not started.
 
-To **upgrade**: stop the service, copy the new `dsc-agent.exe` over the old one,
-run `install.ps1` again, then start the service. The agent never replaces its own
-binary.
+To **upgrade**, run `install.ps1` again next to the new `dsc-agent.exe`. The agent
+never replaces its own binary.
 
-### Manual install
+### With another tool (GPO, Ansible, SCCM)
 
-```
-dsc-agent install            # create/update the service + ACLs
-dsc-agent enroll             # attempt registration (retries in the background)
-```
+Run the same steps, in this order, and stop when one exits with a code other than 0:
 
-`uninstall` stops and removes the service and the Event Log source, keeps data
-unless `--purge`, **restores the LCM** to its previous settings unless
-`--keep-lcm-neutral` is given, and removes the agent certificate only with
-`--remove-cert`.
+1. write `C:\ProgramData\DscAgent\config.json` (UTF-8), and check it with
+   `dsc-agent config validate`;
+2. copy `dsc-agent.exe` to `C:\Program Files\DscAgent\` (stop the service first when
+   it exists);
+3. `dsc-agent install`: creates or updates the service, the directories and their
+   ACLs. Without a valid `config.json` it changes nothing;
+4. `dsc-agent lcm neutralise`: saves the current LCM settings in the state file, makes
+   the LCM inert and reads it back. It exits with 0 only when the LCM is neutral;
+5. `dsc-agent enroll --key-file <path>`: refuses to run, without reading the key, when
+   the LCM is not neutral;
+6. `sc.exe start DscAgent` (or the service module of your tool).
+
+### Open point: the LCM after a failed apply
+
+Microsoft documents that `ApplyOnly`
+[only takes effect once an apply has succeeded](https://learn.microsoft.com/powershell/dsc/managing-nodes/metaconfig):
+until then DSC keeps trying. After a failed apply the neutral LCM could therefore act by
+itself, next to the agent. This is **not known yet** (`VERIFY.md`, V-049; spike step
+S13) and the agent does nothing about it.
+
+### When the service fails
+
+Windows restarts the service 1, 5 and 15 minutes after a failure. `dsc-agent install`
+also asks for these actions when the service stops by itself with an error (not only
+when it crashes). Microsoft documents that this second setting
+[takes effect the next time the system is started](https://learn.microsoft.com/windows/win32/api/winsvc/ns-winsvc-service_failure_actions_flag):
+until the first reboot after the installation, a service that stopped with an error
+stays stopped. Monitor the service state.
+
+### Uninstall
+
+`dsc-agent uninstall` stops and removes the service and the Event Log source, puts the
+saved LCM settings back unless `--keep-lcm-neutral` is given, keeps the data unless
+`--purge` is given, and removes the agent certificate only with `--remove-cert`.
+
+`lcm restore` and `uninstall` print what was restored and what is left to you. The
+registration key cannot be read back from the LCM, so it is never restored; file
+shares, partial configurations and legacy download managers are listed but not
+restored. When a restore fails, the saved settings are printed.
 
 ## Configuration
 
@@ -77,6 +116,12 @@ The config file is `C:\ProgramData\DscAgent\config.json` (overridable with
 - `server_url` must be HTTPS.
 - `proxy.url` empty means **no proxy**. The proxy comes only from this config,
   never from WinHTTP or the per-user proxy.
+- **One configuration per node.** `Start-DscConfiguration` replaces the current
+  configuration of the node, so two configurations cannot both stay enforced. When the
+  server returns more than one for a node, the agent applies none, keeps the one that
+  is applied, goes on checking it, and reports `Failure` with
+  `DscAgentWarning = multiple-configurations-unsupported`. Partial configurations are
+  not supported either.
 - The registration key is **never** stored in the config, the state file or the
   logs. It is held only as a machine-DPAPI-protected pending file until
   enrolment succeeds, then destroyed.
@@ -85,13 +130,13 @@ The config file is `C:\ProgramData\DscAgent\config.json` (overridable with
 
 ```
 dsc-agent version
-dsc-agent config show|set <key> <value>|validate
+dsc-agent config show|set <key> <value>|validate [<path>]
 dsc-agent enroll [--key-file <path>] [--cancel]
 dsc-agent status
 dsc-agent diagnose
 dsc-agent lcm show|neutralise|restore
 dsc-agent logs --tail <n>
-dsc-agent install [--purge]
+dsc-agent install
 dsc-agent uninstall [--purge] [--keep-lcm-neutral] [--remove-cert]
 dsc-agent run                 # the service entrypoint (not run by hand)
 ```
@@ -102,9 +147,35 @@ dsc-agent run                 # the service entrypoint (not run by hand)
   self-check) and prints one JSON document with `{ id, status ok|warn|fail|unknown,
   summary, details, duration_ms }` per check.
 - `logs --tail N` prints the last N JSON log lines.
-- `lcm neutralise` records the previous LCM settings in the state file first;
-  `lcm restore` re-applies them (works offline), and `uninstall` does the same
-  unless `--keep-lcm-neutral`.
+- `status` also prints what the last check of the LCM saw. While it is `not_neutral`
+  or `unreadable`, the service does nothing: no registration, no cycle, no report. It
+  resumes by itself at the next cycle once the LCM is neutral.
+- `lcm neutralise` records the previous LCM settings in the state file first and never
+  overwrites them; `lcm restore` re-applies them (works offline) and reads them back.
+
+## Reboots
+
+A reboot is only ever started because an apply made by the agent (a new configuration
+or the correction of a drift) asked for one. A reboot that Windows Update or another
+program waits for is shown by `diagnose` (D5) and never started.
+
+| Setting | Behaviour |
+|---|---|
+| `reboot_if_needed = true` | the state is saved and the report sent, then Windows restarts after 30 seconds. An unreachable server does not cancel the reboot: the report is kept and sent at the next start |
+| `reboot_if_needed = false` (default) | never reboots; the report says `RebootRequested` until somebody restarts the machine |
+| `action_after_reboot = ContinueConfiguration` (default) | after the restart the stored configuration is applied again at once, before any refresh, without needing the server |
+| `action_after_reboot = StopConfiguration` | after the restart the agent waits for its next normal cycle |
+
+- While a reboot is waited for, the same configuration is not applied again and the
+  consistency check does not run. A new version from the server is applied normally.
+- It does not matter who restarted the machine.
+- **Safety stop:** after 5 consecutive reboots for the same version of a configuration
+  the agent stops rebooting and reports `Failure` with `DscAgentWarning = reboot-loop`.
+  A new version, or an apply that does not ask for a reboot, resets the count.
+- A restart that was started and then cancelled (`shutdown /a`) is not started again for
+  the same apply: the node goes on reporting `RebootRequested` until it restarts.
+- `install.ps1` prints a warning when the LCM treated reboots otherwise than the new
+  `config.json`.
 
 ## Logging
 
@@ -129,11 +200,12 @@ go there.
 | 1202 | drift detected |
 | 1300 | reboot requested |
 | 1301 | reboot performed |
-| 1400 | LCM no longer neutral |
+| 1400 | LCM not or no longer neutral |
 | 1500 | certificate rotated |
-| 1501 | certificate problem |
+| 1501 | certificate problem, or no signer for the applied configurations |
 | 1600 | server unreachable (rate limited) |
-| 1700 | stored MOF integrity mismatch |
+| 1700 | a stored MOF, or its run copy, is not trusted |
+| 1900 | any other warning or error |
 
 ## MOF integrity and its limit
 
@@ -141,16 +213,27 @@ The applied configuration is stored under
 `C:\ProgramData\DscAgent\work\configs\<name>\<checksum>\` and the hash is recorded
 in the state file. Before each apply the MOF is copied into a per-run directory
 (`run\<jobId>\`) and the copy is verified. At each cycle the stored MOF is
-re-hashed; a mismatch raises Event ID 1700 and a report entry
-(`AdditionalData` key `DscAgentIntegrity`). Retention keeps the last
-`mof_retention` versions (default 3).
+re-hashed; a mismatch raises Event ID 1700 and a report entry. Retention keeps the
+last `mof_retention` versions (default 3).
 
-The applied checksum is also **signed with the agent certificate key** and the
-signature is stored in the state file; at each cycle it is re-verified, so a
-**substituted state file** (a checksum swapped out to match a tampered MOF) is
-also an integrity failure and triggers the re-download repair. The signer uses
-the agent's private key (the portable software key today; the Windows
-non-exportable `LocalMachine\My` key is a spike-gated item).
+After a successful apply the agent also **signs** `dscagent-mof-v1|<configuration
+name>|<checksum>|<agent id>` with its certificate key and keeps the signature in the
+state file. It is checked at each cycle, before a drift correction and before the resume
+after a reboot. A stored MOF that is not trusted is never applied: the next refresh
+downloads and applies it again, and signs it again. When the server is not reachable the
+agent changes nothing. The report says why, in `AdditionalData`, key `DscAgentIntegrity`,
+also when the repair succeeded in the same run:
+
+| Value | Meaning |
+|---|---|
+| `mof_integrity_failure:<name>` | the stored bytes do not have the recorded checksum |
+| `signature_invalid:<name>` | the recorded signature does not verify |
+| `signature_unverifiable:<name>` | there is a signature, but no signer to check it |
+| `signer_unavailable` | this run could not sign or verify; only the hash is checked |
+
+**Until the Windows non-exportable key is in use (R8), the signature uses the software
+key stored on disk, so it does not stop a local administrator.** It detects accidental
+corruption, a state file copied from another machine, and a swapped checksum.
 
 **Documented limit:** these protections detect accidents and naive tampering.
 A local administrator, or code running as SYSTEM, can still alter the MOF, the

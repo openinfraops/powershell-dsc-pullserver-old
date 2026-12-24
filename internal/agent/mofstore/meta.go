@@ -1,8 +1,7 @@
-package engine
+package mofstore
 
 import (
 	"encoding/json"
-	"net/url"
 	"os"
 	"time"
 
@@ -41,21 +40,10 @@ type MofMeta struct {
 	Error        string    `json:"error,omitempty"`
 }
 
-// serverHost returns the host of the configured server URL (no scheme, no
-// path), used to record where a MOF was pulled from. An unparsable or empty URL
-// yields "" so the meta stays truthful rather than carrying partial text.
-func (e *Engine) serverHost() string {
-	u, err := url.Parse(e.Config.ServerURL)
-	if err != nil {
-		return ""
-	}
-	return u.Host
-}
-
-// writeMofMeta records the download of a verified MOF: it writes a meta.json
-// (status downloaded) next to the MOF. It is part of the atomic writeMof step.
-func (e *Engine) writeMofMeta(configName, checksum string, mof []byte) error {
-	metaPath, err := e.Work.MetaPath(configName, checksum)
+// writeMeta records the download of a verified MOF: it writes a meta.json
+// (status downloaded) next to the MOF. It is part of the atomic Save step.
+func (s *Store) writeMeta(configName, checksum string, mof []byte) error {
+	metaPath, err := s.Layout.MetaPath(configName, checksum)
 	if err != nil {
 		return err
 	}
@@ -63,18 +51,18 @@ func (e *Engine) writeMofMeta(configName, checksum string, mof []byte) error {
 		Checksum:     checksum,
 		Algorithm:    MetaAlgorithm,
 		Size:         int64(len(mof)),
-		DownloadedAt: e.Now(),
-		ServerHost:   e.serverHost(),
+		DownloadedAt: s.Now(),
+		ServerHost:   s.ServerHost,
 		Status:       MetaStatusDownloaded,
 	}
 	return writeMetaJSON(metaPath, meta)
 }
 
-// updateMofMeta reads the meta.json for a version, applies mutate and writes it
+// updateMeta reads the meta.json for a version, applies mutate and writes it
 // back. A missing meta is tolerated (e.g. a version created before R5) so the
 // caller can still record a lifecycle transition without failing the run.
-func (e *Engine) updateMofMeta(configName, checksum string, mutate func(*MofMeta)) {
-	metaPath, err := e.Work.MetaPath(configName, checksum)
+func (s *Store) updateMeta(configName, checksum string, mutate func(*MofMeta)) {
+	metaPath, err := s.Layout.MetaPath(configName, checksum)
 	if err != nil {
 		return
 	}
@@ -86,38 +74,41 @@ func (e *Engine) updateMofMeta(configName, checksum string, mutate func(*MofMeta
 	_ = writeMetaJSON(metaPath, meta)
 }
 
-// markMofMetaApplied records that a version was applied successfully in run
+// MarkApplied records that a version was applied successfully in run
 // jobID.
-func (e *Engine) markMofMetaApplied(configName, checksum, jobID string) {
-	e.updateMofMeta(configName, checksum, func(m *MofMeta) {
+func (s *Store) MarkApplied(configName, checksum, jobID string) {
+	s.updateMeta(configName, checksum, func(m *MofMeta) {
 		m.Status = MetaStatusApplied
 		m.JobID = jobID
 		m.Error = ""
 	})
 }
 
-// markMofMetaFailed records that applying a version failed (the previous
+// MarkFailed records that applying a version failed (the previous
 // applied configuration is kept). The error is escaped before it is stored.
-func (e *Engine) markMofMetaFailed(configName, checksum, jobID string, cause error) {
-	e.updateMofMeta(configName, checksum, func(m *MofMeta) {
+func (s *Store) MarkFailed(configName, checksum, jobID string, cause error) {
+	s.updateMeta(configName, checksum, func(m *MofMeta) {
 		m.Status = MetaStatusFailed
 		m.JobID = jobID
 		m.Error = logx.Escape(cause.Error())
 	})
 }
 
-// markMofMetaSuperseded records that a newer version was applied and replaced
-// this one.
-func (e *Engine) markMofMetaSuperseded(configName, checksum string) {
-	e.updateMofMeta(configName, checksum, func(m *MofMeta) {
-		m.Status = MetaStatusSuperseded
-	})
+// MarkStatus records a status that needs nothing else, such as superseded: a newer
+// version was applied and replaced this one. The record is best-effort, like the
+// other ones: the error is only about the name or the checksum.
+func (s *Store) MarkStatus(configName, checksum, status string) error {
+	if _, err := s.Layout.MetaPath(configName, checksum); err != nil {
+		return err
+	}
+	s.updateMeta(configName, checksum, func(m *MofMeta) { m.Status = status })
+	return nil
 }
 
-// readMofMeta loads the meta.json for a version. It returns an error if the
+// ReadMeta loads the meta.json for a version. It returns an error if the
 // record is absent or malformed.
-func readMofMeta(e *Engine, configName, checksum string) (MofMeta, error) {
-	metaPath, err := e.Work.MetaPath(configName, checksum)
+func (s *Store) ReadMeta(configName, checksum string) (MofMeta, error) {
+	metaPath, err := s.Layout.MetaPath(configName, checksum)
 	if err != nil {
 		return MofMeta{}, err
 	}

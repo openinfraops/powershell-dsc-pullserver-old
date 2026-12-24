@@ -41,6 +41,7 @@ type Scheduler struct {
 // New returns a Scheduler with a seeded RNG and the real clock.
 func New() *Scheduler {
 	return &Scheduler{
+		// #nosec G404 -- spreads the delays between agents, it protects nothing
 		rng: rand.New(rand.NewSource(time.Now().UnixNano())),
 		now: time.Now,
 	}
@@ -51,6 +52,7 @@ func (s *Scheduler) SetClock(now func() time.Time, seed int64) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.now = now
+	// #nosec G404 -- spreads the delays between agents, it protects nothing
 	s.rng = rand.New(rand.NewSource(seed))
 }
 

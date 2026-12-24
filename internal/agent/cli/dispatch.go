@@ -47,13 +47,13 @@ func (a *App) usage() {
 	fmt.Fprintln(a.Stderr, "Commands:")
 	for _, c := range []string{
 		"version",
-		"config show|set <key> <value>|validate",
+		"config show|set <key> <value>|validate [<path>]",
 		"enroll [--key-file <path>] [--cancel]",
 		"status",
 		"diagnose",
 		"lcm show|neutralise|restore",
 		"logs --tail <n>",
-		"install [--purge]",
+		"install",
 		"uninstall [--purge] [--keep-lcm-neutral] [--remove-cert]",
 		"run",
 	} {

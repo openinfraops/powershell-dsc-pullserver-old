@@ -19,7 +19,11 @@ func (a *App) runConfig(args []string) int {
 	case "show":
 		return a.configShow()
 	case "validate":
-		return a.configValidate()
+		if len(args) > 2 {
+			fmt.Fprintln(a.Stderr, "usage: dsc-agent config validate [<path>]")
+			return 2
+		}
+		return a.configValidate(append(args[1:], a.ConfigPath)[0])
 	case "set":
 		if len(args) < 3 {
 			fmt.Fprintln(a.Stderr, "usage: dsc-agent config set <key> <value>")
@@ -50,10 +54,12 @@ func (a *App) configShow() int {
 	return 0
 }
 
-func (a *App) configValidate() int {
-	if _, err := config.Load(a.ConfigPath); err != nil {
+// configValidate checks the config at path: the one of the agent, or a template
+// before it is installed.
+func (a *App) configValidate(path string) int {
+	if _, err := config.Load(path); err != nil {
 		if os.IsNotExist(err) {
-			a.errorf("config validate: no config at %s", a.ConfigPath)
+			a.errorf("config validate: no config at %s", path)
 			return 1
 		}
 		a.errorf("config validate: %v", err)

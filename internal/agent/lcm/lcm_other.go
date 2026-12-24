@@ -6,7 +6,7 @@ import "context"
 
 // newPlatformManager returns a stub on non-Windows platforms. The dsc-agent is
 // Windows-only; this keeps the agent testable and cross-compilable.
-func newPlatformManager() Manager {
+func newPlatformManager(string) Manager {
 	return &unsupported{}
 }
 
@@ -16,7 +16,7 @@ func (u *unsupported) Read(ctx context.Context) (Settings, error) {
 	return Settings{}, ErrUnsupported
 }
 
-func (u *unsupported) Neutralise(ctx context.Context, certificateID string) error {
+func (u *unsupported) Neutralise(ctx context.Context) error {
 	return ErrUnsupported
 }
 

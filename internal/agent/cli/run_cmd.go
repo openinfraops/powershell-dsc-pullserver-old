@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -21,7 +22,7 @@ import (
 func (a *App) runServiceCommand(args []string) int {
 	err := svc.Run(installer.ServiceName, func(ctx context.Context) error {
 		return a.runService(ctx)
-	})
+	}, a.logServiceFailure)
 	if err != nil {
 		a.errorf("run: %v", err)
 		return 1
@@ -29,10 +30,24 @@ func (a *App) runServiceCommand(args []string) int {
 	return 0
 }
 
+// logServiceFailure logs why the run loop ended by itself. Windows then runs the
+// recovery actions of the service.
+func (a *App) logServiceFailure(cause error) {
+	if cause == nil {
+		cause = errors.New("the run loop ended without a stop request")
+	}
+	logger, closeLogger, err := a.newLogger()
+	if err != nil {
+		return
+	}
+	defer closeLogger()
+	logger.Error("svc", "service failed", map[string]any{"error": logx.Escape(cause.Error())})
+}
+
 // runService is the service loop. WP7 wires the engine cycle (pull, download,
-// apply, report) driven by the scheduler. The LCM is NOT neutralised/restored
-// here (review F6): enrolment neutralises it once and persists the previous
-// settings; the service only observes at each cycle that it is still neutral.
+// apply, report) driven by the scheduler. The service never changes the LCM: it
+// checks it before registering and before every cycle, and does nothing while it is
+// not neutral (F5).
 func (a *App) runService(ctx context.Context) error {
 	logger, closeLogger, err := a.newLogger()
 	if err != nil {
@@ -41,7 +56,7 @@ func (a *App) runService(ctx context.Context) error {
 	}
 	defer closeLogger()
 
-	logger.Info("svc", "service started", nil)
+	logger.Event(logx.EventServiceStarted, logx.LevelInfo, "svc", "service started", nil)
 
 	// Ensure enrolment before running any cycle (F1, §7.2). The service retries
 	// while a pending key exists; once enrolled it never registers again.
@@ -56,6 +71,10 @@ func (a *App) runService(ctx context.Context) error {
 		logger.Error("svc", "run: build engine", map[string]any{"error": err.Error()})
 		return err
 	}
+
+	// After a reboot the stored configuration comes first, before any refresh (F11).
+	// When the LCM is not neutral yet, the first cycle that runs does it.
+	a.resumeAfterReboot(ctx, engine, logger)
 
 	// Drive refresh and consistency cycles with ONE scheduler so they share a
 	// single process-wide run lock and never apply concurrently (review F7). The
@@ -81,10 +100,10 @@ func (a *App) runService(ctx context.Context) error {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = sch.Run(ctx, refreshJob, func(ctx context.Context) error {
+		_ = sch.Run(ctx, refreshJob, a.guarded(logger, func(ctx context.Context) error {
 			a.reloadPolicy(engine, logger)
 			return engine.Run(ctx)
-		})
+		}))
 	}()
 
 	// ApplyOnly never runs a consistency check (WP5 / review F7).
@@ -92,23 +111,28 @@ func (a *App) runService(ctx context.Context) error {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_ = sch.Run(ctx, consistJob, func(ctx context.Context) error {
+			_ = sch.Run(ctx, consistJob, a.guarded(logger, func(ctx context.Context) error {
 				a.reloadPolicy(engine, logger)
 				return engine.RunConsistency(ctx)
-			})
+			}))
 		}()
 	}
 
-	// Watch that the LCM is still neutralised and report (do not fight) if it is
-	// changed behind the agent (WP8).
-	stopCheck := make(chan struct{})
-	go a.runLcmNeutralCheck(ctx, logger, stopCheck)
-	defer close(stopCheck)
-
 	<-ctx.Done()
 	wg.Wait()
-	logger.Info("svc", "service stopped", nil)
+	logger.Event(logx.EventServiceStopped, logx.LevelInfo, "svc", "service stopped", nil)
 	return nil
+}
+
+// resumeExtra is the time a resume can wait for a busy LCM on top of a normal run.
+const resumeExtra = 10 * time.Minute
+
+func (a *App) resumeAfterReboot(ctx context.Context, eng *engine.Engine, logger *logx.Logger) {
+	rctx, cancel := context.WithTimeout(ctx, eng.RunTimeout()+resumeExtra)
+	defer cancel()
+	if err := a.guarded(logger, eng.ResumeAfterReboot)(rctx); err != nil {
+		logger.Warn("svc", "resume after the reboot failed", map[string]any{"error": logx.Escape(err.Error())})
+	}
 }
 
 // reloadPolicy re-reads the config into the engine so a changed policy (mode,
@@ -122,25 +146,6 @@ func (a *App) reloadPolicy(eng *engine.Engine, logger *logx.Logger) {
 	}
 	eng.Config = cfg
 }
-
-// runLcmNeutralCheck periodically verifies the LCM stayed neutralised.
-func (a *App) runLcmNeutralCheck(ctx context.Context, logger *logx.Logger, stop <-chan struct{}) {
-	t := time.NewTicker(lcmNeutralCheckInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-stop:
-			return
-		case <-t.C:
-			a.checkLcmNeutral(ctx, logger)
-		}
-	}
-}
-
-// lcmNeutralCheckInterval is how often the service re-checks the LCM neutrality.
-const lcmNeutralCheckInterval = 5 * time.Minute
 
 // refreshJitter spreads many agents away from a synchronized first tick.
 const refreshJitter = 90 * time.Second

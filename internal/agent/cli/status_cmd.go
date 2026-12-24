@@ -19,6 +19,13 @@ func (a *App) runStatus(args []string) int {
 	if st.AgentID != "" {
 		fmt.Fprintf(a.Stdout, "agent_id: %s\n", st.AgentID)
 	}
+	switch st.LCMStatus {
+	case "":
+	case state.LCMNeutral:
+		fmt.Fprintln(a.Stdout, "lcm: neutral")
+	default:
+		fmt.Fprintf(a.Stdout, "lcm: %s - the agent does nothing; %s\n", st.LCMStatus, neutraliseHint)
+	}
 	for _, name := range st.ConfigNames {
 		fmt.Fprintf(a.Stdout, "config: %s -> %s\n", name, checksumOrEmpty(st.Configs[name].Checksum))
 	}

@@ -2,6 +2,7 @@ package engine
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/modules"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/paths"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
@@ -113,7 +115,7 @@ func (f *fakeScripter) Report(ctx context.Context) (RunStatus, error) {
 		return RunStatus{}, f.reportErr
 	}
 	if f.runStatus.Status == "" {
-		f.runStatus.Status = "InDesiredState"
+		f.runStatus.Status = "Success"
 	}
 	return f.runStatus, nil
 }
@@ -137,11 +139,37 @@ type fakeState struct {
 	err error
 }
 
-func (f *fakeState) Load() (state.State, error) { return f.st, f.err }
-func (f *fakeState) Save(st state.State) error  { f.st = st; return f.err }
+// The store keeps its own copy, like a file: a change of the engine is visible only
+// once it is saved.
+func (f *fakeState) Load() (state.State, error) { return cloneState(f.st), f.err }
+func (f *fakeState) Save(st state.State) error {
+	if f.err != nil {
+		return f.err
+	}
+	f.st = cloneState(st)
+	return nil
+}
 func (f *fakeState) Update(fn func(*state.State) error) error {
-	fn(&f.st)
-	return f.err
+	st := cloneState(f.st)
+	if err := fn(&st); err != nil {
+		return err
+	}
+	return f.Save(st)
+}
+
+func cloneState(st state.State) state.State {
+	raw, err := json.Marshal(st)
+	if err != nil {
+		panic(err)
+	}
+	var out state.State
+	if err := json.Unmarshal(raw, &out); err != nil {
+		panic(err)
+	}
+	if out.Configs == nil {
+		out.Configs = map[string]state.ConfigState{}
+	}
+	return out
 }
 
 // --- helpers ---
@@ -153,6 +181,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	script := &fakeScripter{}
 	var st state.State
 	st.Enrolled = true
+	st.AgentID = testAgentID
 	st.ConfigNames = []string{"web"}
 	st.Configs = map[string]state.ConfigState{}
 	stState := &fakeState{st: st}
@@ -162,7 +191,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	if err != nil {
 		t.Fatalf("paths.New: %v", err)
 	}
-	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, stState, nil)
+	e := New(testAgentID, cfg, layout, pull, script, &fakeModules{}, stState, nil)
 	e.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	e.NewJobID = func() string { return testJobID }
 	return e, script, stState
@@ -184,7 +213,7 @@ func TestRunNotEnrolled(t *testing.T) {
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
 	layout, _ := paths.New(t.TempDir(), "localhost")
-	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, st, nil)
+	e := New(testAgentID, cfg, layout, pull, script, &fakeModules{}, st, nil)
 	if err := e.Run(context.Background()); !errors.Is(err, ErrNotEnrolled) {
 		t.Fatalf("Run = %v, want ErrNotEnrolled", err)
 	}
@@ -237,8 +266,8 @@ func TestRunNoActionSkipsApply(t *testing.T) {
 	if pull.report == nil {
 		t.Fatalf("report not sent on OK run")
 	}
-	if pull.report.Status != "InDesiredState" {
-		t.Fatalf("report status = %q, want InDesiredState", pull.report.Status)
+	if pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success", pull.report.Status)
 	}
 	if stState.st.LastRun.Result != state.ResultOK {
 		t.Fatalf("result = %q", stState.st.LastRun.Result)
@@ -323,55 +352,6 @@ func TestRunInstallsModules(t *testing.T) {
 	}
 }
 
-// --- reboot ---
-
-type fakeReboot struct {
-	triggered bool
-	resumed   bool
-}
-
-func (f *fakeReboot) TriggerReboot(ctx context.Context) error { f.triggered = true; return nil }
-func (f *fakeReboot) Resume(ctx context.Context) error        { f.resumed = true; return nil }
-
-func TestRunRebootsWhenRunRequestsIt(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, script, stState := newTestEngine(t, pull)
-	rb := &fakeReboot{}
-	e.Reboot = rb
-	e.Config.Policy.RebootIfNeeded = true
-	// The run requests a reboot (surfaced through the collected run status).
-	script.runStatus.RebootRequested = true
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if !rb.triggered {
-		t.Fatalf("reboot not triggered when the run requested one and policy allows")
-	}
-	if !rb.resumed {
-		t.Fatalf("run was not marked resumable before reboot")
-	}
-	if stState.st.LastRun.Result != state.ResultReboot {
-		t.Fatalf("result = %q, want reboot", stState.st.LastRun.Result)
-	}
-}
-
-func TestRunNoRebootWhenPolicyRefuses(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
-	e, _, stState := newTestEngine(t, pull)
-	rb := &fakeReboot{}
-	e.Reboot = rb
-	e.Config.Policy.RebootIfNeeded = false
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if rb.triggered {
-		t.Fatalf("reboot should not be triggered when policy refuses")
-	}
-	if stState.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("result = %q, want ok", stState.st.LastRun.Result)
-	}
-}
-
 // --- consistency (F7) ---
 
 func TestRunConsistencyInDesiredState(t *testing.T) {
@@ -396,6 +376,7 @@ func TestRunConsistencyDriftMonitorReports(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, stState := newTestEngine(t, pull)
 	e.Config.Policy.ConfigurationMode = "ApplyAndMonitor"
+	stState.st.Configs["web"] = state.ConfigState{Checksum: "abcdef"}
 	script.testResult = TestResult{InDesiredState: false}
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)
@@ -403,8 +384,8 @@ func TestRunConsistencyDriftMonitorReports(t *testing.T) {
 	if script.applyCalled {
 		t.Fatalf("ApplyAndMonitor must not apply on drift")
 	}
-	if pull.report.Status != "OutOfDesiredState" {
-		t.Fatalf("report status = %q, want OutOfDesiredState", pull.report.Status)
+	if pull.report.Status != "Success" {
+		t.Fatalf("report status = %q, want Success (a monitored drift is not a failed node)", pull.report.Status)
 	}
 	if stState.st.LastRun.Result != state.ResultDrift {
 		t.Fatalf("result = %q, want drift", stState.st.LastRun.Result)
@@ -426,7 +407,7 @@ func TestRunConsistencyAutoCorrectApplies(t *testing.T) {
 		t.Fatalf("mkdir: %v", err)
 	}
 	mofPath, _ := e.Work.MOFPath("web", "abcdef")
-	if _, err := writeMOFFile(mofPath, []byte("// mof")); err != nil {
+	if _, err := mofstore.WriteFile(mofPath, []byte("// mof")); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
 	script.testResult = TestResult{InDesiredState: false}
@@ -445,7 +426,7 @@ func TestRunConsistencyApplyOnlySkipsCheck(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, _, _ := newTestEngine(t, pull)
 	e.Config.Policy.ConfigurationMode = "ApplyOnly"
-	// The cycle runs but reports InDesiredState (a defensive no-op).
+	// The cycle runs but does nothing (a defensive no-op).
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)
 	}
@@ -454,6 +435,16 @@ func TestRunConsistencyApplyOnlySkipsCheck(t *testing.T) {
 func reportHasKey(kvs []report.KeyValue, key string) bool {
 	for _, kv := range kvs {
 		if kv.Key == key {
+			return true
+		}
+	}
+	return false
+}
+
+// reportHas reports whether the additional data holds this key with this value.
+func reportHas(kvs []report.KeyValue, key, value string) bool {
+	for _, kv := range kvs {
+		if kv.Key == key && kv.Value == value {
 			return true
 		}
 	}

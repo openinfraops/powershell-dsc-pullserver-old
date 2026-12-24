@@ -17,6 +17,20 @@ import (
 type Client struct {
 	hc   *netclient.Client
 	base string // base URL, e.g. https://pull.example.com/PSDSCPullServer.svc
+	// space, when set, is asked before the body of a MOF or module is read.
+	space func(contentLength int64) error
+}
+
+// SetSpaceCheck sets the function called with the announced size (-1 when there is
+// none) before the body of a MOF or of a module is read. An error stops the download.
+func (c *Client) SetSpaceCheck(fn func(contentLength int64) error) { c.space = fn }
+
+// checkSpace runs the space check, if any.
+func (c *Client) checkSpace(contentLength int64) error {
+	if c.space == nil {
+		return nil
+	}
+	return c.space(contentLength)
 }
 
 // New returns a Client talking to the given base URL (no trailing slash).
