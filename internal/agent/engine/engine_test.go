@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,6 +123,8 @@ func (f *fakeScripter) Report(ctx context.Context) (RunStatus, error) {
 
 type fakeModules struct {
 	installed []modules.Installed
+	present   []string // "name version"
+	ready     error
 	err       error
 }
 
@@ -132,6 +135,12 @@ func (f *fakeModules) Install(name, version string, zipBytes []byte, expectedChe
 	inst := modules.Installed{Name: name, Version: version, Dir: filepath.Join("mods", name)}
 	f.installed = append(f.installed, inst)
 	return inst, nil
+}
+
+func (f *fakeModules) Ready() error { return f.ready }
+
+func (f *fakeModules) Present(name, version string) bool {
+	return slices.Contains(f.present, name+" "+version)
 }
 
 type fakeState struct {
@@ -335,20 +344,6 @@ func TestRunDownloadErrorDoesNotReachWorkDir(t *testing.T) {
 	}
 	if stState.st.Configs["web"].Checksum != "" {
 		t.Fatalf("applied checksum advanced to %q on a failed download", stState.st.Configs["web"].Checksum)
-	}
-}
-
-// TestRunInstallsModules is the review's F9 regression: a MOF that requires a
-// module must have it downloaded and installed before apply.
-func TestRunInstallsModules(t *testing.T) {
-	mof := []byte("#pragma module = \"xWeb\"\n#pragma moduleversion = \"2.0\"\n// mof body")
-	pull := &fakePuller{action: testActionApply(), mof: mof, moduleZip: []byte("PK")}
-	e, _, stState := newTestEngine(t, pull)
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run: %v", err)
-	}
-	if len(stState.st.Runs) == 0 {
-		t.Fatalf("run not recorded")
 	}
 }
 

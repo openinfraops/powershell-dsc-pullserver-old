@@ -155,7 +155,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		work,
 		engine.NewPuller(client),
 		engine.NewScripter(runner),
-		modules.NewInstaller(psModuleRoot(), cfg.Policy.AllowModuleOverwrite),
+		modules.NewSystemInstaller(cfg.Policy.AllowModuleOverwrite),
 		stStore,
 		logger,
 	)
@@ -203,14 +203,6 @@ func buildMofSigner(certs *certstore.Store) (mofstore.MofSigner, error) {
 		return nil, fmt.Errorf("parse the certificate: %w", err)
 	}
 	return mofstore.NewMofSigner(key, xc), nil
-}
-
-// psModuleRoot is the PowerShell module path the LCM reads modules from. The
-// server's MOFs require modules here, so the agent installs to the system
-// location (review F9) rather than a private cache. VERIFY(T10): the exact path
-// on Server 2016/2019/2022/2025 and that the LCM finds modules installed there.
-func psModuleRoot() string {
-	return `C:\Program Files\WindowsPowerShell\Modules`
 }
 
 // lcmStater gives the engine the LCMState a resume waits for.

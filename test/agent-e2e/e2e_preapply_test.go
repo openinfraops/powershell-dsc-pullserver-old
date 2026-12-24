@@ -35,7 +35,7 @@ func lastReport(t *testing.T, db *sql.DB) (status string, errs []string) {
 // run says why; the report does, without the MOF and without an HTTP body.
 func TestPreApplyFailureIsExplained(t *testing.T) {
 	const secret = "SECRET-MOF-CONTENT"
-	module := "#pragma ModuleName=M\n#pragma ModuleVersion=1.0.0\n"
+	module := moduleInstance("M", "1.0.0")
 	for _, c := range []struct {
 		name  string
 		mof   string
