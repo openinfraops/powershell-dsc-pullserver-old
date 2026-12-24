@@ -3,6 +3,7 @@ package state
 import (
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,4 +174,68 @@ func TestUpdateErrorAbortsSave(t *testing.T) {
 		// state file should not exist after a failed update
 		t.Fatalf("unexpected: %v", err)
 	}
+}
+
+// TestStateLockIsExclusive: two stores on one file, as the CLI and the service have,
+// never lose an update, and a lock that is not released is an error after the wait.
+// The second half uses another process.
+func TestStateLockIsExclusive(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	if os.Getenv("STATE_LOCK_CHILD") != "" {
+		path = os.Getenv("STATE_LOCK_CHILD")
+		if err := bumpRuns(NewStore(path), 50); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	child := exec.Command(os.Args[0], "-test.run", "^TestStateLockIsExclusive$")
+	child.Env = append(os.Environ(), "STATE_LOCK_CHILD="+path)
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() { done <- bumpRuns(NewStore(path), 50) }()
+	}
+	for i := 0; i < 2; i++ {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if err := child.Wait(); err != nil {
+		t.Fatalf("child process: %v", err)
+	}
+	st, err := NewStore(path).Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(st.Runs) != 150 {
+		t.Fatalf("%d updates kept, want 150: two writers overwrote each other", len(st.Runs))
+	}
+
+	release, err := NewStore(path).lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := NewStore(path)
+	other.lockWait = 100 * time.Millisecond
+	if err := other.Update(func(*State) error { return nil }); err == nil {
+		t.Fatal("Update must fail while another store holds the lock")
+	}
+	if err := other.Save(Default()); err == nil {
+		t.Fatal("Save must fail while another store holds the lock")
+	}
+	release()
+	if err := other.Update(func(*State) error { return nil }); err != nil {
+		t.Fatalf("Update after the release: %v", err)
+	}
+}
+
+func bumpRuns(s *Store, n int) error {
+	for i := 0; i < n; i++ {
+		if err := s.Update(func(st *State) error { st.Runs = append(st.Runs, RunInfo{}); return nil }); err != nil {
+			return err
+		}
+	}
+	return nil
 }

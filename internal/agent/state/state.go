@@ -132,13 +132,18 @@ type State struct {
 }
 
 // Store persists State to a single file.
+//
+// A caller that changes the state uses Update and touches only the fields it owns:
+// the engine owns ConfigNames, Configs, LastRun, Runs, ReportedSwitch and Reboot; the
+// CLI and the service code outside the engine own everything else.
 type Store struct {
-	path string
-	mu   sync.Mutex
+	path     string
+	mu       sync.Mutex
+	lockWait time.Duration
 }
 
 // NewStore returns a Store reading/writing path.
-func NewStore(path string) *Store { return &Store{path: path} }
+func NewStore(path string) *Store { return &Store{path: path, lockWait: lockWait} }
 
 // Default returns a fresh, valid State.
 func Default() State {
@@ -160,32 +165,46 @@ func (s State) AppliedChecksumOf(name string) string {
 	return s.Configs[name].Checksum
 }
 
-// Load reads the state file, returning Default() when it does not exist yet.
+// Load reads the state file, returning Default() when it does not exist yet. It takes
+// no inter-process lock: the file is replaced by a rename, so a reader always sees a
+// complete state.
 func (s *Store) Load() (State, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.load()
+	st, migrated, err := s.read()
+	if err != nil || !migrated {
+		return st, err
+	}
+	// Write the migrated state back, from what is on disk once the lock is held.
+	if err := s.change(func(*State) error { return nil }); err != nil {
+		return State{}, err
+	}
+	return st, nil
 }
 
-// Save persists st atomically.
+// Save replaces the whole state. Only tests and the first creation of the file need
+// it: a program that may run next to another one uses Update.
 func (s *Store) Save(st State) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if st.SchemaVersion == 0 {
-		st.SchemaVersion = SchemaVersion
-	}
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return fmt.Errorf("state: marshal: %w", err)
-	}
-	return s.write(data)
+	return s.change(func(cur *State) error { *cur = st; return nil })
 }
 
 // Update loads, applies fn and saves the result in one locked step.
 func (s *Store) Update(fn func(*State) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	st, err := s.load()
+	return s.change(fn)
+}
+
+// change is the read-change-write cycle under the inter-process lock.
+func (s *Store) change(fn func(*State) error) error {
+	release, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer release()
+	st, _, err := s.read()
 	if err != nil {
 		return err
 	}
@@ -202,52 +221,34 @@ func (s *Store) Update(fn func(*State) error) error {
 	return s.write(data)
 }
 
-func (s *Store) load() (State, error) {
+// read decodes the state file and migrates it in memory; migrated tells whether the
+// file is of an older schema.
+func (s *Store) read() (st State, migrated bool, err error) {
 	data, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
-		return Default(), nil
+		return Default(), false, nil
 	}
 	if err != nil {
-		return State{}, err
+		return State{}, false, err
 	}
-	var st State
 	if err := json.Unmarshal(data, &st); err != nil {
-		return State{}, fmt.Errorf("state: decode: %w", err)
+		return State{}, false, fmt.Errorf("state: decode: %w", err)
 	}
 	if st.SchemaVersion == 0 {
 		st.SchemaVersion = SchemaVersion
 	}
-	// Migrate an older schema to the current one. There is no installed base for
-	// the pre-2 schema, so schema 1 is read and its node-wide applied_checksum is
-	// dropped: the per-config Configs map starts empty and the next cycle
-	// re-pulls and re-applies (a one-time re-pull is acceptable and intended).
-	if st.SchemaVersion < SchemaVersion {
-		if err := s.migrate(&st); err != nil {
-			return State{}, err
-		}
-	}
 	if st.SchemaVersion > SchemaVersion {
-		return State{}, fmt.Errorf("state: written by a newer agent (schema %d, want <= %d)", st.SchemaVersion, SchemaVersion)
+		return State{}, false, fmt.Errorf("state: written by a newer agent (schema %d, want <= %d)", st.SchemaVersion, SchemaVersion)
 	}
-	return st, nil
-}
-
-// migrate upgrades st (already decoded) from an older schema to the current one,
-// writing the migrated value back atomically.
-func (s *Store) migrate(st *State) error {
-	if st.SchemaVersion < 2 {
-		// 1 -> 2: the node-wide applied_checksum is replaced by a per-config
-		// Configs map. The old field is simply dropped (json ignores unknown
-		// fields on read, so it is already gone); set the map to empty so the
-		// next cycle re-pulls and re-applies.
+	if st.SchemaVersion < SchemaVersion {
+		// 1 -> 2: the node-wide applied_checksum is replaced by the per-configuration
+		// Configs map, which starts empty: the next cycle pulls and applies again.
+		// There is no installed base of schema 1.
 		st.Configs = map[string]ConfigState{}
+		st.SchemaVersion = SchemaVersion
+		migrated = true
 	}
-	st.SchemaVersion = SchemaVersion
-	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil {
-		return fmt.Errorf("state: migrate marshal: %w", err)
-	}
-	return s.write(data)
+	return st, migrated, nil
 }
 
 func (s *Store) write(data []byte) error {
@@ -272,13 +273,18 @@ func (s *Store) write(data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("state: close temp: %w", err)
 	}
-	if err := os.Rename(tmpName, s.path); err != nil {
-		if rmErr := os.Remove(s.path); rmErr != nil && !os.IsNotExist(rmErr) {
-			return fmt.Errorf("state: remove existing: %w", rmErr)
+	// On Windows the rename fails while another process reads the file: try again for a
+	// moment. The old file is never removed first: a reader would take a missing file
+	// for a new node.
+	for i := 0; ; i++ {
+		err := os.Rename(tmpName, s.path)
+		if err == nil {
+			break
 		}
-		if err := os.Rename(tmpName, s.path); err != nil {
+		if i >= renameRetries {
 			return fmt.Errorf("state: rename: %w", err)
 		}
+		time.Sleep(lockRetry)
 	}
 	// The state file's restrictive ACL is inherited from the hardened data
 	// directory (applied by installer ensureDirs with OICI propagation); it is

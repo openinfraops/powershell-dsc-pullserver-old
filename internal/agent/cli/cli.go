@@ -49,6 +49,10 @@ type App struct {
 
 	// Install creates or updates the service. When nil, installer.Install is used.
 	Install func(installer.Options) error
+	// StopService stops the service and waits; Uninstall removes it. When nil, the
+	// functions of the installer package are used.
+	StopService func() error
+	Uninstall   func(opts installer.Options, purge bool) error
 
 	// LogProblem records a non-fatal logging problem (e.g. a log directory that
 	// cannot be written), so `dsc-agent status` can report it (brief §7.5). It is

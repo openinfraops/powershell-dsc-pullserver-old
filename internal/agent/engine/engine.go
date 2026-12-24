@@ -104,7 +104,6 @@ type ModuleInstaller interface {
 // StateStore persists agent state (satisfied by *state.Store).
 type StateStore interface {
 	Load() (state.State, error)
-	Save(st state.State) error
 	Update(fn func(*state.State) error) error
 }
 
@@ -256,10 +255,7 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		// Learn/refresh the bound names and drop any Configs entry no longer bound
 		// (R1). Files are not deleted here; retention (R5) handles cleanup.
 		updateBoundConfigs(st, action.Details)
-		if err := e.State.Update(func(s *state.State) error {
-			updateBoundConfigs(s, action.Details)
-			return nil
-		}); err != nil {
+		if err := e.saveState(st); err != nil {
 			return fmt.Errorf("engine: update bound configs: %w", err)
 		}
 	} else {
@@ -819,13 +815,7 @@ func (e *Engine) updateConfig(st *state.State, name string, fn func(*state.Confi
 	c := st.Configs[name]
 	fn(&c)
 	st.Configs[name] = c
-	if err := e.State.Update(func(s *state.State) error {
-		if s.Configs == nil {
-			s.Configs = map[string]state.ConfigState{}
-		}
-		s.Configs[name] = c
-		return nil
-	}); err != nil {
+	if err := e.saveState(st); err != nil {
 		e.warn("state", "cannot save the state", map[string]any{"error": err.Error()})
 	}
 }
@@ -920,10 +910,6 @@ func (e *Engine) buildReport(st *state.State, start time.Time, res report.Result
 	if !st.ReportedSwitch {
 		res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentEvent", Value: "lcm-to-agent-switch"})
 		st.ReportedSwitch = true
-		_ = e.State.Update(func(s *state.State) error {
-			s.ReportedSwitch = true
-			return nil
-		})
 	}
 	return report.Map(res, "", recordedChecksum(st), start, e.Now())
 }
@@ -1044,8 +1030,17 @@ func (e *Engine) noteRun(st *state.State, runErr error) error {
 	return runErr
 }
 
-// saveState writes the state of the run.
-func (e *Engine) saveState(st *state.State) error { return e.State.Save(*st) }
+// saveState writes the fields the engine owns, and only these: a command (lcm
+// neutralise, lcm restore, enroll) can change the others during a run, among them
+// LCMPrevious, the only copy of the former LCM settings (F13).
+func (e *Engine) saveState(st *state.State) error {
+	return e.State.Update(func(s *state.State) error {
+		s.ConfigNames, s.Configs = st.ConfigNames, st.Configs
+		s.LastRun, s.Runs = st.LastRun, st.Runs
+		s.ReportedSwitch, s.Reboot = st.ReportedSwitch, st.Reboot
+		return nil
+	})
+}
 
 // writeMof stores a verified MOF under configs\<name>\<checksum>\ and returns the
 // path to the stored file. The write is atomic (temp file then rename) so a

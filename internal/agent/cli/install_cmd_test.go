@@ -144,3 +144,38 @@ func TestTemplateWithRegistrationKeyRefused(t *testing.T) {
 		t.Fatalf("the key is printed: %s", ta.stderr)
 	}
 }
+
+// TestUninstallStopsServiceBeforeRestoringLCM: the service must not act, nor write
+// its state, while the LCM is restored.
+func TestUninstallStopsServiceBeforeRestoringLCM(t *testing.T) {
+	ta := newTestApp(t, t.TempDir())
+	prev := pullLCM()
+	if err := ta.stateStore().Update(func(s *state.State) error { s.LCMPrevious = &prev; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	var steps []string
+	ta.App.Executable = func() (string, error) { return "dsc-agent.exe", nil }
+	ta.App.StopService = func() error {
+		if ta.lcm.restored != nil {
+			t.Error("the LCM was restored while the service could run")
+		}
+		steps = append(steps, "stop")
+		return nil
+	}
+	ta.App.Uninstall = func(installer.Options, bool) error {
+		if ta.lcm.restored == nil {
+			t.Error("the service was removed before the LCM was restored")
+		}
+		steps = append(steps, "remove")
+		return nil
+	}
+	if code := ta.Run([]string{"uninstall"}); code != 0 || strings.Join(steps, ",") != "stop,remove" {
+		t.Fatalf("code = %d, steps = %v, stderr = %s", code, steps, ta.stderr)
+	}
+	// A service that does not stop: nothing else happens.
+	ta.lcm.restored, steps = nil, nil
+	ta.App.StopService = func() error { return errors.New("does not stop") }
+	if code := ta.Run([]string{"uninstall"}); code != 1 || ta.lcm.restored != nil || len(steps) != 0 {
+		t.Fatalf("service still running: code = %d, restored = %v, steps = %v", code, ta.lcm.restored, steps)
+	}
+}

@@ -73,6 +73,44 @@ func Install(opts Options) error {
 	return nil
 }
 
+// stopTimeout bounds the wait for the service to stop: a running script has to end.
+const stopTimeout = 90 * time.Second
+
+// StopService stops the service and waits until it is stopped. A service that does
+// not exist, or is already stopped, is not an error.
+func StopService() error {
+	m, err := mgr.Connect()
+	if err != nil {
+		return fmt.Errorf("stop: connect SCM: %w", err)
+	}
+	defer m.Disconnect()
+	s, err := m.OpenService(ServiceName)
+	if errors.Is(err, windows.ERROR_SERVICE_DOES_NOT_EXIST) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("stop: open service: %w", err)
+	}
+	defer s.Close()
+	asked := false
+	for deadline := time.Now().Add(stopTimeout); time.Now().Before(deadline); time.Sleep(500 * time.Millisecond) {
+		st, err := s.Query()
+		if err != nil {
+			return fmt.Errorf("stop: query service: %w", err)
+		}
+		if st.State == svc.Stopped {
+			return nil
+		}
+		if !asked && st.State != svc.StopPending {
+			if _, err := s.Control(svc.Stop); err != nil {
+				return fmt.Errorf("stop: %w", err)
+			}
+			asked = true
+		}
+	}
+	return errors.New("stop: the service did not stop in time")
+}
+
 // Uninstall stops and removes the service and its event-log source. Data is
 // kept unless purge is true. VERIFY(WP2): uninstall is clean on a real node.
 func Uninstall(opts Options, purge bool) error {

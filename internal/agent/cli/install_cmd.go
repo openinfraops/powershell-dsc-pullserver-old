@@ -58,6 +58,13 @@ func (a *App) runUninstall(args []string) int {
 		}
 	}
 
+	// Stop the service first: it must not run a cycle, or write its state, while the
+	// LCM is being restored (F13).
+	if err := a.stopService(); err != nil {
+		a.errorf("uninstall: %v. Nothing was changed.", err)
+		return 1
+	}
+
 	// Restore the LCM before removing the service, unless the operator asked to
 	// keep it neutral. Failure to restore is a warning, not a hard stop: the
 	// service must still be removable (WP4.8 / brief §7.7).
@@ -78,7 +85,7 @@ func (a *App) runUninstall(args []string) int {
 		a.errorf("uninstall: %v", err)
 		return 1
 	}
-	if err := installer.Uninstall(a.installOptions(exe), purge); err != nil {
+	if err := a.uninstallService(a.installOptions(exe), purge); err != nil {
 		a.errorf("uninstall: %v", err)
 		return 1
 	}
@@ -123,4 +130,18 @@ func (a *App) installService(opts installer.Options) error {
 		return a.Install(opts)
 	}
 	return installer.Install(opts)
+}
+
+func (a *App) stopService() error {
+	if a.StopService != nil {
+		return a.StopService()
+	}
+	return installer.StopService()
+}
+
+func (a *App) uninstallService(opts installer.Options, purge bool) error {
+	if a.Uninstall != nil {
+		return a.Uninstall(opts, purge)
+	}
+	return installer.Uninstall(opts, purge)
 }
