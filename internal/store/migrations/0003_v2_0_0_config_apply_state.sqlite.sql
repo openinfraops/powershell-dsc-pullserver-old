@@ -57,6 +57,21 @@ ALTER TABLE group_gate ADD COLUMN approved_by TEXT NULL;
 ALTER TABLE group_gate ADD COLUMN approved_at TIMESTAMP NULL;
 ALTER TABLE group_gate ADD COLUMN approved_reason TEXT NULL;
 
+-- configuration_repo_settings: commit whose configurations were all compiled and
+-- imported. The scheduled sync compares it with the checkout, so a commit that
+-- was fetched but not imported (failed compile, single-node compile) is retried.
+--   NULL : not recorded yet (database that predates the column)
+--   ''   : an import is owed
+ALTER TABLE configuration_repo_settings ADD COLUMN last_imported_commit TEXT NULL;
+
+-- Indexes that the SQL Server schema already has (see 0001_initial.mssql.sql).
+CREATE INDEX IF NOT EXISTS idx_reports_job_id ON reports(job_id);
+CREATE INDEX IF NOT EXISTS idx_configuration_model_name ON configuration_model(name);
+CREATE INDEX IF NOT EXISTS idx_configuration_model_original_name ON configuration_model(original_name);
+CREATE INDEX IF NOT EXISTS idx_agent_configurations_configuration_name ON agent_configurations(configuration_name);
+CREATE INDEX IF NOT EXISTS idx_agents_state ON agents(state);
+CREATE INDEX IF NOT EXISTS idx_modules_name ON modules(name);
+
 -- Every migration stamps the recorded schema version (read by the "About" page);
 -- the release workflow requires it from the highest-numbered one.
 UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;

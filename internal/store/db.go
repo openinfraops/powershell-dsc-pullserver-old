@@ -158,13 +158,17 @@ func OpenDB(cfg *config.DBConfig) (*sql.DB, error) {
 		//   - synchronous(NORMAL): fast commits that are still consistent on app
 		//     crash (WAL), and
 		//   - foreign_keys(1): enforce the schema's referential integrity.
+		// Transactions take the write lock when they begin (_txlock=immediate). A
+		// deferred transaction that reads first and writes later fails at once with
+		// "database is locked", whatever the busy_timeout.
 		// WAL creates -wal/-shm files next to the database (see doc/webui/storage.md);
 		// the database must not live on a network share.
 		dsn = "file:" + filepath.ToSlash(dsn) +
 			"?_pragma=busy_timeout(5000)" +
 			"&_pragma=journal_mode(WAL)" +
 			"&_pragma=synchronous(NORMAL)" +
-			"&_pragma=foreign_keys(1)"
+			"&_pragma=foreign_keys(1)" +
+			"&_txlock=immediate"
 		conn, err := sql.Open(driver, dsn)
 		if err != nil {
 			return nil, err

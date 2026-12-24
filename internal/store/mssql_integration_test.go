@@ -544,6 +544,15 @@ func seedMSSQLLegacyDB(t *testing.T, user, pass, host string, port int) *sql.DB 
 	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name) VALUES ('AbC-123', 'node-1')`); err != nil {
 		t.Fatalf("seed agent: %v", err)
 	}
+	// Child rows: they must follow the agent, foreign keys being always enforced.
+	for _, stmt := range []string{
+		`INSERT INTO agent_tags (agent_id, tag_key, tag_value) VALUES ('AbC-123', 'env', 'prod')`,
+		`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('AbC-123', 'base')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatalf("seed child row: %v", err)
+		}
+	}
 	// Mutable (email) SAML NameID -> sets saml_allow_mutable_nameid to 1.
 	if _, err := db.Exec(`INSERT INTO users (first_name, last_name, email, password_hash, role, source, saml_issuer, saml_subject, saml_subject_format)
 		VALUES ('A', 'B', 'a@example.test', 'x', 'user', 'saml', 'https://idp', 'bound-1', 'urn:oasis:names:tc:saml:1.1:nameid-format:emailaddress')`); err != nil {
@@ -906,7 +915,7 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 
 	// 7. ListGroupGateEvents reads the history with a row limit; on SQL Server
 	// that is OFFSET/FETCH, not LIMIT. After force + freeze + unfreeze the newest
-	// event is the unfreeze's "open".
+	// event is the unfreeze.
 	events, err := ListGroupGateEvents(db, gid, 10)
 	if err != nil {
 		t.Fatalf("ListGroupGateEvents: %v", err)
@@ -914,8 +923,8 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 	if len(events) == 0 {
 		t.Fatalf("expected at least one gate event, got none")
 	}
-	if events[0].Action != GateEventOpen {
-		t.Fatalf("newest gate event action = %q, want %q", events[0].Action, GateEventOpen)
+	if events[0].Action != GateEventUnfreeze {
+		t.Fatalf("newest gate event action = %q, want %q", events[0].Action, GateEventUnfreeze)
 	}
 }
 

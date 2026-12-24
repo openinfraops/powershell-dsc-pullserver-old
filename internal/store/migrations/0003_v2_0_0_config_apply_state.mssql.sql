@@ -37,13 +37,18 @@ IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'grou
     ALTER TABLE group_gate ADD approved_version NVARCHAR(128) NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_by')
-    ALTER TABLE group_gate ADD approved_by NVARCHAR(128) NULL;
+    ALTER TABLE group_gate ADD approved_by NVARCHAR(255) NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_at')
     ALTER TABLE group_gate ADD approved_at DATETIME2 NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_reason')
     ALTER TABLE group_gate ADD approved_reason NVARCHAR(MAX) NULL;
+GO
+
+-- configuration_repo_settings: last commit fully imported (see the SQLite comment).
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'configuration_repo_settings' AND COLUMN_NAME = 'last_imported_commit')
+    ALTER TABLE configuration_repo_settings ADD last_imported_commit NVARCHAR(64) NULL;
 GO
 
 -- Every migration stamps the recorded schema version (read by the "About" page);

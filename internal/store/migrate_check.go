@@ -39,6 +39,7 @@ type MigrationCheckReport struct {
 	DateFormatWarnings []string // warning (SQL Server)
 	AppliedVersions    []int
 	PendingVersions    []int
+	RewriteError       string // blocker: the agent_id rewrite of 0002 would fail
 	HasBlockers        bool
 }
 
@@ -59,6 +60,9 @@ func (r *MigrationCheckReport) String() string {
 	}
 	if len(r.NonCanonical) > 0 {
 		fmt.Fprintf(&b, "  INFO           : %d agent_id value(s) not canonical (e.g. %s); `go-dsc-pull migrate` will canonicalise them\n", len(r.NonCanonical), r.NonCanonical[0])
+	}
+	if r.RewriteError != "" {
+		fmt.Fprintf(&b, "  BLOCKER        : rewriting the agent_id values would fail: %s\n", r.RewriteError)
 	}
 	if len(r.InvalidNodeNames) > 0 {
 		fmt.Fprintf(&b, "  WARNING        : %d node name(s) fail ValidNodeName (e.g. %q)\n", len(r.InvalidNodeNames), r.InvalidNodeNames[0])
@@ -84,8 +88,8 @@ func (r *MigrationCheckReport) String() string {
 }
 
 // CheckMigrationReadiness runs the read-only readiness checks against an open
-// database. It issues only SELECTs plus one rolled-back write probe (to confirm
-// write/DDL rights) and so leaves the database untouched. dbCfg is used to resolve
+// database. It issues only SELECTs plus rolled-back writes (a probe that confirms
+// write/DDL rights, and a trial of the agent_id rewrite) and so leaves the database untouched. dbCfg is used to resolve
 // the SQLite file path for the free-disk-space check (it is ignored for SQL Server).
 func CheckMigrationReadiness(database *sql.DB, dbCfg *config.DBConfig) (*MigrationCheckReport, error) {
 	drv := normalizeDriver(dbCfg.Driver)
@@ -136,8 +140,23 @@ func CheckMigrationReadiness(database *sql.DB, dbCfg *config.DBConfig) (*Migrati
 
 	report.WriteAccess, report.WriteNote = checkWriteAccess(database)
 
-	report.HasBlockers = !report.SourceSupported || len(report.Collisions) > 0
+	report.RewriteError = agentIDRewriteError(database, drv, report)
+
+	report.HasBlockers = !report.SourceSupported || len(report.Collisions) > 0 || report.RewriteError != ""
 	return report, nil
+}
+
+// agentIDRewriteError tries the agent_id rewrite of migration 0002 in a
+// transaction that is rolled back, and returns why it would fail ("" when it
+// would succeed, or when there is nothing to rewrite).
+func agentIDRewriteError(database *sql.DB, drv string, r *MigrationCheckReport) string {
+	if len(r.NonCanonical) == 0 || len(r.Collisions) > 0 || !r.WriteAccess {
+		return ""
+	}
+	if err := canonicaliseAgentIDs(database, drv, false); err != nil {
+		return err.Error()
+	}
+	return ""
 }
 
 // invalidNodeNames returns node names that fail service.ValidNodeName (a warning:
