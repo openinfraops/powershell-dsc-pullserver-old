@@ -367,6 +367,19 @@ Execution history of scheduler tasks.
 
 Index: `idx_scheduler_runs_task_started` on (`task_name`, `started_at DESC`).
 
+### `pending_reregistrations`
+**v2.0.0-rc3.** Identity presented by a node whose re-registration awaits approval; one row per node.
+
+| Column | Type | Description |
+|---|---|---|
+| agent_id | TEXT | PK, node concerned |
+| new_agent_id | TEXT | Agent id presented (differs after the loss of the LCM state) |
+| node_name, lcm_version, registration_type | TEXT | As presented |
+| certificate_* | TEXT | Certificate presented (thumbprint, subject, issuer, validity, public key, DER) |
+| configuration_names | TEXT | Requested names (JSON), applied on approval |
+| ip_address | TEXT | Source address |
+| requested_at | TIMESTAMP | Date of the request (UTC) |
+
 ### `configuration_repo_settings`
 Single-row table holding the configuration-repository sync settings.
 

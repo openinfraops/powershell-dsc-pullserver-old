@@ -34,9 +34,8 @@ type ReregAction int
 const (
 	// ReregAllow: the registration is accepted, the normal flow continues.
 	ReregAllow ReregAction = iota
-	// ReregPending: the registration is accepted but the node moves to
-	// 'pending_reregistration'; its configuration is no longer served until an
-	// admin approves it.
+	// ReregPending: the identity presented is recorded and changes nothing until
+	// an admin approves it.
 	ReregPending
 	// ReregReject: the registration is refused (HTTP 403).
 	ReregReject
@@ -86,21 +85,21 @@ func ValidRegistrationValidationMode(mode string) bool {
 //
 // The verdict depends on the mode:
 //   - deny    : rejects any re-registration (persistent: default).
-//   - approval: accepts but moves the node to 'pending_reregistration'; its
-//     configuration is no longer served until an admin approves it.
+//   - approval: records the new identity; the node keeps its current one until an
+//     admin approves.
 //   - proof   : accepts only if the incoming thumbprint == the previously
 //     enrolled thumbprint; otherwise rejects.
 //   - window  : accepts only if the time window opened by an admin
 //     (agents.reregistration_window_until) is still open; otherwise rejects.
 //   - allow   : accepts (reinforced audit + warning at startup).
 //
-// A new enrollment (unknown agent_id) or a TEMP migration is not subject to the
-// policy: we allow the normal flow. Each affected attempt is audited
+// A new enrollment (unknown agent_id) is not subject to the policy: we allow the
+// normal flow. An existing agent_id always is, whatever name it presents. Each affected attempt is audited
 // (agent.reregistration) with the old and new thumbprint, the IP address, the
 // mode and the outcome.
-func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newThumb, ip string, isNewNode bool, tempAgentID, regType string) ReregDecision {
+func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newThumb, ip string, isNewNode bool, regType string) ReregDecision {
 	dec := ReregDecision{Action: ReregAllow, Mode: "", Outcome: "not_applicable"}
-	if database == nil || isNewNode || tempAgentID != "" {
+	if database == nil || isNewNode {
 		return dec
 	}
 
@@ -149,15 +148,22 @@ func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newT
 	}
 	dec.Mode = mode
 
+	sameIdentity := oldThumb != "" && strings.EqualFold(strings.TrimSpace(newThumb), strings.TrimSpace(oldThumb))
 	switch mode {
 	case reregistrationModeAllow:
 		dec.Action = ReregAllow
 		dec.Outcome = "allowed"
 	case "approval":
-		dec.Action = ReregPending
-		dec.Outcome = "pending"
+		// Same certificate, same identity: there is nothing to approve (see deny).
+		if sameIdentity {
+			dec.Action = ReregAllow
+			dec.Outcome = "allowed_same_identity"
+		} else {
+			dec.Action = ReregPending
+			dec.Outcome = "pending"
+		}
 	case "proof":
-		if oldThumb != "" && strings.EqualFold(strings.TrimSpace(newThumb), strings.TrimSpace(oldThumb)) {
+		if sameIdentity {
 			dec.Action = ReregAllow
 			dec.Outcome = "proof_ok"
 		} else {
@@ -179,13 +185,12 @@ func ApplyReregistrationPolicy(database *sql.DB, driver, agentId, nodeName, newT
 		// certificate, e.g. the companion ReportServerWeb registration when
 		// ConfigurationManager==reportserver, or an LCM restart. It is not an
 		// identity change, so we accept it (audited as allowed_same_identity).
-		//
 		// The thumbprint is the ONLY reliable identity signal. The
 		// RegistrationMessageType and the source IP do NOT distinguish the two
 		// registrations (verified by protocol trace: a real double registration
 		// carries the SAME registration_type and the SAME IP), so we do not use
 		// them to decide.
-		if oldThumb != "" && strings.EqualFold(strings.TrimSpace(newThumb), strings.TrimSpace(oldThumb)) {
+		if sameIdentity {
 			dec.Action = ReregAllow
 			dec.Outcome = "allowed_same_identity"
 		} else {

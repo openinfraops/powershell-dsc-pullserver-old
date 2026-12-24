@@ -190,7 +190,7 @@ func auditConfigurationModelCreate(database *sql.DB, name, uploadedBy string) {
 // pending_enroll legacy) stay in pre-enrollment: they only move to pending_apply
 // upon their actual registration.
 func markConfigurationAgentsPendingApply(database *sql.DB, name string) {
-	res, err := database.Exec("UPDATE agents SET state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')", store.NowValue(config.Current.Database.Driver), name)
+	res, err := database.Exec("UPDATE agents SET state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll','pending_reregistration')", store.NowValue(config.Current.Database.Driver), name)
 	if err != nil {
 		logs.Errorf("Error updating agents pending_apply: %s", err.Error())
 		return

@@ -549,7 +549,8 @@ func TestConfigurationContent_404_ConfigNotBound(t *testing.T) {
 	thumb := thumbprintOf(t, cert)
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		dscAgentID, dscNodeName, thumb, "compliant")
-	// No agent_configurations row: the configuration is not bound to the node.
+	// The configuration exists but no agent_configurations row binds it to the node.
+	testutil.MustExec(t, database, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, 'test', ?)`, dscConfigName, []byte("mof"))
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/PSDSCPullServer.svc/Nodes(AgentId='"+dscAgentID+"')/Configurations(ConfigurationName='"+dscConfigName+"')/ConfigurationContent",

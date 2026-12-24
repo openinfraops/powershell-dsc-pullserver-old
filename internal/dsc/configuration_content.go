@@ -59,6 +59,17 @@ func ConfigurationContentHandler(s *store.NodeStore, w http.ResponseWriter, r *h
 	// (a gated / frozen / paused ring must not be bypassed via the content URL).
 	// Fail closed: if we cannot determine the node's quarantine or gate state
 	// because of a database error, we must not serve the MOF (F9/F20).
+	awaiting, err := store.AgentAwaitsApproval(dbConn, agentId)
+	if err != nil {
+		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error reading the state of agentId=%q: %v", agentId, err))
+		http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+		return
+	}
+	if awaiting {
+		slog.Warn(fmt.Sprintf("[CONFIGURATIONCONTENT] Refusing MOF to agentId=%q: re-registration awaits approval", agentId))
+		http.Error(w, "Forbidden", http.StatusForbidden)
+		return
+	}
 	quarantined, err := store.AgentQuarantineState(dbConn, agentId)
 	if err != nil {
 		slog.Error(fmt.Sprintf("[CONFIGURATIONCONTENT] Error checking quarantine for agentId=%q: %v", agentId, err))

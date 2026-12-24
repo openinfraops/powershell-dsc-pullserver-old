@@ -72,6 +72,28 @@ CREATE INDEX IF NOT EXISTS idx_agent_configurations_configuration_name ON agent_
 CREATE INDEX IF NOT EXISTS idx_agents_state ON agents(state);
 CREATE INDEX IF NOT EXISTS idx_modules_name ON modules(name);
 
+-- pending_reregistrations: identity presented by a node whose re-registration
+-- awaits approval. The node keeps its current identity until then. At most one
+-- request per node; the latest replaces the previous one.
+CREATE TABLE IF NOT EXISTS pending_reregistrations (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    new_agent_id TEXT NOT NULL DEFAULT '',
+    node_name TEXT NOT NULL DEFAULT '',
+    lcm_version TEXT NOT NULL DEFAULT '',
+    registration_type TEXT NOT NULL DEFAULT '',
+    certificate_thumbprint TEXT NOT NULL DEFAULT '',
+    certificate_subject TEXT NOT NULL DEFAULT '',
+    certificate_issuer TEXT NOT NULL DEFAULT '',
+    certificate_notbefore TEXT NOT NULL DEFAULT '',
+    certificate_notafter TEXT NOT NULL DEFAULT '',
+    certificate_public_key TEXT NOT NULL DEFAULT '',
+    certificate_key_algorithm TEXT NOT NULL DEFAULT '',
+    certificate_der TEXT NOT NULL DEFAULT '',
+    configuration_names TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    requested_at TIMESTAMP NULL
+);
+
 -- Every migration stamps the recorded schema version (read by the "About" page);
 -- the release workflow requires it from the highest-numbered one.
 UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;

@@ -222,12 +222,12 @@ func (f *registerFlow) resolveRegistration() bool {
 	// Check whether NodeName exists with a TEMP AgentId
 	var tempAgentId string
 	err := f.database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id LIKE 'TEMP-%' AND deleted_at IS NULL`, f.nodeName).Scan(&tempAgentId)
+	if !f.isNewNode {
+		// A pre-enrolled entry waits for a node that is not known yet.
+		tempAgentId = ""
+	}
 	f.tempAgentId = tempAgentId
 	f.tempQueryErr = err
-	// Before overwriting the identity (upsert / TEMP migration), we log identity
-	// overwrites and name collisions: old/new thumbprint, IP, registration
-	// policy, actor. The old thumbprint is read in its pre-modification state.
-	DetectAndAuditIdentityChange(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.registrationType, f.ip, f.isNewNode, f.tempAgentId)
 	return true
 }
 
@@ -278,46 +278,128 @@ func (f *registerFlow) applyReregistrationPolicy() bool {
 	// For an ephemeral node re-registering under the same node_name with a new
 	// agent_id (LCM state loss), the policy is applied to the existing ephemeral
 	// row (the merge target): see mergeTargetID below.
-	dec := ApplyReregistrationPolicy(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.ip, f.isNewNode, f.tempAgentId, f.registrationType)
+	dec := ApplyReregistrationPolicy(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.ip, f.isNewNode, f.registrationType)
 	if dec.Action == ReregReject {
 		logs.Warnf("[REREGISTRATION] Rejected re-registration of node agent_id=%s node_name=%s (mode=%s)", f.agentId, f.nodeName, dec.Mode)
 		http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 		return false
 	}
 
-	// Ephemeral identity merge target. A non-persistent node that loses its LCM
-	// state re-registers under the SAME node_name with a NEW agent_id: instead of
-	// creating a duplicate, we merge the new identity into the existing ephemeral
-	// row (same node_name, persistent=0). The agent_id and thumbprint are
-	// replaced; the assigned tags/configurations are kept. A PERSISTENT node is
-	// never merged: it cannot be converted to ephemeral by a registration
-	// request.
+	// One live node per name. When another node already holds the name, the
+	// registration claims that node's identity, so that node's policy decides:
+	//   - a new agent_id replaces the holder (same tags, ring and configurations),
+	//     as after the loss of the LCM state;
+	//   - an existing node cannot take the name of another one.
+	// A pre-enrolled entry of that name is the administrator's consent.
 	mergeTargetID := ""
-	if f.isNewNode && f.tempAgentId == "" && strings.TrimSpace(f.nodeName) != "" {
-		// OPT3/F20: a DB error looking up a merge target is fail-closed (500), not
-		// a silent "no target" that could create a duplicate ephemeral row.
-		if _, qerr := store.QueryOptional(f.database.QueryRow(`SELECT agent_id FROM agents WHERE node_name = ? AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL AND persistent = 0 ORDER BY registered_at DESC`, f.nodeName, f.agentId), &mergeTargetID); qerr != nil {
-			logs.Errorf("[REGISTER] Error looking up ephemeral merge target for node_name=%q: %v", f.nodeName, qerr)
+	if f.tempAgentId == "" && strings.TrimSpace(f.nodeName) != "" {
+		holder, qerr := f.nameHolder()
+		if qerr != nil {
+			logs.Errorf("[REGISTER] Error looking up the holder of node_name=%q: %v", f.nodeName, qerr)
 			http.Error(f.w, "Internal server error", http.StatusInternalServerError)
 			return false
 		}
+		if holder != "" && !f.isNewNode {
+			auditReregistration(f.database, f.driver, f.agentId, f.nodeName, dec.OldThumb, f.thumbprint, "", f.registrationType, f.ip, "name_taken", "denied")
+			http.Error(f.w, "Forbidden: another node already has this name", http.StatusForbidden)
+			return false
+		}
+		mergeTargetID = holder
 	}
 	if mergeTargetID != "" {
-		// The policy applies to the existing ephemeral row, not to the new
-		// agent_id (which is unknown: verdict not_applicable).
-		dec = ApplyReregistrationPolicy(f.database, f.driver, mergeTargetID, f.nodeName, f.thumbprint, f.ip, false, "", f.registrationType)
+		dec = ApplyReregistrationPolicy(f.database, f.driver, mergeTargetID, f.nodeName, f.thumbprint, f.ip, false, f.registrationType)
 		if dec.Action == ReregReject {
-			logs.Warnf("[REREGISTRATION] Rejected merged re-registration of ephemeral node agent_id=%s node_name=%s (mode=%s)", mergeTargetID, f.nodeName, dec.Mode)
+			logs.Warnf("[REREGISTRATION] Rejected registration of agent_id=%s under the name of node agent_id=%s node_name=%s (mode=%s)", f.agentId, mergeTargetID, f.nodeName, dec.Mode)
 			http.Error(f.w, "Forbidden: re-registration of this node is rejected by policy", http.StatusForbidden)
 			return false
 		}
+	}
+	if dec.Action != ReregPending {
+		// The identity is about to change: record the overwrite, with the old
+		// thumbprint still in place.
+		DetectAndAuditIdentityChange(f.database, f.driver, f.agentId, f.nodeName, f.thumbprint, f.registrationType, f.ip, f.isNewNode, f.tempAgentId)
 	}
 	f.mergeTargetID = mergeTargetID
 	f.dec = dec
 	return true
 }
 
-// createOrUpdateNode performs the TEMP migration, the ephemeral identity merge
+// nameHolder returns the live node that already has the name presented, or "". An
+// existing node that keeps its own name holds it legitimately, even if an older
+// database has several nodes of that name.
+func (f *registerFlow) nameHolder() (string, error) {
+	if !f.isNewNode {
+		var current string
+		if _, err := store.QueryOptional(f.database.QueryRow(`SELECT COALESCE(node_name, '') FROM agents WHERE agent_id = ?`, f.agentId), &current); err != nil {
+			return "", err
+		}
+		if strings.EqualFold(strings.TrimSpace(current), strings.TrimSpace(f.nodeName)) {
+			return "", nil
+		}
+	}
+	// Several holders: the strictest policy decides.
+	var holder string
+	_, err := store.QueryOptional(f.database.QueryRow(`SELECT agent_id FROM agents WHERE LOWER(node_name) = LOWER(?) AND agent_id != ? AND agent_id NOT LIKE 'TEMP-%' AND deleted_at IS NULL ORDER BY persistent DESC, registered_at DESC`, f.nodeName, f.agentId), &holder)
+	return holder, err
+}
+
+// holdForApproval records the identity presented by the node. Nothing else
+// changes: the current identity stays valid and the new one is served nothing.
+func (f *registerFlow) holdForApproval() bool {
+	target := f.agentId
+	if f.mergeTargetID != "" {
+		target = f.mergeTargetID
+	}
+	names := f.requestedConfigurationNames()
+	err := store.SavePendingReregistration(f.database, f.driver, store.PendingReregistration{
+		AgentID: target, NewAgentID: f.agentId, NodeName: f.nodeName, LCMVersion: f.lcmVersion, RegistrationType: f.registrationType,
+		Thumbprint: f.thumbprint, Subject: f.subject, Issuer: f.issuer, NotBefore: f.notbefore, NotAfter: f.notafter,
+		PublicKey: f.pubKey, KeyAlgorithm: f.keyAlgo, CertificateDER: f.certDER, ConfigurationNames: names, IP: f.ip,
+	})
+	if err != nil {
+		logs.Errorf("[REREGISTRATION] Error recording the request for agent_id=%s: %v", target, err)
+		http.Error(f.w, "Internal server error", http.StatusInternalServerError)
+		return false
+	}
+	logs.Infof("[REREGISTRATION] Request recorded, awaiting approval: agent_id=%s node_name=%s new_agent_id=%s", target, f.nodeName, f.agentId)
+	return true
+}
+
+// ApplyPendingReregistration gives a node the identity that was approved and
+// returns its agent id, which changes when the node registered again by name.
+func ApplyPendingReregistration(database *sql.DB, driver string, p *store.PendingReregistration) (string, error) {
+	if p.NewAgentID == p.AgentID {
+		if err := upsertAgent(database, driver, p.AgentID, p.NodeName, p.LCMVersion, p.RegistrationType, p.Thumbprint, p.Subject, p.Issuer, p.NotBefore, p.NotAfter, p.PublicKey, p.KeyAlgorithm, false, false); err != nil {
+			return "", err
+		}
+	} else {
+		if err := replaceAgentIdentity(database, driver, p.AgentID, p.NewAgentID, p.NodeName, p.LCMVersion, p.RegistrationType, p.Thumbprint, p.Subject, p.Issuer, p.NotBefore, p.NotAfter, p.PublicKey, p.KeyAlgorithm, nil); err != nil {
+			return "", err
+		}
+		AuditAgentIdentityMerge(database, driver, p.AgentID, p.NewAgentID, p.NodeName, p.Thumbprint, p.IP)
+	}
+	if err := storeCertificateDER(database, p.NewAgentID, p.CertificateDER); err != nil {
+		return "", err
+	}
+	if len(p.ConfigurationNames) > 0 {
+		if err := rewriteConfigurationLinks(database, driver, p.NewAgentID, p.ConfigurationNames); err != nil {
+			return "", err
+		}
+	}
+	return p.NewAgentID, store.DeletePendingReregistration(database, p.AgentID)
+}
+
+// storeCertificateDER stores the full certificate used to encrypt the credentials
+// of the node's MOF.
+func storeCertificateDER(database *sql.DB, agentID, der string) error {
+	if der == "" {
+		return nil
+	}
+	_, err := database.Exec(`UPDATE agents SET certificate_der = ? WHERE agent_id = ?`, der, agentID)
+	return err
+}
+
+// createOrUpdateNode performs the TEMP migration, the identity merge
 // or the plain upsert and sets agentOK accordingly. It does not write a response.
 func (f *registerFlow) createOrUpdateNode() {
 	// agentOK indicates whether the agent row actually exists in the database
@@ -334,29 +416,21 @@ func (f *registerFlow) createOrUpdateNode() {
 		// constraint error (observed in production on MSSQL). We therefore insert a
 		// new row with the real ID, re-attach the child rows, then delete the TEMP
 		// row, all within a transaction.
-		if migrateErr := replaceAgentIdentity(f.database, f.driver, f.tempAgentId, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, f.newNodePersistent); migrateErr != nil {
+		if migrateErr := replaceAgentIdentity(f.database, f.driver, f.tempAgentId, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, &f.newNodePersistent); migrateErr != nil {
 			logs.Errorf("[REGISTER][DB] Migration of TEMP agent %s to %s failed: %v", f.tempAgentId, f.agentId, migrateErr)
 		} else {
 			agentOK = true
 		}
 	} else if f.mergeTargetID != "" {
-		// Ephemeral identity merge: replaces the old identity (agent_id +
+		// Identity merge: replaces the old identity (agent_id +
 		// thumbprint) with the new one while keeping tags/configs/ips/properties.
-		mergeErr := replaceAgentIdentity(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, false)
+		mergeErr := replaceAgentIdentity(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.lcmVersion, f.registrationType, f.thumbprint, f.subject, f.issuer, f.notbefore, f.notafter, f.pubKey, f.keyAlgo, nil)
 		if mergeErr != nil {
-			logs.Errorf("[REGISTER][DB] Identity merge of ephemeral agent %s to %s failed: %v", f.mergeTargetID, f.agentId, mergeErr)
+			logs.Errorf("[REGISTER][DB] Identity merge of agent %s to %s failed: %v", f.mergeTargetID, f.agentId, mergeErr)
 		} else {
 			agentOK = true
 			// Explicit audit of the identity merge.
 			AuditAgentIdentityMerge(f.database, f.driver, f.mergeTargetID, f.agentId, f.nodeName, f.thumbprint, f.ip)
-			if f.dec.Action == ReregPending {
-				// Approval mode (#87) applied to the ephemeral target.
-				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
-					logs.Errorf("[REGISTER][DB] Error setting pending_reregistration state: %v", stateErr)
-				} else {
-					logs.Infof("[REREGISTRATION] Ephemeral node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId)
-				}
-			}
 		}
 	} else {
 		// Upsert of the agent's main row (enrollment or re-registration /
@@ -366,16 +440,6 @@ func (f *registerFlow) createOrUpdateNode() {
 			logs.Errorf("[REGISTER][DB] Error upserting agent: %v", err)
 		} else {
 			agentOK = true
-			if f.dec.Action == ReregPending {
-				// Approval mode (#87): the re-registered persistent node moves to
-				// awaiting approval. The configuration is no longer served until an
-				// admin validates the re-registration.
-				if stateErr := store.SetAgentState(f.database, f.driver, f.agentId, "pending_reregistration"); stateErr != nil {
-					logs.Errorf("[REGISTER][DB] Error setting pending_reregistration state: %v", stateErr)
-				} else {
-					logs.Infof("[REREGISTRATION] Persistent node agent_id=%s set to pending_reregistration (mode=approval)", f.agentId)
-				}
-			}
 		}
 	}
 	f.agentOK = agentOK
@@ -406,11 +470,93 @@ func (f *registerFlow) applyPostRegistration() {
 	// certificate presented at TLS is the current certificate (which is the case
 	// here). Forced rotation, by contrast, does not provide the new DER (see
 	// certificate_rotation.go).
-	if f.agentOK && f.certDER != "" {
-		if _, derErr := f.database.Exec(`UPDATE agents SET certificate_der = ? WHERE agent_id = ?`, f.certDER, f.agentId); derErr != nil {
+	if f.agentOK {
+		if derErr := storeCertificateDER(f.database, f.agentId, f.certDER); derErr != nil {
 			logs.Errorf("[REGISTER][DB] Error storing agent certificate DER: %v (agentId=%s)", derErr, f.agentId)
 		}
 	}
+}
+
+// requestedConfigurationNames returns the safe names of the ConfigurationNames
+// field of the payload.
+func (f *registerFlow) requestedConfigurationNames() (names []string) {
+	configNames, ok := f.req["ConfigurationNames"]
+	if !ok {
+		return nil
+	}
+	switch vv := configNames.(type) {
+	case []interface{}:
+		for _, n := range vv {
+			if s, ok := n.(string); ok && s != "" {
+				// SEC2/F5 (R7): a configuration name becomes a filesystem
+				// path / is passed to the compiler, so apply the same
+				// safe-name validator; an unsafe entry is skipped (logged),
+				// never written.
+				if !validNodeName(s) {
+					logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, s)
+					continue
+				}
+				names = append(names, s)
+			}
+		}
+	case string:
+		if vv != "" {
+			if !validNodeName(vv) {
+				logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, vv)
+			} else {
+				names = append(names, vv)
+			}
+		}
+	}
+	return names
+}
+
+// rewriteConfigurationLinks replaces the configurations linked to a node. The
+// config revision is bumped only when the link set changes: a re-registration that
+// sends the same names must not invalidate persisted gate decisions (R10) and block
+// rings that are already open until the next tick.
+func rewriteConfigurationLinks(database *sql.DB, driver, agentID string, names []string) error {
+	existing := map[string]bool{}
+	if rows, qerr := database.Query(`SELECT configuration_name FROM agent_configurations WHERE agent_id = ?`, agentID); qerr == nil {
+		for rows.Next() {
+			var c string
+			if rows.Scan(&c) == nil {
+				existing[c] = true
+			}
+		}
+		rows.Close()
+	}
+	changed := len(existing) != len(names)
+	if !changed {
+		for _, c := range names {
+			if !existing[c] {
+				changed = true
+				break
+			}
+		}
+	}
+	// Rewrite the links and bump the config revision in ONE transaction
+	// (R10). A write failure rolls back the whole change, so a config-set
+	// change is never committed without an invalidating bump, and the bump
+	// is never applied to a link set the monitor has not yet seen (the bump
+	// runs after the writes).
+	return store.BumpConfigRevisionWith(database, changed, func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`DELETE FROM agent_configurations WHERE agent_id = ?`, agentID); err != nil {
+			return err
+		}
+		for _, configName := range names {
+			if driver == "sqlite" {
+				if _, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentID, configName); err != nil {
+					return err
+				}
+			} else {
+				if _, err := tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentID, configName, agentID, configName); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	})
 }
 
 // linkConfigurations rewrites the agent_configurations links from the payload and
@@ -419,89 +565,15 @@ func (f *registerFlow) applyPostRegistration() {
 // write a response.
 func (f *registerFlow) linkConfigurations() {
 	// Only replace config links when registration payload actually contains ConfigurationNames.
-	extractedConfigNames := []string{}
+	names := f.requestedConfigurationNames()
 	if f.agentOK {
-		if configNames, ok := f.req["ConfigurationNames"]; ok {
-			switch vv := configNames.(type) {
-			case []interface{}:
-				for _, n := range vv {
-					if s, ok := n.(string); ok && s != "" {
-						// SEC2/F5 (R7): a configuration name becomes a filesystem
-						// path / is passed to the compiler, so apply the same
-						// safe-name validator; an unsafe entry is skipped (logged),
-						// never written.
-						if !validNodeName(s) {
-							logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, s)
-							continue
-						}
-						extractedConfigNames = append(extractedConfigNames, s)
-					}
-				}
-			case string:
-				if vv != "" {
-					if !validNodeName(vv) {
-						logs.Warnf("[REGISTER][VALIDATION] ConfigurationNames entry is not a safe name, skipped: agent_id=%s config_name=%q", f.agentId, vv)
-					} else {
-						extractedConfigNames = append(extractedConfigNames, vv)
-					}
-				}
-			}
-		}
-
-		if len(extractedConfigNames) == 0 {
+		if len(names) == 0 {
 			logs.Infof("[REGISTER][DB] No ConfigurationNames provided, keeping existing links for agentId=%s", f.agentId)
-		} else {
-			// Only bump the config revision when the link set actually changes: a
-			// re-registration that sends the same ConfigurationNames rewrites the
-			// same rows, so it must not spuriously invalidate persisted gate
-			// decisions (R10) and block already-open rings until the next tick.
-			existing := map[string]bool{}
-			if rows, qerr := f.database.Query(`SELECT configuration_name FROM agent_configurations WHERE agent_id = ?`, f.agentId); qerr == nil {
-				for rows.Next() {
-					var c string
-					if rows.Scan(&c) == nil {
-						existing[c] = true
-					}
-				}
-				rows.Close()
-			}
-			changed := len(existing) != len(extractedConfigNames)
-			if !changed {
-				for _, c := range extractedConfigNames {
-					if !existing[c] {
-						changed = true
-						break
-					}
-				}
-			}
-			// Rewrite the links and bump the config revision in ONE transaction
-			// (R10). A write failure rolls back the whole change, so a config-set
-			// change is never committed without an invalidating bump, and the bump
-			// is never applied to a link set the monitor has not yet seen (the bump
-			// runs after the writes).
-			rewriteErr := store.BumpConfigRevisionWith(f.database, changed, func(tx *sql.Tx) error {
-				if _, err := tx.Exec(`DELETE FROM agent_configurations WHERE agent_id = ?`, f.agentId); err != nil {
-					return err
-				}
-				for _, configName := range extractedConfigNames {
-					if f.driver == "sqlite" {
-						if _, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, f.agentId, configName); err != nil {
-							return err
-						}
-					} else {
-						if _, err := tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, f.agentId, configName, f.agentId, configName); err != nil {
-							return err
-						}
-					}
-				}
-				return nil
-			})
-			if rewriteErr != nil {
-				logs.Errorf("[REGISTER][DB] Error rewriting configurations (rolled back): %v (agentId=%s)", rewriteErr, f.agentId)
-			}
+		} else if err := rewriteConfigurationLinks(f.database, f.driver, f.agentId, names); err != nil {
+			logs.Errorf("[REGISTER][DB] Error rewriting configurations (rolled back): %v (agentId=%s)", err, f.agentId)
 		}
 	}
-	if f.agentOK && f.isNewNode && f.mergeTargetID == "" && len(extractedConfigNames) == 0 {
+	if f.agentOK && f.isNewNode && f.mergeTargetID == "" && len(names) == 0 {
 		// Bind the new node to its configuration and bump the config revision in
 		// ONE transaction (R10): a write failure rolls back both, so a config-set
 		// change is never committed without an invalidating bump. SEC2/F5: the
@@ -549,6 +621,11 @@ func (f *registerFlow) auditAndRespond() {
 		}
 	}
 
+	f.writeRegistered()
+}
+
+// writeRegistered writes the RegisterResponse.
+func (f *registerFlow) writeRegistered() {
 	resp := schema.RegisterResponse{AgentId: f.agentId}
 	f.w.Header().Set("Content-Type", "application/json")
 	f.w.Header().Set("ProtocolVersion", "2.0")
@@ -571,6 +648,12 @@ func RegisterHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		if !f.applyReregistrationPolicy() {
+			return
+		}
+		if f.dec.Action == ReregPending {
+			if f.holdForApproval() {
+				f.writeRegistered()
+			}
 			return
 		}
 		f.createOrUpdateNode()
@@ -606,7 +689,8 @@ func upsertAgent(database *sql.DB, driver, agentId, nodeName, lcmVersion, regist
 			persistentVal = 1
 		}
 		if driver == "sqlite" {
-			_, err := database.Exec(`INSERT OR REPLACE INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, state, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+			// DO NOTHING: a concurrent registration of the same id must not be replaced.
+			_, err := database.Exec(`INSERT INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, state, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending') ON CONFLICT(agent_id) DO NOTHING`,
 				agentId, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, persistentVal, "pending_apply")
 			return err
 		}
@@ -650,34 +734,32 @@ func upsertAgent(database *sql.DB, driver, agentId, nodeName, lcmVersion, regist
 //
 // Two use cases:
 //   - TEMP-* â†’ real ID migration (pre-enrollment that registers).
-//   - Ephemeral identity merge: a non-persistent node that loses its LCM state
-//     and re-registers under the same node_name with a new agent_id. The new
-//     identity replaces the old one (agent_id + thumbprint) while the assigned
-//     tags / configurations are kept.
+//   - Identity merge: a node that lost its LCM state registers again under the
+//     same node_name with a new agent_id. The new identity replaces the old one
+//     (agent_id + thumbprint) while the tags / configurations are kept.
 //
-// `persistent` is the value to apply to the new row: for a TEMP migration it is
-// the computed default (newNodePersistent), for an ephemeral merge it is false
-// (the non-persistent nature of the node is preserved).
-func replaceAgentIdentity(database *sql.DB, driver, oldAgentID, newAgentID, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo string, persistent bool) error {
+// `persistent` is the value to apply to the new row; nil keeps that of the old one.
+func replaceAgentIdentity(database *sql.DB, driver, oldAgentID, newAgentID, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo string, persistent *bool) error {
 	tx, err := database.Begin()
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
 
-	// The new row carries the requested persistence: for a TEMP migration it is
-	// the computed default (newNodePersistent); for an ephemeral merge it is
-	// false, to preserve the node's non-persistent nature (#2/#87).
+	carried := []string{"maintenance", "maintenance_reason", "maintenance_since", "effective_group_id", "quarantined"}
 	persistentVal := 0
-	if persistent {
+	if persistent == nil {
+		carried = append(carried, "persistent")
+	} else if *persistent {
 		persistentVal = 1
 	}
+	// A plain INSERT: the new id must not belong to a node yet.
 	if driver == "sqlite" {
-		_, err = tx.Exec(`INSERT OR REPLACE INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, state, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
+		_, err = tx.Exec(`INSERT INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, state, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending')`,
 			newAgentID, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, persistentVal, "pending_apply")
 	} else {
-		_, err = tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agents WHERE agent_id = ?) INSERT INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, registered_at, last_communication, state, has_error_last_report, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETUTCDATE(), GETUTCDATE(), 'pending_apply', 0, 'pending')`,
-			newAgentID, newAgentID, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, persistentVal)
+		_, err = tx.Exec(`INSERT INTO agents (agent_id, node_name, lcm_version, registration_type, certificate_thumbprint, certificate_subject, certificate_issuer, certificate_notbefore, certificate_notafter, certificate_public_key, certificate_key_algorithm, persistent, registered_at, last_communication, state, has_error_last_report, config_apply_state) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, GETUTCDATE(), GETUTCDATE(), 'pending_apply', 0, 'pending')`,
+			newAgentID, nodeName, lcmVersion, registrationType, thumbprint, subject, issuer, notbefore, notafter, pubKey, keyAlgo, persistentVal)
 	}
 	if err != nil {
 		return fmt.Errorf("insert new agent %s: %w", newAgentID, err)
@@ -699,12 +781,15 @@ func replaceAgentIdentity(database *sql.DB, driver, oldAgentID, newAgentID, node
 		}
 	}
 
-	for _, col := range []string{"maintenance", "maintenance_reason", "maintenance_since", "effective_group_id", "quarantined"} {
+	for _, col := range carried {
 		if _, err := tx.Exec(`UPDATE agents SET `+col+` = (SELECT o.`+col+` FROM agents o WHERE o.agent_id = ?) WHERE agent_id = ?`, oldAgentID, newAgentID); err != nil {
 			return fmt.Errorf("carry %s from %s to %s: %w", col, oldAgentID, newAgentID, err)
 		}
 	}
 
+	if err := store.DeletePendingReregistrationTx(tx, oldAgentID); err != nil {
+		return fmt.Errorf("delete the pending request of %s: %w", oldAgentID, err)
+	}
 	if _, err := tx.Exec(`DELETE FROM agents WHERE agent_id = ?`, oldAgentID); err != nil {
 		return fmt.Errorf("delete replaced agent %s: %w", oldAgentID, err)
 	}

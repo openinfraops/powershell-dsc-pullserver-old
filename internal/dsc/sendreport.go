@@ -267,7 +267,7 @@ func (f *sendReportFlow) applyNodeState() {
 			state = "Success"
 			reportedOK = true
 		}
-		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, f.agentId)
+		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = CASE WHEN LOWER(COALESCE(state, '')) = 'pending_reregistration' THEN state ELSE ? END WHERE agent_id = ?", hasError, state, f.agentId)
 		if err != nil {
 			slog.Error(fmt.Sprintf("[SENDREPORT] Error updating has_error_last_report/state: %v", err))
 			f.txFailed = true

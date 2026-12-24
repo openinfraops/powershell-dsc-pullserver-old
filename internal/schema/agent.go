@@ -20,7 +20,9 @@ type Agent struct {
 	HasErrorLastReport    bool                `json:"has_error_last_report"`
 	Configurations        []string            `json:"configurations,omitempty"`
 	Tags                  map[string][]string `json:"tags,omitempty"`
-	State                 *string             `json:"state,omitempty"`
+	// PendingReregistration is set when a re-registration awaits approval.
+	PendingReregistration *PendingReregistration `json:"pending_reregistration,omitempty"`
+	State                 *string                `json:"state,omitempty"`
 	// ConfigApplyState is the deployment status of the node relative to the
 	// current target configuration: applied | pending | failed | unknown. It is
 	// kept SEPARATE from State (the last report result); see migration 0003.
@@ -66,4 +68,14 @@ type Agent struct {
 	MaintenanceReason *string `json:"maintenance_reason,omitempty"`
 	// MaintenanceSince is the timestamp (UTC) the node entered maintenance.
 	MaintenanceSince *string `json:"maintenance_since,omitempty"`
+}
+
+// PendingReregistration describes a re-registration that awaits approval.
+type PendingReregistration struct {
+	NewAgentID            string `json:"new_agent_id"`
+	NodeName              string `json:"node_name"`
+	CertificateThumbprint string `json:"certificate_thumbprint"`
+	CertificateSubject    string `json:"certificate_subject"`
+	IPAddress             string `json:"ip_address"`
+	RequestedAt           string `json:"requested_at"`
 }

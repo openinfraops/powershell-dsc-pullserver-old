@@ -160,9 +160,16 @@ Both JWT and API tokens grant access to the API according to the user's permissi
 - Audited (actor, source IP) with the `agent.persistent` action.
 
 ### POST `/api/v1/agents/{id}/approve-reregistration`
-- **Admin only.** Approve a persistent node's pending re-registration (#87). Lifts the `pending_reregistration` state (back to `pending_apply`), marks the node `needs_recompile`, triggers an asynchronous recompile and re-serves its configuration.
-- Returns `404` when the node is not currently in `pending_reregistration`.
+- **Admin only.** Approve a node's pending re-registration (#87): the node takes the identity it presented, is marked `needs_recompile` and recompiled.
+- Optional body: `{ "certificate_thumbprint": string }`, the certificate being approved. Answers `409` if another one was presented since.
+- The response carries the `agent_id` of the node, which changes when it registered again under a new one.
+- Returns `404` when no re-registration awaits approval.
 - Audited (actor, source IP) with the `agent.approve_reregistration` action.
+
+### POST `/api/v1/agents/{id}/reject-reregistration`
+- **Admin only.** Discard a node's pending re-registration. The node keeps its current identity.
+- Returns `404` when no re-registration awaits approval.
+- Audited (actor, source IP) with the `agent.reject_reregistration` action.
 
 ### POST `/api/v1/agents/{id}/reregistration-window`
 - **Admin only.** Open a temporary re-registration window for a persistent node (`window` mode, #87), used to allow a one-off re-registration without permanently switching the policy to `allow`.

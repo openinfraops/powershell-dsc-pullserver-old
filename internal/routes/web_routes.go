@@ -369,6 +369,7 @@ func (c *webRouteCtx) registerAgentDetailRoutes() {
 	mux.Handle("PUT /api/v1/agents/{id}/persistent", c.jwtAuthMiddleware(c.adminOnly(api.SetAgentPersistentHandler(c.dbConn))))
 	mux.Handle("PUT /api/v1/agents/{id}/maintenance", c.jwtAuthMiddleware(c.adminOnly(api.SetAgentMaintenanceHandler(c.dbConn))))
 	mux.Handle("POST /api/v1/agents/{id}/approve-reregistration", c.jwtAuthMiddleware(c.adminOnly(api.ApproveReregistrationHandler(c.dbConn))))
+	mux.Handle("POST /api/v1/agents/{id}/reject-reregistration", c.jwtAuthMiddleware(c.adminOnly(api.RejectReregistrationHandler(c.dbConn))))
 	mux.Handle("POST /api/v1/agents/{id}/reregistration-window", c.jwtAuthMiddleware(c.adminOnly(api.SetReregistrationWindowHandler(c.dbConn))))
 	// Configuration detail (API and Web)
 	mux.Handle("GET /api/v1/configuration_models/{id}/detail", c.jwtAuthMiddleware(api.GetConfigurationModelDetailHandler(c.dbConn)))

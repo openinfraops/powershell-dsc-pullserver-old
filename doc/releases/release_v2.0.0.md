@@ -64,6 +64,8 @@ changing them will need a new major version:
 - `GET/PUT /api/v1/dsc/settings` — `log_level` (`"debug" | "info" | "warn" |
   "error"`, default `info`) and `saml_allow_mutable_nameid` (boolean). `PUT`
   rejects an unknown `log_level` with `400`.
+- `POST /api/v1/agents/{id}/reject-reregistration` — admin only; discards a pending
+  re-registration. `GET /api/v1/agents` gains `pending_reregistration`.
 - `GET /api/v1/groups/overlaps` — admin only; lists rings whose matching
   priority can overlap (a ring that is upstream of another matched ring is
   flagged `High`).
@@ -260,6 +262,12 @@ state of the gate, no longer always `open`.
 - **Registration.** The server answers `500` when the node could not be stored. A
   node that registers over a pre-enrolled or ephemeral entry keeps its forced ring
   and its maintenance.
+- **Registration policy.** An existing `AgentId` is always subject to the
+  re-registration policy. A registration under the name of a live node is subject to
+  the policy of that node: with `deny`, a **reinstalled server** is refused until an
+  administrator pre-enrolls its name, opens a window or moves the old node to the
+  trash. In `approval` mode the node keeps its identity until the request is
+  approved, and the request can be rejected.
 - **Git synchronisation.** A commit is settled only once it is fully imported (see
   `doc/dscpull/configuration-repo.md`). An existing checkout is taken as imported at
   the first start: if a commit was skipped by an earlier version, push a new one.

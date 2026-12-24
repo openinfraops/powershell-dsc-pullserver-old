@@ -17,7 +17,9 @@ The DSC protocol (MS-DSCPM) does **not** authenticate requests with an applicati
 In addition to the global "known thumbprint" check, the pull endpoints **bind the presented certificate to the `agentId` in the request path** (`verifyNodeCertBinding`):
 
 - `GetDscAction`, `SendReport` and `ConfigurationContent` reject the request (**HTTP 403**) when the certificate thumbprint presented by the client does **not** match the `certificate_thumbprint` stored for the `agentId` in the path. This stops a node from impersonating **another** enrolled agent using a certificate whose thumbprint is merely "known" to the server.
-- `ConfigurationContent` additionally enforces that the requested configuration is **linked to that node** (an `agent_configurations` row for `agent_id` + `configuration_name`). Without this, a caller could download **any** MOF by name (configuration MOFs often embed secrets).
+- `ConfigurationContent` additionally enforces that the requested configuration is **linked to that node** (an `agent_configurations` row for `agent_id` + `configuration_name`).
+
+  > **Known limitation.** In the Microsoft protocol the node announces its configuration names when it registers, and the server follows them. An enrolled node that holds the registration key can therefore obtain a link to another configuration. Do not put plain-text secrets in a MOF; use encrypted credentials (see [Credential encryption](configuration-repo.md#credential-encryption-per-node-certificate)).
 - The binding only applies when `enable_client_cert_validation` is `true`. When it is `false` (the default), the deployment has explicitly opted out of mTLS identity: the binding check is skipped (no behavioral change), but the `ConfigurationContent` **configuration-to-node linkage** check is still enforced so that configuration MOFs cannot be pulled by name by an arbitrary caller.
 
 ---
@@ -100,7 +102,7 @@ By default the server accepts a re-registration from an **already-registered** `
 
 The re-registration policy (#87) lets an operator **pin** a node so that this silent overwrite no longer happens. A node is marked **persistent** (`agents.persistent = 1`) via the admin API `PUT /api/v1/agents/{id}/persistent` (admin-only). From then on, every re-registration attempt of that node is gated by the `dsc_settings.reregistration_mode` policy.
 
-An **ephemeral** (non-persistent) node is gated separately by `dsc_settings.ephemeral_reregistration_mode`, which defaults to `approval` on a new install: the re-registration is accepted but the node is held in `pending_reregistration` until an admin approves it — see [Ephemeral (non-persistent) nodes](#ephemeral-non-persistent-nodes).
+An **ephemeral** (non-persistent) node is gated separately by `dsc_settings.ephemeral_reregistration_mode`, which defaults to `approval` on a new install: the new identity is recorded and takes effect once an admin approves it — see [Ephemeral (non-persistent) nodes](#ephemeral-non-persistent-nodes).
 
 **Default for new nodes.** The `dsc_settings.default_persistent` setting (default `1`/`true`) makes a **newly registered** node persistent by default, so the operator does not have to pin each node individually. It is applied at the `RegisterHandler` insert (and the `TEMP-*` → real-ID migration). It only affects **new** nodes — existing nodes keep their current `persistent` value (override per node on the node page or via `PUT /api/v1/agents/{id}/persistent`). Because this makes new nodes persistent, it **tightens** the fleet by default; it does **not** retroactively change already-enrolled nodes.
 
@@ -126,9 +128,18 @@ The gate runs in `RegisterHandler`, **before** the upsert, and reads the node's 
 
 The following are **never** gated (they pass through and behave as before):
 
-- a **new** enrollment (first registration of an unknown `agent_id`);
-- a **`TEMP-*` migration** (the `tempAgentId` code path);
+- a **new** enrollment (first registration of an unknown `agent_id`) under a name that no live node holds;
+- a **`TEMP-*` migration**: a new `agent_id` that registers under a pre-enrolled name. An **existing** `agent_id` is always gated, whatever name it presents;
 - a registration with an **empty / unknown node name** (no node identity can be matched).
+
+### One live node per name
+
+A registration under the name of a live node (compared without case) claims the identity of that node, so it is gated by the policy of **that** node:
+
+- a **new** `agent_id` replaces the node when the policy accepts it. Tags, ring, maintenance, configurations and the persistent flag are kept. This is how a reinstalled server comes back;
+- an **existing** node that presents the name of another one is refused with `403`.
+
+With the default `deny`, a reinstalled persistent server is refused until an administrator opens a window (`window` mode), uses `approval`, pre-enrolls the name, or moves the old node to the trash.
 
 ### Modes
 
@@ -137,7 +148,7 @@ The modes below describe the behaviour at re-registration of a **persistent** no
 | Mode | Default | Behaviour at re-registration of a persistent node |
 |---|---|---|
 | `deny` | ✅ | **Reject** with HTTP `403` — **unless** the re-registration keeps the **same certificate thumbprint** (same identity). That is not an identity change, so it is **accepted** (audited with `outcome=allowed_same_identity`). Any attempt with a **different** thumbprint is rejected (the takeover case). |
-| `approval` | | **Accept** the re-registration but set the node to `pending_reregistration`. Its configuration is **not served** (the pull returns `404`) until an admin approves. |
+| `approval` | | **Record** the identity presented and answer `200`. The node keeps its **current** identity, and the new one is served nothing, until an admin approves. The **same certificate** is accepted at once, as in `deny`. |
 | `proof` | | **Accept** only if the incoming certificate **thumbprint equals the stored one** (i.e. the node proves it still holds the same key). Any other thumbprint is rejected (`403`). |
 | `window` | | **Accept** only if the admin has opened a re-registration window for the node (`agents.reregistration_window_until`, set via the admin API) and it has **not yet elapsed**. Otherwise reject (`403`). |
 | `allow` | | **Accept** (audited). This is the most permissive mode; the server logs a `WARNING` at startup. |
@@ -148,25 +159,28 @@ The modes below describe the behaviour at re-registration of a **persistent** no
 
 ### Ephemeral (non-persistent) nodes
 
-The `dsc_settings.ephemeral_reregistration_mode` setting gates re-registration of **non-persistent** nodes (`agents.persistent = 0`). Its default is **`approval`** on a new install: a re-registering ephemeral node is accepted but held in `pending_reregistration` until an admin approves it (its configuration is not served meanwhile). Operators who want to preserve the historical behaviour (free re-registration with **no** audit entry) can set it to `allow`; or lock ephemeral nodes down with `deny`, `proof` or `window`.
+The `dsc_settings.ephemeral_reregistration_mode` setting gates re-registration of **non-persistent** nodes (`agents.persistent = 0`). Its default is **`approval`** on a new install: the identity presented by a re-registering ephemeral node is recorded and takes effect once an admin approves it. Operators who want to preserve the historical behaviour (free re-registration with **no** audit entry) can set it to `allow`; or lock ephemeral nodes down with `deny`, `proof` or `window`.
 
 - Re-registration of an ephemeral node in a `deny`/`proof`/`window` mode is **audited** (like a persistent node).
 - In `allow` mode, an ephemeral node's re-registration is **not** audited — it is the pre-existing, unobserved behaviour.
 
 > **Why not audit `allow` for ephemeral nodes?** Persistent nodes were audited in `allow` as part of the original #87 rollout; extending that to ephemeral nodes in `allow` mode would add audit noise (and a behavioural change) to fleets that rely on free ephemeral re-registration. If you switch the ephemeral policy away from `allow`, the node is audited normally.
 
-### `approval` mode: suspend configuration until approved
+### `approval` mode: nothing changes until approved
 
-A persistent node re-registered in `approval` mode is accepted (so its certificate thumbprint is refreshed and the node is not left half-registered) but its `state` is set to `pending_reregistration`. While in that state, `GetDscActionNodeHandlerWithId` returns **HTTP 404** for the node — the LCM therefore stops pulling the configuration (and no per-node secret is served). This keeps a possibly-stolen identity from receiving configuration resources until a human approves the change.
+The identity presented (certificate, `agent_id`, requested configuration names, IP) is stored in `pending_reregistrations` and a security notification is raised. The node keeps working with its current certificate; the new certificate is not known to the server and is served nothing. A later request for the same node replaces the earlier one.
 
-Approval is a **admin-only** action: `POST /api/v1/agents/{id}/approve-reregistration`. It clears the state (back to `pending_apply`), marks the node `needs_recompile`, triggers an asynchronous recompile, and re-serves the configuration.
+Approval is an **admin-only** action: `POST /api/v1/agents/{id}/approve-reregistration`. It gives the node the new identity, marks it `needs_recompile` and triggers a recompile. The console sends the thumbprint it displayed, and the server answers `409` if another certificate was presented since. Check the thumbprint and the IP before approving: anyone who holds the registration key can make a request.
+
+A node that an earlier version left in state `pending_reregistration` (its certificate was replaced before approval) is served nothing, on every endpoint, until it is approved.
 
 ### Administration
 
 | Action | Endpoint | Purpose |
 |---|---|---|
 | Mark / unmark a node persistent | `PUT /api/v1/agents/{id}/persistent` (admin) | Sets `agents.persistent`. Unmarking also clears any open re-registration window. |
-| Approve a pending re-registration | `POST /api/v1/agents/{id}/approve-reregistration` (admin) | Lifts `pending_reregistration`, re-serves configuration. |
+| Approve a pending re-registration | `POST /api/v1/agents/{id}/approve-reregistration` (admin) | Gives the node the identity it presented and re-serves its configuration. |
+| Reject a pending re-registration | `POST /api/v1/agents/{id}/reject-reregistration` (admin) | Discards the request; the node keeps its identity. |
 | Open a re-registration window | `POST /api/v1/agents/{id}/reregistration-window` (admin) | Sets `agents.reregistration_window_until` (`{"hours": N}` or `{"until": "RFC3339"}`), used by `window` mode. |
 | Apply the persistent name rule | `POST /api/v1/dsc/settings/persistent-rule/apply` (admin) | Marks matching non-persistent nodes persistent (`{"dry_run": false}`), or previews the count (`{"dry_run": true}`). |
 
@@ -176,7 +190,7 @@ These actions are also exposed as **admin-only buttons**: the first three on the
 
 ### Audit
 
-Every re-registration attempt subject to the policy is audited (action `agent.reregistration`, actor `node:<agent_id>`, target `agent`) with the old and new certificate thumbprint, the source IP, the mode and the outcome (`allowed` / `denied` / `pending` / `proof_ok` / `proof_failed` / `window_open` / `window_closed`). The admin actions above are audited with `agent.persistent`, `agent.approve_reregistration` and `agent.reregistration_window` (actor = the admin's email).
+Every re-registration attempt subject to the policy is audited (action `agent.reregistration`, actor `node:<agent_id>`, target `agent`) with the old and new certificate thumbprint, the source IP, the mode and the outcome (`allowed` / `denied` / `pending` / `proof_ok` / `proof_failed` / `window_open` / `window_closed`). The admin actions above are audited with `agent.persistent`, `agent.approve_reregistration`, `agent.reject_reregistration` and `agent.reregistration_window` (actor = the admin's email).
 
 **Ephemeral nodes in `allow`** are the one exception: their re-registration is **not** audited (the historical behaviour). Once the ephemeral policy is set to anything other than `allow`, the node is audited like a persistent one.
 

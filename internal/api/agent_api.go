@@ -295,6 +295,13 @@ func (f *agentsFlow) handleList() {
 	} else {
 		slog.Error("agent list: deployment status", "error", err)
 	}
+	if pending, err := store.ListPendingReregistrations(f.db); err == nil {
+		for i := range agents {
+			agents[i].PendingReregistration = pending[agents[i].AgentId]
+		}
+	} else {
+		slog.Error("agent list: pending re-registrations", "error", err)
+	}
 	f.w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(f.w).Encode(agents)
 }

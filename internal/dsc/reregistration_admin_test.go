@@ -52,7 +52,7 @@ func TestAdminSetPersistentHandler(t *testing.T) {
 }
 
 func TestAdminApproveReregistrationHandler(t *testing.T) {
-	database := testutil.SetupReregDB(t)
+	database := testutil.SetupReregServerDB(t)
 	token := testutil.SeedAPIToken(t, database, "admin")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "NEW", "pending_reregistration", true, nil)
 

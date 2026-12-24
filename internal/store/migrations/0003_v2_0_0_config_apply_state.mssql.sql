@@ -51,6 +51,28 @@ IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'conf
     ALTER TABLE configuration_repo_settings ADD last_imported_commit NVARCHAR(64) NULL;
 GO
 
+-- pending_reregistrations: identity awaiting approval (see the SQLite comment).
+IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='pending_reregistrations' AND xtype='U')
+CREATE TABLE pending_reregistrations (
+    agent_id NVARCHAR(128) NOT NULL PRIMARY KEY,
+    new_agent_id NVARCHAR(128) NOT NULL DEFAULT '',
+    node_name NVARCHAR(512) NOT NULL DEFAULT '',
+    lcm_version NVARCHAR(512) NOT NULL DEFAULT '',
+    registration_type NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_thumbprint NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_subject NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_issuer NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_notbefore NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_notafter NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_public_key NVARCHAR(MAX) NOT NULL DEFAULT '',
+    certificate_key_algorithm NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_der NVARCHAR(MAX) NOT NULL DEFAULT '',
+    configuration_names NVARCHAR(MAX) NOT NULL DEFAULT '',
+    ip_address NVARCHAR(512) NOT NULL DEFAULT '',
+    requested_at DATETIME2 NULL
+);
+GO
+
 -- Every migration stamps the recorded schema version (read by the "About" page);
 -- the release workflow requires it from the highest-numbered one.
 UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = GETUTCDATE() WHERE id = 1;

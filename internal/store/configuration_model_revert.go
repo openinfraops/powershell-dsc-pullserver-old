@@ -22,7 +22,7 @@ func RevertConfigurationModel(database *sql.DB, driver, base string, activeID, t
 		if _, err := tx.Exec(`UPDATE configuration_model SET name = ?, original_name = ?, previous_id = ? WHERE id = ?`, base, base, activeID, targetID); err != nil {
 			return fmt.Errorf("promote the target version: %w", err)
 		}
-		if _, err := tx.Exec(`UPDATE agents SET needs_recompile = 1, state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, NowValue(driver), base); err != nil {
+		if _, err := tx.Exec(`UPDATE agents SET needs_recompile = 1, state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll','pending_reregistration')`, NowValue(driver), base); err != nil {
 			return fmt.Errorf("mark the linked nodes: %w", err)
 		}
 		return nil

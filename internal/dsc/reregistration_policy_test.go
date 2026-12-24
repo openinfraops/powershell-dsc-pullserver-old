@@ -182,7 +182,7 @@ func TestReregPolicy_DefaultDeny(t *testing.T) {
 	// Default mode = deny (initial dsc_settings row).
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject in deny mode, got %v", dec.Action)
 	}
@@ -211,7 +211,7 @@ func TestReregPolicy_DenySameThumbprintAllowed(t *testing.T) {
 		t.Fatalf("set registration_type: %v", err)
 	}
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow (same thumbprint) in deny mode, got %v", dec.Action)
 	}
@@ -237,7 +237,7 @@ func TestReregPolicy_DenySameThumbprintIgnoresRegType(t *testing.T) {
 		t.Fatalf("set registration_type: %v", err)
 	}
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "", "Report")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "Report")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow (same thumbprint, different reg type) in deny mode, got %v", dec.Action)
 	}
@@ -253,7 +253,7 @@ func TestReregPolicy_DenySameThumbprintNoRegType(t *testing.T) {
 	database := testutil.SetupReregDB(t)
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "AAA", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "", "")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow (same thumbprint, empty reg type) in deny mode, got %v", dec.Action)
 	}
@@ -272,7 +272,7 @@ func TestReregPolicy_NonPersistent(t *testing.T) {
 	// notification is derived from a successful re-registration.
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", false, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow for non-persistent node, got %v", dec.Action)
 	}
@@ -293,7 +293,7 @@ func TestReregPolicy_EphemeralDeny(t *testing.T) {
 	testutil.SetEphemeralReregMode(t, database, "deny")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", false, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject for ephemeral node in deny mode, got %v", dec.Action)
 	}
@@ -310,7 +310,7 @@ func TestReregPolicy_EphemeralProofMatchingThumbprint(t *testing.T) {
 	testutil.SetEphemeralReregMode(t, database, "proof")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "AAA", "compliant", false, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow for ephemeral node in proof mode with matching thumbprint, got %v", dec.Action)
 	}
@@ -324,7 +324,7 @@ func TestReregPolicy_EphemeralProofDifferentThumbprint(t *testing.T) {
 	testutil.SetEphemeralReregMode(t, database, "proof")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "AAA", "compliant", false, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "BBB", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "BBB", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject for ephemeral node in proof mode with different thumbprint, got %v", dec.Action)
 	}
@@ -339,7 +339,7 @@ func TestReregPolicy_EphemeralWindowClosed(t *testing.T) {
 	past := time.Now().UTC().Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", false, past)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject for ephemeral node in window mode with closed window, got %v", dec.Action)
 	}
@@ -351,7 +351,7 @@ func TestReregPolicy_EphemeralWindowClosed(t *testing.T) {
 func TestReregPolicy_NewNodeNotGated(t *testing.T) {
 	database := testutil.SetupReregDB(t)
 	// New enrollment (unknown agent_id): no policy.
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-new", "node-new", "THUMB", "10.0.0.1", true, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-new", "node-new", "THUMB", "10.0.0.1", true, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow for new node, got %v", dec.Action)
 	}
@@ -368,7 +368,7 @@ func TestReregPolicy_ExistingNodeEmptyNodeNameRejected(t *testing.T) {
 	database := testutil.SetupReregDB(t)
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject for empty NodeName on an existing node, got %v", dec.Action)
 	}
@@ -390,7 +390,7 @@ func TestReregPolicy_ExistingNodeWhitespaceNodeNameRejected(t *testing.T) {
 	database := testutil.SetupReregDB(t)
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "   ", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "   ", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject for whitespace NodeName on an existing node, got %v", dec.Action)
 	}
@@ -406,19 +406,33 @@ func TestReregPolicy_ExistingNodeWhitespaceNodeNameRejected(t *testing.T) {
 func TestReregPolicy_NewNodeEmptyNodeNameStillAllowed(t *testing.T) {
 	database := testutil.SetupReregDB(t)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-new", "", "THUMB", "10.0.0.1", true, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-new", "", "THUMB", "10.0.0.1", true, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow for new node with empty NodeName, got %v", dec.Action)
 	}
 }
 
-func TestReregPolicy_TempMigrationNotGated(t *testing.T) {
+// TestReregPolicy_ExistingNodeIsAlwaysGated: a pre-enrolled entry of the same name
+// does not exempt an existing agent_id from the policy.
+func TestReregPolicy_ExistingNodeIsAlwaysGated(t *testing.T) {
 	database := testutil.SetupReregDB(t)
-	testutil.SeedPersistentAgent(t, database, "TEMP-abc", "node-1", "", "waiting_for_registration", false, nil)
+	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
+	testutil.SeedPersistentAgent(t, database, "TEMP-abc", "node-2", "", "waiting_for_registration", false, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "THUMB", "10.0.0.1", false, "TEMP-abc", "Initial")
-	if dec.Action != ReregAllow {
-		t.Fatalf("expected allow for TEMP migration, got %v", dec.Action)
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-2", "NEW", "10.0.0.1", false, "Initial")
+	if dec.Action != ReregReject {
+		t.Fatalf("expected reject, got %v", dec.Action)
+	}
+}
+
+func TestReregPolicy_ApprovalSameCertificateAllowed(t *testing.T) {
+	database := testutil.SetupReregDB(t)
+	setReregMode(t, database, "approval")
+	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "SAME", "compliant", true, nil)
+
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "same", "10.0.0.1", false, "Initial")
+	if dec.Action != ReregAllow || dec.Outcome != "allowed_same_identity" {
+		t.Fatalf("expected allowed_same_identity, got %v %s", dec.Action, dec.Outcome)
 	}
 }
 
@@ -427,7 +441,7 @@ func TestReregPolicy_AllowMode(t *testing.T) {
 	setReregMode(t, database, "allow")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow in allow mode, got %v", dec.Action)
 	}
@@ -441,7 +455,7 @@ func TestReregPolicy_ApprovalMode(t *testing.T) {
 	setReregMode(t, database, "approval")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregPending {
 		t.Fatalf("expected pending in approval mode, got %v", dec.Action)
 	}
@@ -456,7 +470,7 @@ func TestReregPolicy_ProofMatchingThumbprint(t *testing.T) {
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "AAA", "compliant", true, nil)
 
 	// The same thumbprint (the previously enrolled key) is accepted.
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "AAA", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow in proof mode with matching thumbprint, got %v", dec.Action)
 	}
@@ -471,7 +485,7 @@ func TestReregPolicy_ProofDifferentThumbprint(t *testing.T) {
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "AAA", "compliant", true, nil)
 
 	// A different thumbprint is not proof: reject.
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "BBB", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "BBB", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject in proof mode with different thumbprint, got %v", dec.Action)
 	}
@@ -486,7 +500,7 @@ func TestReregPolicy_WindowOpen(t *testing.T) {
 	future := time.Now().UTC().Add(4 * time.Hour).Format("2006-01-02 15:04:05")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, future)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregAllow {
 		t.Fatalf("expected allow in window mode with open window, got %v", dec.Action)
 	}
@@ -501,7 +515,7 @@ func TestReregPolicy_WindowClosed(t *testing.T) {
 	past := time.Now().UTC().Add(-1 * time.Hour).Format("2006-01-02 15:04:05")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, past)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject in window mode with closed window, got %v", dec.Action)
 	}
@@ -515,7 +529,7 @@ func TestReregPolicy_WindowNoWindowSet(t *testing.T) {
 	setReregMode(t, database, "window")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
-	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "", "Initial")
+	dec := ApplyReregistrationPolicy(database, "sqlite", "agent-1", "node-1", "NEW", "10.0.0.1", false, "Initial")
 	if dec.Action != ReregReject {
 		t.Fatalf("expected reject in window mode with no window, got %v", dec.Action)
 	}
@@ -604,7 +618,7 @@ func TestRegisterHandler_EphemeralDenyRejects(t *testing.T) {
 }
 
 func TestRegisterHandler_ApprovalSetsPending(t *testing.T) {
-	database := testutil.SetupReregDB(t)
+	database := testutil.SetupReregServerDB(t)
 	setReregMode(t, database, "approval")
 	testutil.SeedPersistentAgent(t, database, "agent-1", "node-1", "OLD", "compliant", true, nil)
 
@@ -615,18 +629,20 @@ func TestRegisterHandler_ApprovalSetsPending(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("expected 200 on approval re-registration, got %d (body=%s)", w.Code, w.Body.String())
 	}
-	var state string
-	if err := database.QueryRow(`SELECT state FROM agents WHERE agent_id = ?`, "agent-1").Scan(&state); err != nil {
-		t.Fatalf("read state: %v", err)
+	// The node keeps its identity; the one presented is recorded for approval.
+	var state, thumb string
+	if err := database.QueryRow(`SELECT state, certificate_thumbprint FROM agents WHERE agent_id = ?`, "agent-1").Scan(&state, &thumb); err != nil {
+		t.Fatalf("read node: %v", err)
 	}
-	if state != "pending_reregistration" {
-		t.Fatalf("expected state pending_reregistration, got %q", state)
+	if state != "compliant" || thumb != "OLD" {
+		t.Fatalf("node changed before approval: state=%q thumbprint=%q", state, thumb)
 	}
-	var thumb string
-	_ = database.QueryRow(`SELECT certificate_thumbprint FROM agents WHERE agent_id = ?`, "agent-1").Scan(&thumb)
-	// RegisterHandler normalizes the thumbprint to lowercase.
-	if thumb != "new" {
-		t.Fatalf("expected thumbprint refreshed to new, got %q", thumb)
+	pending, err := store.GetPendingReregistration(database, "agent-1")
+	if err != nil || pending == nil {
+		t.Fatalf("expected a recorded request, got %v (err=%v)", pending, err)
+	}
+	if pending.Thumbprint != "new" {
+		t.Fatalf("recorded thumbprint = %q, want new", pending.Thumbprint)
 	}
 	if n := testutil.CountAuditAction(t, database, "agent.reregistration"); n != 1 {
 		t.Fatalf("expected 1 reregistration audit, got %d", n)
