@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/apply"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
@@ -69,14 +70,8 @@ type Scripter interface {
 	Report(ctx context.Context) (RunStatus, error)
 }
 
-// ApplyResult is the outcome of applying a configuration.
-type ApplyResult struct {
-	Status          string
-	RebootRequested bool
-	Errors          []string
-	// StatusData is empty or holds one entry, a JSON string (see status_entry.go).
-	StatusData []string
-}
+// ApplyResult is what the apply script returned.
+type ApplyResult = apply.ScriptResult
 
 // TestResult is the outcome of a consistency check that ran.
 type TestResult struct {
@@ -310,7 +305,7 @@ func (e *Engine) refuseSeveral(ctx context.Context, st *state.State, jobID strin
 // applyAttempts collects what one run tried to apply.
 type applyAttempts struct {
 	// last is the last apply that reached Start-DscConfiguration, nil when none did.
-	last *attempt
+	last *apply.Result
 	// failures counts the configurations that could not be applied; a refusal by
 	// the server is not one of them.
 	failures int
@@ -324,14 +319,6 @@ type applyAttempts struct {
 	integrity []string
 	// errors are escaped texts for the Errors of the report.
 	errors []string
-}
-
-// attempt is one apply that reached Start-DscConfiguration.
-type attempt struct {
-	jobID    string
-	checksum string
-	ok       bool
-	result   ApplyResult
 }
 
 // outcome is what a run means: for the server (ok, errors, entry) and for the
@@ -381,13 +368,13 @@ func (e *Engine) refreshOutcome(ctx context.Context, st *state.State, at applyAt
 
 // attemptOutcome is the outcome of an apply that reached Start-DscConfiguration.
 // The entry is always present and carries the attempted checksum.
-func (e *Engine) attemptOutcome(st *state.State, a *attempt) outcome {
-	out := outcome{ok: a.ok, checksum: a.checksum, result: state.ResultOK}
-	if !a.ok {
+func (e *Engine) attemptOutcome(st *state.State, a *apply.Result) outcome {
+	out := outcome{ok: a.OK, checksum: a.Checksum, result: state.ResultOK}
+	if !a.OK {
 		out.fail("apply_failed", "")
 	}
-	out.errors = escapeAll(a.result.Errors)
-	entry, err := decodeStatusEntry(a.result.StatusData)
+	out.errors = escapeAll(a.Script.Errors)
+	entry, err := decodeStatusEntry(a.Script.StatusData)
 	if err != nil {
 		e.warn("report", "malformed status entry", map[string]any{"error": logx.Escape(err.Error())})
 		out.fail("malformed_status", err.Error())
@@ -539,7 +526,7 @@ func (e *Engine) correctDrift(ctx context.Context, st *state.State, at *applyAtt
 }
 
 // note records an attempt (nil when the apply was never started) and its error.
-func (at *applyAttempts) note(a *attempt, err error) {
+func (at *applyAttempts) note(a *apply.Result, err error) {
 	if a != nil {
 		at.last = a
 	}
@@ -551,7 +538,7 @@ func (at *applyAttempts) note(a *attempt, err error) {
 		return
 	}
 	at.failures++
-	if a == nil || len(a.result.Errors) == 0 {
+	if a == nil || len(a.Script.Errors) == 0 {
 		at.errors = append(at.errors, logx.Escape(err.Error()))
 	}
 }
@@ -613,7 +600,7 @@ func unknownStatusValues(details []ActionDetail) []string {
 // On success it records the per-config applied checksum in state
 // (R1, F8). On failure at any step after the download it records the failed
 // checksum and an escaped error, leaving the applied Checksum untouched.
-func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) (*attempt, error) {
+func (e *Engine) applyOne(ctx context.Context, st *state.State, configName string) (*apply.Result, error) {
 	mof, checksum, err := e.Pull.ConfigurationContent(ctx, e.AgentID, configName)
 	if err != nil {
 		return nil, downloadError(configName, err)
@@ -639,33 +626,11 @@ func (e *Engine) applyOne(ctx context.Context, st *state.State, configName strin
 		return nil, err
 	}
 
-	// Copy the verified MOF into the per-run directory and apply that copy (no
-	// gap between check and use, brief 7.4). start less the mofName is resolved
-	// by the layout so no server text reaches the command line (S7).
-	runDir, err := e.Work.RunDir(jobID)
-	if err != nil {
+	a, err := e.applier().ApplyMOF(ctx, configName, checksum, jobID)
+	if a == nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		return nil, err
 	}
-	if err := e.Guard.Ensure(runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return nil, err
-	}
-	if _, err := e.copyMofToRunDir(configName, checksum, runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return nil, err
-	}
-	defer e.removeRunDir(runDir)
-
-	// Verify the run copy before applying (brief §7.4 "no gap between check and
-	// use"): a tamper between the download and the apply is detected here and the
-	// run is never applied from that copy (R6).
-	if err := e.verifyRunCopy(configName, checksum, runDir); err != nil {
-		e.recordApplyFailure(st, configName, checksum, jobID, err)
-		return nil, fmt.Errorf("verify run copy for %q: %w", configName, err)
-	}
-
-	a, err := e.runApply(ctx, configName, checksum, jobID, runDir)
 	if err != nil {
 		e.recordApplyFailure(st, configName, checksum, jobID, err)
 		e.noteReboot(st, configName, jobID, a)
@@ -717,19 +682,9 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 	return e.store().Retain(*st)
 }
 
-// runApply hands the run directory to the apply script. Anything but the exact
-// status Success is a failure, never a silent success (F3).
-func (e *Engine) runApply(ctx context.Context, configName, checksum, jobID, runDir string) (*attempt, error) {
-	res, err := e.Script.Apply(ctx, runDir)
-	a := &attempt{jobID: jobID, checksum: checksum, result: res}
-	if err != nil {
-		return a, fmt.Errorf("apply config %q: %w", configName, err)
-	}
-	if res.Status != report.StatusSuccess {
-		return a, fmt.Errorf("apply config %q: status %q", configName, nonEmpty(res.Status, "unknown"))
-	}
-	a.ok = true
-	return a, nil
+// applier returns the Applier with the current dependencies of the engine.
+func (e *Engine) applier() *apply.Applier {
+	return apply.NewApplier(e.Work, e.Guard, e.Script, e.Log)
 }
 
 // recordApplyFailure records a per-config failure after a download: the failed
@@ -744,26 +699,13 @@ func (e *Engine) recordApplyFailure(st *state.State, configName, checksum, jobID
 	e.store().MarkFailed(configName, checksum, jobID, cause)
 }
 
-// applyStored copies the stored MOF for name/checksum into a fresh per-run
-// directory, verifies the copy, applies it and removes that directory on every
-// path (review B4).
-func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksum string) (*attempt, error) {
+// applyStored applies the stored MOF again and records the outcome.
+func (e *Engine) applyStored(ctx context.Context, st *state.State, name, checksum string) (*apply.Result, error) {
 	jobID := e.newJobID()
-	runDir, err := e.Work.RunDir(jobID)
-	if err != nil {
+	a, err := e.applier().ApplyMOF(ctx, name, checksum, jobID)
+	if a == nil {
 		return nil, err
 	}
-	if err := e.Guard.Ensure(runDir); err != nil {
-		return nil, err
-	}
-	defer e.removeRunDir(runDir)
-	if _, err := e.copyMofToRunDir(name, checksum, runDir); err != nil {
-		return nil, err
-	}
-	if err := e.verifyRunCopy(name, checksum, runDir); err != nil {
-		return nil, fmt.Errorf("verify run copy for %q: %w", name, err)
-	}
-	a, err := e.runApply(ctx, name, checksum, jobID, runDir)
 	if err != nil {
 		e.recordApplyFailure(st, name, checksum, jobID, err)
 	} else {
@@ -1043,27 +985,6 @@ func (e *Engine) serverHost() string {
 	return u.Host
 }
 
-// copyMofToRunDir copies the stored MOF into the per-run directory as
-// <target>.mof (the file name Start-DscConfiguration expects). It re-reads the
-// MOF from disk so the copy is the on-disk bytes, not the in-memory value, then
-// hashes the copy to prove it is unchanged (brief 7.4).
-func (e *Engine) copyMofToRunDir(configName, checksum, runDir string) (string, error) {
-	src, err := e.Work.MOFPath(configName, checksum)
-	if err != nil {
-		return "", err
-	}
-	dst, err := e.Work.RunMOFWithinDir(runDir)
-	if err != nil {
-		return "", err
-	}
-	return mofstore.CopyFile(src, dst)
-}
-
-// removeRunDir best-effort removes a per-run directory after the run (brief 7.4).
-func (e *Engine) removeRunDir(dir string) {
-	_ = mofstore.RemoveAll(dir)
-}
-
 // installModules downloads and installs every module the MOF requires. When a
 // module cannot be installed the error is returned so the caller keeps the
 // previous applied configuration and reports (brief §7.4). A MOF with no module
@@ -1135,12 +1056,4 @@ func newGUID() string {
 	b[8] = (b[8] & 0x3f) | 0x80 // variant 10
 	return fmt.Sprintf("%08x-%04x-%04x-%04x-%012x",
 		b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
-}
-
-// nonEmpty returns s, or def when s is empty.
-func nonEmpty(s, def string) string {
-	if s == "" {
-		return def
-	}
-	return s
 }

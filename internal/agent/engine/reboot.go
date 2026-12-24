@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/apply"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
@@ -57,19 +58,19 @@ var errLCMBusy = errors.New("the LCM is still busy after the reboot")
 // that creates it. An apply that ends without asking for a reboot clears it and the
 // counter; one that asks replaces it. A status read during an idle cycle never gets
 // here.
-func (e *Engine) noteReboot(st *state.State, name, jobID string, a *attempt) {
+func (e *Engine) noteReboot(st *state.State, name, jobID string, a *apply.Result) {
 	c := st.Configs[name]
-	if !a.result.RebootRequested {
+	if !a.Script.RebootRequested {
 		if st.Reboot == nil && c.RebootCount == 0 {
 			return
 		}
 		st.Reboot, c.RebootChecksum, c.RebootCount = nil, "", 0
 	} else {
-		if c.RebootChecksum != a.checksum {
-			c.RebootChecksum, c.RebootCount = a.checksum, 0
+		if c.RebootChecksum != a.Checksum {
+			c.RebootChecksum, c.RebootCount = a.Checksum, 0
 		}
 		st.Reboot = &state.RebootState{
-			JobID: jobID, ConfigName: name, Checksum: a.checksum, Phase: state.RebootRequested,
+			JobID: jobID, ConfigName: name, Checksum: a.Checksum, Phase: state.RebootRequested,
 			RequestedAt: e.Now(), Attempts: c.RebootCount,
 		}
 		if e.Reboot != nil {
@@ -234,7 +235,7 @@ func (e *Engine) resume(ctx context.Context, st *state.State) error {
 			st.Reboot = nil
 		}
 		if a != nil && err == nil {
-			err = e.recordApplied(st, name, checksum, a.jobID)
+			err = e.recordApplied(st, name, checksum, a.JobID)
 		}
 		if a != nil {
 			out = e.attemptOutcome(st, a)
