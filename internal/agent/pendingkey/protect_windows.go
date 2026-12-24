@@ -1,6 +1,6 @@
 //go:build windows
 
-package enrolment
+package pendingkey
 
 import (
 	"fmt"

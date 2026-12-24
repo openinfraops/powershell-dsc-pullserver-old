@@ -9,9 +9,9 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -107,14 +107,14 @@ func TestEnsureEnrolledExpiredKeyClearsAndMarksExpired(t *testing.T) {
 	// Build a store with a controllable clock and seed a key that is already
 	// past its expiry.
 	path := enrolmentKeyPath(ta.ConfigPath)
-	myStore := enrolment.NewStore(path, fakeProtector{}, time.Hour)
+	myStore := pendingkey.NewStore(path, fakeProtector{}, time.Hour)
 	base := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	myStore.SetClock(func() time.Time { return base })
 	if err := myStore.Set([]byte("expiredkey")); err != nil {
 		t.Fatalf("set key: %v", err)
 	}
 	myStore.SetClock(func() time.Time { return base.Add(2 * time.Hour) })
-	ta.App.Enrolment = func() *enrolment.Store { return myStore }
+	ta.App.Enrolment = func() *pendingkey.Store { return myStore }
 
 	done, err := ta.ensureEnrolled(context.Background(), logx.New(nil, logx.LevelInfo, nil))
 	if err != nil {

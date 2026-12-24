@@ -12,9 +12,9 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/config"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/installer"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/lcm"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -30,7 +30,7 @@ type App struct {
 	Stdin      io.Reader
 
 	// Enrolment returns a store bound to the current config directory.
-	Enrolment func() *enrolment.Store
+	Enrolment func() *pendingkey.Store
 	// EnrolAttempt performs one registration attempt. When nil, the App builds a
 	// real enrolment flow from the config/certificate/LCM. It is injectable so
 	// tests can drive the enrolment state machine deterministically.
@@ -75,14 +75,14 @@ func NewApp(configPath string) *App {
 	}
 }
 
-// resolution returns a default enrolment store for the config path.
-func (a *App) enrolmentStore() *enrolment.Store {
+// resolution returns a default pending-key store for the config path.
+func (a *App) enrolmentStore() *pendingkey.Store {
 	if a.Enrolment != nil {
 		return a.Enrolment()
 	}
 	dir := filepath.Dir(a.ConfigPath)
 	cfg := config.Default()
-	return enrolment.NewStore(filepath.Join(dir, pendingKeyName), enrolment.NewMachineProtector(), time.Duration(cfg.EnrolmentTimeoutHours)*time.Hour)
+	return pendingkey.NewStore(filepath.Join(dir, pendingKeyName), pendingkey.NewMachineProtector(), time.Duration(cfg.EnrolmentTimeoutHours)*time.Hour)
 }
 
 // stateStore returns a state store bound to the config directory.

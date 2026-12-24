@@ -11,8 +11,8 @@ import (
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/certstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrol"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/enrolment"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/pendingkey"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
@@ -70,14 +70,14 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 	}
 
 	key, err := store.Get()
-	if err == enrolment.ErrExpired {
+	if err == pendingkey.ErrExpired {
 		// Expired: destroy the file and mark expired; an admin must re-enroll.
 		_ = store.Clear()
 		_ = stStore.Update(func(s *state.State) error { s.Enrolment = "expired"; return nil })
 		logger.Warn("svc", "enrolment key expired; run `dsc-agent enroll`", nil)
 		return false, nil
 	}
-	if errors.Is(err, os.ErrNotExist) || store.State() == enrolment.StateNone {
+	if errors.Is(err, os.ErrNotExist) || store.State() == pendingkey.StateNone {
 		logger.Info("svc", "not enrolled and no pending key; run `dsc-agent enroll`", nil)
 		return false, nil
 	}
