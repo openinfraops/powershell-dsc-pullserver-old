@@ -348,11 +348,17 @@ func (f *samlLoginFlow) issueSession() bool {
 		return false
 	}
 	secret := []byte(secretValue)
-	expiresAt := time.Now().Add(60 * time.Minute).Unix()
+	// SAML sessions follow the same idle lifetime / absolute maximum as the
+	// password login (item 7), so a role change is picked up at the next renewal.
+	now := time.Now()
+	authTime := now.Unix()
+	expiresAt := auth.SessionExpiry(now, now, f.appCfg).Unix()
 	claims := jwt.MapClaims{
-		"sub":  f.email,
-		"exp":  expiresAt,
-		"role": f.role,
+		"sub":       f.email,
+		"exp":       expiresAt,
+		"role":      f.role,
+		"auth_time": authTime,
+		"iat":       authTime,
 		// Mark the session as SAML-derived and record the IdP issuer it was
 		// minted under, so that disabling SAML or rotating the IdP trust can
 		// revoke this session at request time (see SamlIssuedSessionRevoked).

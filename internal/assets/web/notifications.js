@@ -113,7 +113,7 @@
     }
 
     function loadSummary() {
-        fetch('/api/v1/notifications/summary', { credentials: 'same-origin' })
+        window.apiFetch('/api/v1/notifications/summary', { credentials: 'same-origin' })
             .then(function(resp) {
                 if (!resp.ok) throw new Error('summary failed');
                 return resp.json();
@@ -141,7 +141,7 @@
         var btnEl = btn;
         btnEl.disabled = true;
         btnEl.textContent = '…';
-        fetch('/api/v1/notifications/' + id, {
+        window.apiFetch('/api/v1/notifications/' + id, {
             method: 'PUT',
             credentials: 'same-origin',
             headers: { 'Content-Type': 'application/json' },

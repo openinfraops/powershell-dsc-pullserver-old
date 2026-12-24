@@ -22,10 +22,12 @@ $(document).ready(function() {
 
     // Pie chart: breakdown of agent status (Configuration Status Overview)
     $.getJSON('/api/v1/agents?stats', function(stats) {
-        let ok = (stats && typeof stats.compliant !== 'undefined') ? stats.compliant : 0;
-        let err = (stats && typeof stats.failed !== 'undefined') ? stats.failed : 0;
-        let pendingEnroll = (stats && typeof stats.pending_enroll !== 'undefined') ? stats.pending_enroll : 0;
-        let pendingApply = (stats && typeof stats.pending_apply !== 'undefined') ? stats.pending_apply : 0;
+        // One status per node, decided by the server: the slices always add up to
+        // the number of nodes.
+        const deployment = {};
+        Object.keys(window.Deployment.STATUSES).forEach(function (k) { deployment[k] = (stats && stats['deployment_' + k]) || 0; });
+        const keys = Object.keys(window.Deployment.STATUSES).filter(function (k) { return deployment[k] > 0; });
+        const hidden = {};
 
         // "At-risk certificates" badge (expired + expiring within 30 days)
         let certsExpired = (stats && typeof stats.certs_expired !== 'undefined') ? stats.certs_expired : 0;
@@ -45,10 +47,10 @@ $(document).ready(function() {
         const chart = new Chart(ctx, {
             type: 'pie',
             data: {
-                labels: ['Compliant', 'Failed', 'Pending Enroll', 'Pending Apply'],
+                labels: keys.map(function (k) { return window.Deployment.STATUSES[k][0]; }),
                 datasets: [{
-                    data: [ok, err, pendingEnroll, pendingApply],
-                    backgroundColor: ['#28a745', '#dc3545', '#6c757d', '#ffc107'],
+                    data: keys.map(function (k) { return deployment[k]; }),
+                    backgroundColor: keys.map(function (k) { return window.Deployment.STATUSES[k][2]; }),
                 }]
             },
             options: {
@@ -59,31 +61,20 @@ $(document).ready(function() {
             }
         });
 
-        // Custom legend selection handling
-        function updatePieVisibility() {
-            let showOk = $('#legend-ok').hasClass('active');
-            let showErr = $('#legend-err').hasClass('active');
-            let showPendingEnroll = $('#legend-pending-enroll').hasClass('active');
-            let showPendingApply = $('#legend-pending-apply').hasClass('active');
-            let newData = [showOk ? ok : 0, showErr ? err : 0, showPendingEnroll ? pendingEnroll : 0, showPendingApply ? pendingApply : 0];
-            chart.data.datasets[0].data = newData;
-            chart.update();
-        }
-        $('#legend-ok').on('click', function() {
-            $(this).toggleClass('active');
-            updatePieVisibility();
-        });
-        $('#legend-err').on('click', function() {
-            $(this).toggleClass('active');
-            updatePieVisibility();
-        });
-        $('#legend-pending-enroll').on('click', function() {
-            $(this).toggleClass('active');
-            updatePieVisibility();
-        });
-        $('#legend-pending-apply').on('click', function() {
-            $(this).toggleClass('active');
-            updatePieVisibility();
+        // Clickable legend: one entry per status present.
+        const $legend = $('#agents-pie-legend').empty();
+        keys.forEach(function (k) {
+            const def = window.Deployment.STATUSES[k];
+            $('<span class="legend-selectable active" style="cursor:pointer;display:inline-flex;align-items:center;"></span>')
+                .append($('<span style="display:inline-block;width:18px;height:12px;margin-right:5px;"></span>').css('background', def[2]))
+                .append(document.createTextNode(def[0] + ' (' + deployment[k] + ')'))
+                .on('click', function () {
+                    hidden[k] = !hidden[k];
+                    $(this).toggleClass('active', !hidden[k]);
+                    chart.data.datasets[0].data = keys.map(function (x) { return hidden[x] ? 0 : deployment[x]; });
+                    chart.update();
+                })
+                .appendTo($legend);
         });
         // Visual style for .active
         $('<style>.legend-selectable{opacity:0.6;} .legend-selectable.active{font-weight:bold;opacity:1;text-decoration:underline;}</style>').appendTo('head');

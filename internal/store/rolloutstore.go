@@ -87,6 +87,17 @@ func (s *RolloutStore) ForceGroupGateOpen(groupID int64, actor, reason string) e
 	return ForceGroupGateOpen(s.db, s.driver, groupID, actor, reason)
 }
 
+// ApproveGroupGate approves a manual-promotion ring for the current version.
+func (s *RolloutStore) ApproveGroupGate(groupID int64, actor, reason string) error {
+	return ApproveGroupGate(s.db, s.driver, groupID, actor, reason)
+}
+
+// UndoApprovalGroupGate recalls a manual promotion approval for the current
+// version, if no node has yet been served that version.
+func (s *RolloutStore) UndoApprovalGroupGate(groupID int64, actor, reason string) error {
+	return UndoApprovalGroupGate(s.db, s.driver, groupID, actor, reason)
+}
+
 // FreezeGroupGate freezes a ring's gate until an admin unfreezes it.
 func (s *RolloutStore) FreezeGroupGate(groupID int64, actor, reason string) error {
 	return FreezeGroupGate(s.db, s.driver, groupID, actor, reason)

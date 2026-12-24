@@ -1,6 +1,10 @@
 package config
 
-import "github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+import (
+	"fmt"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
+)
 
 type HTTPConfig struct {
 	Port        int    `json:"port"`
@@ -88,6 +92,19 @@ type HTTPConfig struct {
 	// IP; otherwise these headers are ignored (anti-bypass of the rate limit via
 	// spoofing).
 	TrustedProxies []string `json:"trusted_proxies"`
+	// SessionIdleMinutes is the lifetime of each issued console session token
+	// (seconds are not used; it is granularity minutes). 0/absent -> the default
+	// 60 minutes. Renewal (POST /api/v1/session/refresh, only on user activity)
+	// issues a fresh token with a new idle window: an operator who keeps working
+	// is not signed out every 60 minutes, but a forgotten tab is not kept alive
+	// because renewal happens only on browser activity.
+	SessionIdleMinutes int `json:"session_idle_minutes"`
+	// SessionMaxHours is the absolute maximum a console session may last from
+	// its start (auth_time). 0/absent -> the default 12 hours. Once exceeded the
+	// refresh endpoint refuses (401) and the operator must sign in again. A role
+	// change therefore takes effect at the latest at the next renewal, or after
+	// `session_idle_minutes` without activity.
+	SessionMaxHours int `json:"session_max_hours"`
 	// UIPath optionally points to a directory that overrides the embedded web UI
 	// assets (templates/ and web/). Files found there take precedence over the
 	// compiled-in assets, for customization. Empty/absent => the embedded assets
@@ -217,6 +234,38 @@ func (h HTTPConfig) ClientCertValidationEnabled() bool {
 		return true
 	}
 	return *h.EnableClientCertValidation
+}
+
+// validateSession checks the console session settings (0 or absent = default).
+func (h HTTPConfig) validateSession() error {
+	if m := h.SessionIdleMinutes; m != 0 && (m < 5 || m > 1440) {
+		return fmt.Errorf("web_ui.session_idle_minutes must be between 5 and 1440, got %d", m)
+	}
+	if m := h.SessionMaxHours; m != 0 && (m < 1 || m > 168) {
+		return fmt.Errorf("web_ui.session_max_hours must be between 1 and 168, got %d", m)
+	}
+	if h.SessionIdleMinutesValue() > h.SessionMaxHoursValue()*60 {
+		return fmt.Errorf("web_ui.session_idle_minutes (%d) must not exceed web_ui.session_max_hours (%d h)", h.SessionIdleMinutesValue(), h.SessionMaxHoursValue())
+	}
+	return nil
+}
+
+// SessionIdleMinutesValue returns the effective console session idle lifetime in
+// minutes (default 60 when the key is absent or <= 0).
+func (h HTTPConfig) SessionIdleMinutesValue() int {
+	if h.SessionIdleMinutes <= 0 {
+		return 60
+	}
+	return h.SessionIdleMinutes
+}
+
+// SessionMaxHoursValue returns the effective absolute console session maximum in
+// hours (default 12 when the key is absent or <= 0).
+func (h HTTPConfig) SessionMaxHoursValue() int {
+	if h.SessionMaxHours <= 0 {
+		return 12
+	}
+	return h.SessionMaxHours
 }
 
 // Ptr returns a pointer to v. It is used to hold an optional bool (such as

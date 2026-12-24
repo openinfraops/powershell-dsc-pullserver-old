@@ -28,7 +28,9 @@ package store
 // UPDATE are both dialect-neutral now).
 
 import (
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/url"
@@ -41,6 +43,7 @@ import (
 
 	_ "github.com/microsoft/go-mssqldb"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 )
 
 // mssqlTestConfig is read from the environment. Missing password → test skips.
@@ -263,8 +266,8 @@ func TestMSSQL_0001_0002MigrationsAndAgentIDUniqueIndex(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatalf("rows: %v", err)
 	}
-	if len(versions) != 2 || versions[0] != 1 || versions[1] != 2 {
-		t.Fatalf("schema_migrations versions = %v, want [1 2]", versions)
+	if len(versions) != 3 || versions[0] != 1 || versions[1] != 2 || versions[2] != 3 {
+		t.Fatalf("schema_migrations versions = %v, want [1 2 3]", versions)
 	}
 
 	// The unique index must exist.
@@ -591,8 +594,10 @@ func TestMSSQL_MigrateOutMatchesNormal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildMigrationScript: %v", err)
 	}
-	if len(script.Migrations) != 1 || script.Migrations[0].Version != 2 {
-		t.Fatalf("expected only migration 0002 to be pending for a legacy DB, got %+v", script.Migrations)
+	// A legacy DB is stamped at the baseline (v1) and has v2 (2.0.0) and v3
+	// (rc3 config_apply_state) pending.
+	if len(script.Migrations) != 2 || script.Migrations[0].Version != 2 || script.Migrations[1].Version != 3 {
+		t.Fatalf("expected migrations 0002 and 0003 to be pending for a legacy DB, got %+v", script.Migrations)
 	}
 	// The migration's own SQL relies on a single transaction spanning its GO
 	// batches (an ALTER in an earlier batch is visible to an UPDATE in a later
@@ -914,6 +919,148 @@ func TestMSSQL_RolloutGate(t *testing.T) {
 	}
 }
 
+// TestMSSQL_NonEnrolledExcludedFromProgress verifies the item-5 "enrolled"
+// predicate (LOWER(COALESCE(state,”)) NOT IN ('waiting_for_registration',
+// 'pending_enroll')) is valid on a real SQL Server and that a pre-enrolled member
+// is excluded from the ring denominator and surfaced via NotEnrolled instead.
+func TestMSSQL_NonEnrolledExcludedFromProgress(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	if _, err := db.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES ('ring-A', '', 1)`); err != nil {
+		t.Fatalf("seed deployment_group: %v", err)
+	}
+	var gid int64
+	if err := db.QueryRow(`SELECT id FROM deployment_groups WHERE name = 'ring-A'`).Scan(&gid); err != nil {
+		t.Fatalf("read group id: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, []byte("mof-content")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	for _, a := range []struct{ id, node, state string }{
+		{"a1", "NODE-A1", "Success"},
+		{"a2", "NODE-A2", "Success"},
+		{"p1", "PEN-P1", "waiting_for_registration"},
+	} {
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, effective_group_id) VALUES (?, ?, ?, ?)`, a.id, a.node, a.state, gid); err != nil {
+			t.Fatalf("seed agent %s: %v", a.id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, a.id); err != nil {
+			t.Fatalf("seed agent config %s: %v", a.id, err)
+		}
+	}
+
+	p, err := computeGroupProgressAggregated(db, gid)
+	if err != nil {
+		t.Fatalf("computeGroupProgressAggregated: %v", err)
+	}
+	if p.Total != 2 || p.NotEnrolled != 1 {
+		t.Fatalf("expected total=2 notEnrolled=1, got %+v", p)
+	}
+	for _, m := range p.Missing {
+		if m == "PEN-P1" {
+			t.Fatalf("pre-enrolled node must not be in Missing on MSSQL, got %v", p.Missing)
+		}
+	}
+}
+
+// TestMSSQL_RolloutGatePersistsCounters proves the item-4 fix on a real SQL
+// Server: ensureGroupGateRefreshed persists AppliedMembers / ValidatedMembers /
+// TotalMembers from the same live progress the ring list uses, so a detail page
+// reading the materialized group_gate row never shows 0/0/0 while the list shows
+// e.g. 3/6. It exercises the MERGE-style setGroupGateState write with several
+// agents (state + applied_config_checksum as NVARCHAR, effective_group_id as INT).
+func TestMSSQL_RolloutGatePersistsCounters(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	// deployment_groups.id is IDENTITY on SQL Server, so read the id back by name.
+	if _, err := db.Exec(`INSERT INTO deployment_groups (name, description, position) VALUES ('counters-ring', '', 1)`); err != nil {
+		t.Fatalf("seed deployment_group: %v", err)
+	}
+	var gid int64
+	if err := db.QueryRow(`SELECT id FROM deployment_groups WHERE name = 'counters-ring'`).Scan(&gid); err != nil {
+		t.Fatalf("read deployment_group id: %v", err)
+	}
+
+	// Seed a configuration (mof_file holds the bytes the checksum is derived from).
+	mof := []byte("mof-content")
+	sum := sha256.Sum256(mof)
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('cfg', 'admin', ?)`, mof); err != nil {
+		t.Fatalf("seed configuration_model: %v", err)
+	}
+
+	// 6 enrolled members: 3 validated (applied + Success), 1 applied + Failure, 2
+	// not applied. Each is pinned to the ring via effective_group_id and linked to
+	// the 'cfg' configuration (the aggregated progress resolves the config name via
+	// agent_configurations before computing its checksum).
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("a%d", i)
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum, effective_group_id) VALUES (?, ?, 'Success', ?, ?)`, id, "NODE-"+id, ck, gid); err != nil {
+			t.Fatalf("seed validated agent %s: %v", id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id); err != nil {
+			t.Fatalf("link config for %s: %v", id, err)
+		}
+	}
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum, effective_group_id) VALUES ('a3', 'NODE-A3', 'Failure', ?, ?)`, ck, gid); err != nil {
+		t.Fatalf("seed failed agent: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a3', 'cfg')`); err != nil {
+		t.Fatalf("link config for a3: %v", err)
+	}
+	for _, id := range []string{"a4", "a5"} {
+		if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, effective_group_id) VALUES (?, 'NODE-'+?, ?)`, id, strings.ToUpper(id), gid); err != nil {
+			t.Fatalf("seed pending agent %s: %v", id, err)
+		}
+		if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id); err != nil {
+			t.Fatalf("link config for %s: %v", id, err)
+		}
+	}
+
+	if err := SaveRolloutPolicy(db, "mssql", RolloutPolicy{GroupID: gid, GateEnabled: true, PromotionMode: "automatic", PromotionPercent: 100, FailureTolerancePct: 10}); err != nil {
+		t.Fatalf("SaveRolloutPolicy: %v", err)
+	}
+
+	// Live progress (the ring list source).
+	prog, err := ComputeGroupProgress(db, gid)
+	if err != nil {
+		t.Fatalf("ComputeGroupProgress: %v", err)
+	}
+	if prog.Total != 6 || prog.Applied != 4 || prog.Validated != 3 {
+		t.Fatalf("unexpected live progress: %+v (want total=6 applied=4 validated=3)", prog)
+	}
+
+	// Refresh the gate (as the monitor does) and read the materialized row.
+	v := currentGroupVersion(db, gid)
+	rev := currentConfigRevision(db)
+	if _, err := ensureGroupGateRefreshed(db, "mssql", gid, "counters-ring", v, rev); err != nil {
+		t.Fatalf("ensureGroupGateRefreshed: %v", err)
+	}
+	gate, err := GetGroupGate(db, gid)
+	if err != nil {
+		t.Fatalf("GetGroupGate: %v", err)
+	}
+	if gate.TotalMembers != prog.Total || gate.AppliedMembers != prog.Applied || gate.ValidatedMembers != prog.Validated {
+		t.Fatalf("gate counters %d/%d/%d must match live progress %d/%d/%d",
+			gate.AppliedMembers, gate.ValidatedMembers, gate.TotalMembers,
+			prog.Applied, prog.Validated, prog.Total)
+	}
+	if gate.TotalMembers != 6 || gate.AppliedMembers != 4 || gate.ValidatedMembers != 3 {
+		t.Fatalf("gate counters = %d/%d/%d, want applied=4 validated=3 total=6",
+			gate.AppliedMembers, gate.ValidatedMembers, gate.TotalMembers)
+	}
+}
+
 // TestMSSQL_QuarantineScan guards against scanning the agents.quarantined BIT
 // column into an int (which the go-mssqldb driver rejects: it returns BIT as a
 // Go bool). membershipCacheState is on the group-resolution hot path, so a
@@ -960,4 +1107,171 @@ func TestMSSQL_QuarantineScan(t *testing.T) {
 	if _, q, err := resolveAgentGroupCached(db, "q-0"); err != nil || !q {
 		t.Fatalf("resolveAgentGroupCached(q-0 quarantined) err=%v q=%v, want err=nil q=true", err, q)
 	}
+}
+
+// TestMSSQL_BackfillConfigApplyState verifies the startup backfill on a real SQL
+// Server (spec §1.4 test 10): applied when applied_config_checksum equals the
+// current target, pending when a configuration is linked and the checksum
+// differs/is empty, unknown when none is linked — and that running it twice
+// changes nothing (idempotent).
+func TestMSSQL_BackfillConfigApplyState(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+
+	sum := sha256.Sum256([]byte("v1-mof"))
+	ck := strings.ToUpper(hex.EncodeToString(sum[:]))
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, ?, ?)`, "cfg", "test", []byte("v1-mof")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+	// a1: config linked + applied checksum matches -> applied.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state, applied_config_checksum) VALUES ('a1','n1','Success',?)`, ck); err != nil {
+		t.Fatalf("seed a1: %v", err)
+	}
+	// a2: config linked + no applied checksum -> pending.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state) VALUES ('a2','n2','Success')`); err != nil {
+		t.Fatalf("seed a2: %v", err)
+	}
+	// a3: no config -> unknown.
+	if _, err := db.Exec(`INSERT INTO agents (agent_id, node_name, state) VALUES ('a3','n3','Success')`); err != nil {
+		t.Fatalf("seed a3: %v", err)
+	}
+	if _, err := db.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('a1','cfg'),('a2','cfg')`); err != nil {
+		t.Fatalf("link configs: %v", err)
+	}
+
+	assertApply := func(id, want string) {
+		t.Helper()
+		var got string
+		if err := db.QueryRow(`SELECT config_apply_state FROM agents WHERE agent_id = ?`, id).Scan(&got); err != nil {
+			t.Fatalf("read %s: %v", id, err)
+		}
+		if got != want {
+			t.Fatalf("%s config_apply_state = %q, want %q", id, got, want)
+		}
+	}
+
+	// Same order as InitDB: the checksums are filled first.
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("backfill mof_sha256: %v", err)
+	}
+	if err := BackfillConfigApplyState(db, "mssql"); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	assertApply("a1", ConfigApplyStateApplied)
+	assertApply("a2", ConfigApplyStatePending)
+	assertApply("a3", ConfigApplyStateUnknown)
+
+	// Idempotent: a second run changes nothing.
+	if err := BackfillConfigApplyState(db, "mssql"); err != nil {
+		t.Fatalf("second backfill: %v", err)
+	}
+	assertApply("a1", ConfigApplyStateApplied)
+	assertApply("a2", ConfigApplyStatePending)
+	assertApply("a3", ConfigApplyStateUnknown)
+}
+
+// TestMSSQL_BackfillMofSHA256 verifies the item-8 mof_sha256 backfill on a real
+// SQL Server: rows without the column value are filled with the correct SHA-256,
+// and a second run changes nothing (spec §8.4).
+func TestMSSQL_BackfillMofSHA256(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	// seed a configuration row the way pre-item-8 code did (no mof_sha256).
+	if _, err := db.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES ('base', 'test', ?)`, []byte("document")); err != nil {
+		t.Fatalf("seed config: %v", err)
+	}
+
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("backfill: %v", err)
+	}
+	var got string
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE name = 'base'`).Scan(&got); err != nil {
+		t.Fatalf("read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("document")); got != want {
+		t.Fatalf("mof_sha256 = %q, want %q", got, want)
+	}
+
+	// Idempotent.
+	if err := BackfillMofSHA256(db); err != nil {
+		t.Fatalf("second backfill: %v", err)
+	}
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE name = 'base'`).Scan(&got); err != nil {
+		t.Fatalf("re-read mof_sha256: %v", err)
+	}
+	if got != MofSHA256([]byte("document")) {
+		t.Fatalf("second backfill changed mof_sha256 to %q", got)
+	}
+}
+
+// TestMSSQL_WritePathSetsMofSHA256 verifies the store write paths (insert and
+// update) persist mof_sha256 on a real SQL Server (spec §8.4).
+func TestMSSQL_WritePathSetsMofSHA256(t *testing.T) {
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+
+	name := "cfg"
+	cm := &schema.ConfigurationModel{Name: name, UploadedBy: "admin", OriginalName: &name, MofFile: []byte("v1")}
+	if err := CreateConfigurationModel(db, cm); err != nil {
+		t.Fatalf("CreateConfigurationModel: %v", err)
+	}
+	var id int64
+	if err := db.QueryRow(`SELECT id FROM configuration_model WHERE name = ?`, name).Scan(&id); err != nil {
+		t.Fatalf("read id: %v", err)
+	}
+	var got string
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE id = ?`, id).Scan(&got); err != nil {
+		t.Fatalf("read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("v1")); got != want {
+		t.Fatalf("insert mof_sha256 = %q, want %q", got, want)
+	}
+
+	// Update rewrites both the blob and the checksum.
+	cm.ID = id
+	cm.MofFile = []byte("v2")
+	if err := UpdateConfigurationModel(db, cm); err != nil {
+		t.Fatalf("UpdateConfigurationModel: %v", err)
+	}
+	if err := db.QueryRow(`SELECT mof_sha256 FROM configuration_model WHERE id = ?`, id).Scan(&got); err != nil {
+		t.Fatalf("re-read mof_sha256: %v", err)
+	}
+	if want := MofSHA256([]byte("v2")); got != want {
+		t.Fatalf("update mof_sha256 = %q, want %q", got, want)
+	}
+}
+
+// mssqlRolloutTestDB returns a fresh SQL Server database with config.Current set
+// to the mssql driver, as the driver-conditional helpers of the store expect.
+func mssqlRolloutTestDB(t *testing.T) *sql.DB {
+	t.Helper()
+	host, port, user, pass := mssqlTestConfig(t)
+	db := mssqlFreshTestDB(t, user, pass, host, port)
+	prev := config.Current
+	config.Current = &config.AppConfig{Database: config.DBConfig{Driver: "mssql"}}
+	t.Cleanup(func() { config.Current = prev })
+	return db
+}
+
+// TestMSSQL_DeploymentStatuses runs the deployment status queries (dates, BIT
+// columns, derived tables) on a real SQL Server.
+func TestMSSQL_DeploymentStatuses(t *testing.T) {
+	checkDeploymentStatuses(t, mssqlRolloutTestDB(t), "mssql")
+}
+
+// TestMSSQL_ApprovalSurvivesEnrolment: an approved ring stays open when a
+// pre-enrolled node of the ring registers.
+func TestMSSQL_ApprovalSurvivesEnrolment(t *testing.T) {
+	checkApprovalSurvivesEnrolment(t, mssqlRolloutTestDB(t), "mssql")
+}
+
+// TestMSSQL_RefreshConfigApplyStateTx: assigning another configuration makes the
+// node pending inside the caller's transaction.
+func TestMSSQL_RefreshConfigApplyStateTx(t *testing.T) {
+	checkRefreshConfigApplyStateTx(t, mssqlRolloutTestDB(t), "mssql")
 }

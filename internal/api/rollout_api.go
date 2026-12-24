@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -15,6 +16,28 @@ import (
 // ---------------------------------------------------------------------------
 // Progressive rollout (deployment rings / gate) API
 // ---------------------------------------------------------------------------
+
+// visibleGate returns the gate as the caller may see it.
+//
+// R8 (SEC3/F14): the administrator-only fields are blanked for a non-admin role;
+// the counts and the gate state stay for everyone. A force or an approval is
+// reported only while it is in effect: the columns keep their last value after it
+// expires (new version, closed ring), which must not be presented as the current
+// situation.
+func visibleGate(g store.GroupGate, admin bool) store.GroupGate {
+	if !admin {
+		g.MissingNodes = ""
+		g.ForcedBy, g.ForcedReason = "", ""
+		g.ApprovedBy, g.ApprovedReason = "", ""
+	}
+	if g.State != store.GateStateForcedOpen {
+		g.ForcedVersion, g.ForcedAt, g.ForcedBy, g.ForcedReason = "", "", "", ""
+	}
+	if g.State != store.GateStateOpen || g.ApprovedVersion != g.Version {
+		g.ApprovedVersion, g.ApprovedAt, g.ApprovedBy, g.ApprovedReason = "", "", "", ""
+	}
+	return g
+}
 
 // RolloutOverviewHandler returns the read-only rollout tracking state: the
 // master switch plus, for every deployment ring, its policy, gate state,
@@ -48,16 +71,7 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 				continue
 			}
 			gate, _ := s.GetGroupGate(g.ID)
-			// R8 (SEC3/F14): blank the administrator-only fields for a non-admin
-			// role; keep the counts and the gate state for everyone.
-			missingNodes := gate.MissingNodes
-			forcedBy := gate.ForcedBy
-			forcedReason := gate.ForcedReason
-			if !admin {
-				missingNodes = ""
-				forcedBy = ""
-				forcedReason = ""
-			}
+			gate = visibleGate(gate, admin)
 			policy, _ := s.GetRolloutPolicy(g.ID)
 			progress, _ := s.ComputeGroupProgress(g.ID)
 			deps, _ := s.ListGroupDependencies(g.ID)
@@ -83,15 +97,23 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					"validated_members": gate.ValidatedMembers,
 					"total_members":     gate.TotalMembers,
 					"blocking_reason":   gate.BlockingReason,
-					"missing_nodes":     missingNodes,
+					"missing_nodes":     gate.MissingNodes,
 					"forced_version":    gate.ForcedVersion,
-					"forced_by":         forcedBy,
-					"forced_reason":     forcedReason,
+					"forced_by":         gate.ForcedBy,
+					"forced_reason":     gate.ForcedReason,
 					"forced_at":         gate.ForcedAt,
 					"frozen_manually":   gate.FrozenManually,
 					// Version-scoped deployment window (Partie B.1): the version whose
 					// member set is currently pinned. Empty = no open window.
 					"deploying_version": gate.DeployingVersion,
+					// Item 6 — manual promotion approval. approval_pending is derived
+					// (the ring is waiting for an administrator to release it); the
+					// approved_by/approved_reason are administrator-only (R8).
+					"approved_version": gate.ApprovedVersion,
+					"approved_by":      gate.ApprovedBy,
+					"approved_at":      gate.ApprovedAt,
+					"approved_reason":  gate.ApprovedReason,
+					"approval_pending": gate.State == store.GateStateManualWait,
 				},
 				"progress": map[string]interface{}{
 					"total":     progress.Total,
@@ -99,6 +121,16 @@ func RolloutOverviewHandler(s *store.RolloutStore) http.HandlerFunc {
 					"validated": progress.Validated,
 					"failed":    progress.Failed,
 					"missing":   progress.Missing,
+					// Pre-enrolled nodes do not count toward the ring's
+					// denominator (item 5). The count is public; the names are
+					// admin only, mirroring missing_nodes.
+					"not_enrolled": progress.NotEnrolled,
+					"not_enrolled_names": func() []string {
+						if !admin {
+							return []string{}
+						}
+						return progress.NotEnrolledNames
+					}(),
 				},
 				// Empty flags a ring that currently has NO active member (all nodes
 				// in maintenance/trash, or a rule that matches nothing). The tracking
@@ -222,6 +254,87 @@ func RolloutGateForceHandler(s *store.RolloutStore) http.HandlerFunc {
 			return
 		}
 		writeJSON(w, map[string]interface{}{"status": "forced_open"})
+	}
+}
+
+// RolloutGateApproveHandler releases a manual-promotion ring (promotion_mode =
+// manual) for the current version. It is the planned, auditable analogue of the
+// emergency Force open: unlike a force it only succeeds when a fresh evaluation
+// returns manual_wait (dependencies satisfied, observation window elapsed, not
+// frozen/paused). Anything else is answered 409 with the caller redirected to
+// the Force path.
+//
+//	POST /api/v1/rollout/gates/{id}/approve (admin only), body {"reason":"..."}
+func RolloutGateApproveHandler(s *store.RolloutStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		database := s.DB()
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		id, ok := parseID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid payload", http.StatusBadRequest)
+			return
+		}
+		if err := s.ApproveGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
+			if errors.Is(err, store.ErrGateNotManualWait) {
+				conflictError(w, r, "rollout: approve gate", err)
+				return
+			}
+			badRequestError(w, r, "rollout: approve gate", err)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"status": "approved"})
+	}
+}
+
+// RolloutGateUnapproveHandler recalls a manual promotion approval for the current
+// version. It is refused (409) when the approval is no longer active for the
+// current version, or when at least one node of the ring has already been served
+// that version since the approval (the release cannot be recalled — use Freeze to
+// stop further nodes; the number of affected nodes is returned).
+//
+//	POST /api/v1/rollout/gates/{id}/unapprove (admin only), body {"reason":"..."}
+func RolloutGateUnapproveHandler(s *store.RolloutStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		database := s.DB()
+		if !auth.IsAdmin(r, database) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		id, ok := parseID(w, r, "id")
+		if !ok {
+			return
+		}
+		var req struct {
+			Reason string `json:"reason"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+			http.Error(w, "Invalid payload", http.StatusBadRequest)
+			return
+		}
+		if err := s.UndoApprovalGroupGate(id, currentUserEmail(r, database), req.Reason); err != nil {
+			if errors.Is(err, store.ErrGateNoActiveApproval) {
+				conflictError(w, r, "rollout: unapprove gate", err)
+				return
+			}
+			var servedErr *store.ApprovalServedError
+			if errors.As(err, &servedErr) {
+				conflictError(w, r, "rollout: unapprove gate",
+					fmt.Errorf("cannot recall the version: %d node(s) already served it since approval (use Freeze to stop further nodes)", servedErr.Count))
+				return
+			}
+			badRequestError(w, r, "rollout: unapprove gate", err)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"status": "unapproved"})
 	}
 }
 

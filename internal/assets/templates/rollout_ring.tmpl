@@ -23,16 +23,28 @@
                     <span class="recap-value" id="rd-state"></span>
                 </div>
                 <div class="recap-row">
-                    <span class="recap-label">Members</span>
+                    <span class="recap-label">Members applied / validated / total</span>
                     <span class="recap-value" id="rd-members"></span>
                 </div>
                 <div class="recap-row">
-                    <span class="recap-label">Validated</span>
+                    <span class="recap-label">Ring validation</span>
                     <span class="recap-value" id="rd-percent"></span>
+                </div>
+                <div class="recap-row" id="rd-pre-enrolled-row" style="display:none;">
+                    <span class="recap-label">Pre-enrolled</span>
+                    <span class="recap-value"><span id="rd-pre-enrolled"></span> <span class="text-muted">(not counted)</span></span>
+                </div>
+                <div class="recap-row">
+                    <span class="recap-label">Gate promotion</span>
+                    <span class="recap-value" id="rd-gate-percent"></span>
                 </div>
                 <div class="recap-row">
                     <span class="recap-label">Forced</span>
                     <span class="recap-value" id="rd-forced"></span>
+                </div>
+                <div class="recap-row">
+                    <span class="recap-label">Approval</span>
+                    <span class="recap-value" id="rd-approved"></span>
                 </div>
             </div>
 
@@ -69,6 +81,23 @@
                         </div>
                     </div>
                 </div>
+                <div class="form-row">
+                    <div class="form-group col-6">
+                        <label for="rp-empty-dep">If the upstream ring has no active node</label>
+                        <select id="rp-empty-dep" class="form-control form-control-sm">
+                            <option value="block">Block (recommended)</option>
+                            <option value="open">Let this ring through</option>
+                        </select>
+                        <small class="form-text text-muted">
+                          An empty or all-maintenance upstream ring normally means a rule typo, so
+                          blocking is the safe default. Choose <strong>let this ring through</strong>
+                          only if you deliberately keep an upstream ring empty (for example no
+                          <code>dev</code> nodes yet) — a version can then reach this ring with no
+                          upstream validation. See the
+                          <a href="/web/rings/rollout">rollout guide</a>.
+                        </small>
+                    </div>
+                </div>
                 <div class="mt-2 d-flex align-items-center">
                     <button id="rp-save" class="btn btn-primary btn-sm" type="button">Save policy</button>
                     <input id="rp-reason" type="text" class="form-control form-control-sm ml-2" placeholder="Justification" style="max-width:280px;">
@@ -86,6 +115,8 @@
 
             <h6 class="section-title">Actions</h6>
             <div id="rollout-actions">
+                <button id="rollout-approve-btn" class="btn btn-primary btn-sm" type="button" style="display:none;">Approve promotion</button>
+                <button id="rollout-unapprove-btn" class="btn btn-outline-primary btn-sm" type="button" style="display:none;">Undo approval</button>
                 <button id="rollout-force-btn" class="btn btn-warning btn-sm" type="button">Force open</button>
                 <button id="rollout-freeze-btn" class="btn btn-danger btn-sm" type="button">Freeze</button>
                 <button id="rollout-unfreeze-btn" class="btn btn-success btn-sm" type="button">Unfreeze</button>

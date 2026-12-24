@@ -16,8 +16,8 @@ func TestImportCompiledConfigurationsVersionsChanges(t *testing.T) {
 	database.SetMaxOpenConns(1)
 
 	for _, statement := range []string{
-		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`,
-		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`,
+		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL, config_apply_state TEXT NOT NULL DEFAULT 'unknown', config_apply_checked_at TIMESTAMP NULL)`,
 		`CREATE TABLE agent_configurations (agent_id TEXT NOT NULL, configuration_name TEXT NOT NULL)`,
 		`INSERT INTO agents (agent_id, state) VALUES ('node-1', 'compliant')`,
 		`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES ('node-1', 'example')`,
@@ -100,8 +100,8 @@ func TestImportCompiledConfigurationsKeepsPreEnrolledInPreEnrollment(t *testing.
 	database.SetMaxOpenConns(1)
 
 	for _, statement := range []string{
-		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`,
-		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`,
+		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL, config_apply_state TEXT NOT NULL DEFAULT 'unknown', config_apply_checked_at TIMESTAMP NULL)`,
 		`CREATE TABLE agent_configurations (agent_id TEXT NOT NULL, configuration_name TEXT NOT NULL)`,
 		`INSERT INTO agents (agent_id, state) VALUES ('TEMP-pre', 'waiting_for_registration')`,
 		`INSERT INTO agents (agent_id, state) VALUES ('node-1', 'compliant')`,
@@ -161,8 +161,8 @@ func TestImportCompiledConfigurationsKeepsLegacyPendingEnrollInPreEnrollment(t *
 	database.SetMaxOpenConns(1)
 
 	for _, statement := range []string{
-		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`,
-		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL)`,
+		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`,
+		`CREATE TABLE agents (agent_id TEXT PRIMARY KEY, state TEXT NOT NULL, config_apply_state TEXT NOT NULL DEFAULT 'unknown', config_apply_checked_at TIMESTAMP NULL)`,
 		`CREATE TABLE agent_configurations (agent_id TEXT NOT NULL, configuration_name TEXT NOT NULL)`,
 		`INSERT INTO agents (agent_id, state) VALUES ('TEMP-legacy', 'pending_enroll')`,
 	} {

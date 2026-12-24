@@ -94,8 +94,34 @@ func MyUserInfoHandler(db *sql.DB) http.HandlerFunc {
 			u.LastLogonDate = nil
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(u)
+		// Surface the console-session expiry so the shared client wrapper
+		// (jwt_session.js) can warn before it happens and offer renewal. These
+		// fields are only meaningful for a browser session authenticated by the
+		// cookie JWT; an API-token client has no console session, so they are
+		// omitted.
+		resp := myUserResponse{User: u}
+		if config.Current != nil {
+			if claims, reason := auth.ParseCookieJWT(r, config.Current); reason == "" {
+				exp, _, maxExp := auth.SessionTimesOfClaims(claims, config.Current)
+				e := exp.Unix()
+				m := maxExp.Unix()
+				resp.SessionExpiresAt = &e
+				resp.SessionMaxExpiresAt = &m
+				resp.SessionIdleMinutes = config.Current.WebUI.SessionIdleMinutesValue()
+			}
+		}
+		json.NewEncoder(w).Encode(resp)
 	}
+}
+
+// myUserResponse augments the user with the console-session expiry so the
+// browser can warn/renew. The fields are pointer + omitempty so an API-token
+// client (no cookie session) does not receive misleading zeros.
+type myUserResponse struct {
+	schema.User
+	SessionExpiresAt    *int64 `json:"session_expires_at,omitempty"`
+	SessionMaxExpiresAt *int64 `json:"session_max_expires_at,omitempty"`
+	SessionIdleMinutes  int    `json:"session_idle_minutes,omitempty"`
 }
 
 // Lists a user's API tokens
@@ -283,11 +309,21 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 			return
 		}
 		secret := []byte(secretValue)
-		expiresAt := time.Now().Add(60 * time.Minute).Unix()
+		// The console session uses an idle lifetime (session_idle_minutes,
+		// default 60) and keeps an absolute start (auth_time), so a role change
+		// takes effect at the next renewal at the latest. The absolute window
+		// (session_max_hours, default 12) bounds how long a session may live.
+		now := time.Now()
+		idleMin := appCfg.WebUI.SessionIdleMinutesValue()
+		maxHours := appCfg.WebUI.SessionMaxHoursValue()
+		authTime := now.Unix()
+		expiresAt := auth.SessionExpiry(now, now, appCfg).Unix()
 		claims := jwt.MapClaims{
-			"sub":  req.Username,
-			"exp":  expiresAt,
-			"role": role,
+			"sub":       req.Username,
+			"exp":       expiresAt,
+			"role":      role,
+			"auth_time": authTime,
+			"iat":       authTime,
 		}
 		token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims)
 		signed, err := token.SignedString(secret)
@@ -295,9 +331,15 @@ func LoginHandler(db *sql.DB) http.HandlerFunc {
 			http.Error(w, "Token error", http.StatusInternalServerError)
 			return
 		}
+		maxExpiresAt := time.Unix(authTime, 0).Add(time.Duration(maxHours) * time.Hour).Unix()
 		SetJWTCookie(w, signed, time.Unix(expiresAt, 0))
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(map[string]interface{}{"expires_at": expiresAt})
+		json.NewEncoder(w).Encode(map[string]interface{}{
+			"expires_at":             expiresAt,
+			"session_expires_at":     expiresAt,
+			"session_max_expires_at": maxExpiresAt,
+			"session_idle_minutes":   idleMin,
+		})
 	}
 }
 

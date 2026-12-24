@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -53,6 +54,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 						// Revoke a SAML-derived session when SAML was disabled at
 						// runtime or its IdP trust was rotated.
 						if SamlIssuedSessionRevoked(claims) {
+							RecordAuthRejection(AuthRejectSamlRevoked)
 							http.Error(w, "SAML session revoked", http.StatusUnauthorized)
 							return
 						}
@@ -61,6 +63,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 							// revoke access granted by an already-issued JWT rather
 							// than let it stay valid until expiry (GHSA-5x62).
 							if !store.IsUserActive(dbConn, sub) {
+								RecordAuthRejection(AuthRejectInactiveUser)
 								http.Error(w, "User not found or inactive", http.StatusUnauthorized)
 								return
 							}
@@ -76,12 +79,18 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					// request is not browser-driven and is exempt.
 					if fromCookie && isStateChangingMethod(r.Method) {
 						if !verifySameOriginRequest(w, r) {
+							RecordAuthRejection(AuthRejectCrossOrigin)
 							return
 						}
 					}
 					next.ServeHTTP(w, r)
 					return
 				}
+				reason := AuthRejectInvalidSig
+				if err != nil && errors.Is(err, jwt.ErrTokenExpired) {
+					reason = AuthRejectExpired
+				}
+				RecordAuthRejection(reason)
 				http.Error(w, "Invalid or expired token", http.StatusUnauthorized)
 				return
 			}
@@ -95,6 +104,7 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					var isActiveBool bool
 					err := dbConn.QueryRow("SELECT is_active FROM users WHERE id = ?", userId).Scan(&isActiveBool)
 					if err != nil || !isActiveBool {
+						RecordAuthRejection(AuthRejectInactiveUser)
 						http.Error(w, "User not found or inactive", http.StatusUnauthorized)
 						return
 					}
@@ -105,9 +115,11 @@ func JwtOrAPITokenAuthMiddleware(dbConn *sql.DB) func(http.Handler) http.Handler
 					next.ServeHTTP(w, r)
 					return
 				}
+				RecordAuthRejection(AuthRejectInvalidAPIToken)
 				http.Error(w, "Invalid or expired API token", http.StatusUnauthorized)
 				return
 			}
+			RecordAuthRejection(AuthRejectMissing)
 			http.Error(w, "Missing or invalid Authorization header", http.StatusUnauthorized)
 			return
 		})

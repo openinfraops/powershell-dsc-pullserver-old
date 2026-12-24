@@ -19,6 +19,11 @@
 #   saml-session     : authenticated by a SAML session, not a JWT/API token. The
 #                      matrix asserts only that an unauthenticated caller is
 #                      refused; the JWT/API-token probes are out of scope.
+#   cookie-session   : authenticated by the browser JWT cookie (no Authorization
+#                      header, by design — this endpoint refuses API clients).
+#                      The matrix asserts only that an unauthenticated caller is
+#                      refused; the JWT/API-token probes are out of scope (the
+#                      endpoint is exercised over a cookie in its own Go tests).
 #
 # The DSC protocol routes (/PSDSCPullServer.svc/...) are excluded: they
 # authenticate with the node certificate / registration key and are covered by
@@ -146,11 +151,14 @@ POST,/api/v1/groups/{id}/rules,admin
 POST,/api/v1/groups/{id}/sync,admin
 POST,/api/v1/login,public
 POST,/api/v1/logout,public
+POST,/api/v1/session/refresh,cookie-session
 POST,/api/v1/modules/upload,admin-in-handler
 POST,/api/v1/properties,admin-in-handler
 POST,/api/v1/rollout/gates/{id}/force,admin
 POST,/api/v1/rollout/gates/{id}/freeze,admin
 POST,/api/v1/rollout/gates/{id}/unfreeze,admin
+POST,/api/v1/rollout/gates/{id}/approve,admin
+POST,/api/v1/rollout/gates/{id}/unapprove,admin
 POST,/api/v1/rollout/groups/{id}/dependencies,admin
 POST,/api/v1/saml/upload_sp_keycert,admin
 POST,/api/v1/scheduler/agent-purge/run,admin

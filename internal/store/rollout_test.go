@@ -676,7 +676,7 @@ func TestRolloutPolicy_GateEnabledRoundtrip(t *testing.T) {
 func TestSetAgentServedApplied(t *testing.T) {
 	database := setupRolloutDB(t)
 	rolloutSeedAgent(t, database, "a1", "NODE-A", "cfg", "", "Success")
-	if err := SetAgentServedConfig(database, "a1", "cfg", "SERVER-CK"); err != nil {
+	if err := SetAgentServedConfig(database, "sqlite", "a1", "cfg", "SERVER-CK"); err != nil {
 		t.Fatalf("SetAgentServedConfig: %v", err)
 	}
 	if err := SetAgentAppliedConfig(database, "sqlite", "a1", "cfg", "APPLIED-CK"); err != nil {

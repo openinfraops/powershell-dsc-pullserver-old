@@ -3,6 +3,7 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -15,25 +16,28 @@ import (
 // agentDTRow is the row returned to DataTable for the Nodes page (without the
 // heavy/unnecessary fields for a list).
 type agentDTRow struct {
-	AgentID               string  `json:"agent_id"`
-	NodeName              string  `json:"node_name"`
-	LCMVersion            *string `json:"lcm_version,omitempty"`
-	RegistrationType      *string `json:"registration_type,omitempty"`
-	State                 *string `json:"state,omitempty"`
-	CertificateThumbprint *string `json:"certificate_thumbprint,omitempty"`
-	CertificateNotAfter   *string `json:"certificate_notafter,omitempty"`
-	LastCommunication     string  `json:"last_communication"`
-	HasErrorLastReport    bool    `json:"has_error_last_report"`
-	NeedsRecompile        bool    `json:"needs_recompile"`
-	RebootPending         bool    `json:"reboot_pending"`
-	RebootPendingSince    *string `json:"reboot_pending_since,omitempty"`
-	RebootRequestedBy     *string `json:"reboot_requested_by,omitempty"`
-	RebootLoop            bool    `json:"reboot_loop"`
-	RebootRequestCount    int     `json:"reboot_request_count"`
-	Persistent            bool    `json:"persistent"`
-	GroupName             string  `json:"group_name"`
-	DeletedAt             *string `json:"deleted_at,omitempty"`
-	DeletedBy             *string `json:"deleted_by,omitempty"`
+	AgentID               string                `json:"agent_id"`
+	NodeName              string                `json:"node_name"`
+	LCMVersion            *string               `json:"lcm_version,omitempty"`
+	RegistrationType      *string               `json:"registration_type,omitempty"`
+	State                 *string               `json:"state,omitempty"`
+	ConfigApplyState      *string               `json:"config_apply_state,omitempty"`
+	ConfigApplyCheckedAt  *string               `json:"config_apply_checked_at,omitempty"`
+	Deployment            *store.DeploymentInfo `json:"deployment,omitempty"`
+	CertificateThumbprint *string               `json:"certificate_thumbprint,omitempty"`
+	CertificateNotAfter   *string               `json:"certificate_notafter,omitempty"`
+	LastCommunication     string                `json:"last_communication"`
+	HasErrorLastReport    bool                  `json:"has_error_last_report"`
+	NeedsRecompile        bool                  `json:"needs_recompile"`
+	RebootPending         bool                  `json:"reboot_pending"`
+	RebootPendingSince    *string               `json:"reboot_pending_since,omitempty"`
+	RebootRequestedBy     *string               `json:"reboot_requested_by,omitempty"`
+	RebootLoop            bool                  `json:"reboot_loop"`
+	RebootRequestCount    int                   `json:"reboot_request_count"`
+	Persistent            bool                  `json:"persistent"`
+	GroupName             string                `json:"group_name"`
+	DeletedAt             *string               `json:"deleted_at,omitempty"`
+	DeletedBy             *string               `json:"deleted_by,omitempty"`
 }
 
 // agentDTResponse is the JSON response expected by DataTable in serverSide mode.
@@ -126,14 +130,28 @@ func (f *agentsDataTableFlow) parseParams() {
 		f.orderCol = "certificate_thumbprint"
 	case 4:
 		f.orderCol = "state"
-	case 6:
-		f.orderCol = "certificate_notafter"
+	case 5:
+		f.orderCol = "config_apply_state"
 	case 7:
+		f.orderCol = "certificate_notafter"
+	case 8:
 		f.orderCol = "agent_id"
 	}
 	f.orderDir = "asc"
 	if f.r.URL.Query().Get("order[0][dir]") == "desc" {
 		f.orderDir = "desc"
+	}
+}
+
+// addApplyStateFilter handles ?config_apply_state=applied|pending|failed|unknown,
+// and not_applied for any state other than applied.
+func (f *agentsDataTableFlow) addApplyStateFilter() {
+	switch cas := strings.TrimSpace(f.r.URL.Query().Get("config_apply_state")); cas {
+	case "applied", "pending", "failed", "unknown":
+		f.where += " AND config_apply_state = ?"
+		f.args = append(f.args, cas)
+	case "not_applied":
+		f.where += " AND config_apply_state <> 'applied'"
 	}
 }
 
@@ -182,6 +200,8 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 	case "false":
 		f.where += " AND persistent = 0"
 	}
+
+	f.addApplyStateFilter()
 
 	for _, rawTag := range f.r.URL.Query()["tag"] {
 		tagKey, tagValue, found := strings.Cut(rawTag, ":")
@@ -249,8 +269,8 @@ func (f *agentsDataTableFlow) buildFilter() bool {
 
 	if f.search != "" {
 		pattern := "%" + f.search + "%"
-		f.where += " AND (node_name LIKE ? OR agent_id LIKE ? OR COALESCE(certificate_thumbprint, '') LIKE ? OR COALESCE(state, '') LIKE ?)"
-		f.args = append(f.args, pattern, pattern, pattern, pattern)
+		f.where += " AND (node_name LIKE ? OR agent_id LIKE ? OR COALESCE(certificate_thumbprint, '') LIKE ? OR COALESCE(state, '') LIKE ? OR COALESCE(config_apply_state, '') LIKE ?)"
+		f.args = append(f.args, pattern, pattern, pattern, pattern, pattern)
 	}
 	return true
 }
@@ -284,7 +304,7 @@ func (f *agentsDataTableFlow) countRecords() bool {
 // queryRows runs the paged/sorted SELECT and scans every row, resolving each
 // node's effective group. It writes a response and returns false on a DB error.
 func (f *agentsDataTableFlow) queryRows() bool {
-	query := "SELECT agent_id, node_name, lcm_version, registration_type, state, certificate_thumbprint, certificate_notafter, last_communication, has_error_last_report, needs_recompile, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, persistent, deleted_at, deleted_by FROM agents" + f.where
+	query := "SELECT agent_id, node_name, lcm_version, registration_type, state, config_apply_state, config_apply_checked_at, certificate_thumbprint, certificate_notafter, last_communication, has_error_last_report, needs_recompile, reboot_pending, reboot_pending_since, reboot_requested_by, reboot_loop, reboot_request_count, persistent, deleted_at, deleted_by FROM agents" + f.where
 	query += " ORDER BY " + f.orderCol + " " + f.orderDir
 
 	if f.isMSSQL {
@@ -307,17 +327,19 @@ func (f *agentsDataTableFlow) queryRows() bool {
 	data := make([]agentDTRow, 0)
 	for rows.Next() {
 		var row agentDTRow
-		var lcmVersion, registrationType, state, certThumb, certNotAfter, deletedAt, deletedBy *string
+		var lcmVersion, registrationType, state, configApplyState, configApplyCheckedAt, certThumb, certNotAfter, deletedAt, deletedBy *string
 		var rebootPendingSince, rebootRequestedBy *string
 		var hasErr, needsRecompile, rebootPending, rebootLoop, persistent bool
 		var rebootRequestCount int
-		if err := rows.Scan(&row.AgentID, &row.NodeName, &lcmVersion, &registrationType, &state, &certThumb, &certNotAfter, &row.LastCommunication, &hasErr, &needsRecompile, &rebootPending, &rebootPendingSince, &rebootRequestedBy, &rebootLoop, &rebootRequestCount, &persistent, &deletedAt, &deletedBy); err != nil {
+		if err := rows.Scan(&row.AgentID, &row.NodeName, &lcmVersion, &registrationType, &state, &configApplyState, &configApplyCheckedAt, &certThumb, &certNotAfter, &row.LastCommunication, &hasErr, &needsRecompile, &rebootPending, &rebootPendingSince, &rebootRequestedBy, &rebootLoop, &rebootRequestCount, &persistent, &deletedAt, &deletedBy); err != nil {
 			http.Error(f.w, "DB scan error", http.StatusInternalServerError)
 			return false
 		}
 		row.LCMVersion = lcmVersion
 		row.RegistrationType = registrationType
 		row.State = state
+		row.ConfigApplyState = configApplyState
+		row.ConfigApplyCheckedAt = configApplyCheckedAt
 		row.CertificateThumbprint = certThumb
 		row.CertificateNotAfter = certNotAfter
 		row.HasErrorLastReport = hasErr
@@ -352,6 +374,16 @@ func (f *agentsDataTableFlow) queryRows() bool {
 	if err := rows.Err(); err != nil {
 		http.Error(f.w, "DB query error", http.StatusInternalServerError)
 		return false
+	}
+	rows.Close()
+	statuses, err := store.DeploymentStatuses(f.db, time.Now().UTC(), store.DefaultSilentAfter)
+	if err != nil {
+		slog.Error("nodes list: deployment status", "error", err)
+	}
+	for i := range data {
+		if d, ok := statuses[data[i].AgentID]; ok {
+			data[i].Deployment = &d
+		}
 	}
 	f.data = data
 	return true

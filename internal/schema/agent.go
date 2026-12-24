@@ -21,8 +21,19 @@ type Agent struct {
 	Configurations        []string            `json:"configurations,omitempty"`
 	Tags                  map[string][]string `json:"tags,omitempty"`
 	State                 *string             `json:"state,omitempty"`
-	NeedsRecompile        bool                `json:"needs_recompile"`
-	ForceCertRotation     bool                `json:"force_cert_rotation"`
+	// ConfigApplyState is the deployment status of the node relative to the
+	// current target configuration: applied | pending | failed | unknown. It is
+	// kept SEPARATE from State (the last report result); see migration 0003.
+	ConfigApplyState *string `json:"config_apply_state,omitempty"`
+	// ConfigApplyCheckedAt is the timestamp (UTC) of the last config_apply_state
+	// transition.
+	ConfigApplyCheckedAt *string `json:"config_apply_checked_at,omitempty"`
+	// Deployment is the deployment situation shown to operators (status, reason,
+	// target / served / applied versions, last report); see
+	// store.DeploymentStatuses.
+	Deployment        interface{} `json:"deployment,omitempty"`
+	NeedsRecompile    bool        `json:"needs_recompile"`
+	ForceCertRotation bool        `json:"force_cert_rotation"`
 	// RebootPending reports whether the node requested a reboot during its last
 	// report (derived from reports.reboot_requested).
 	RebootPending bool `json:"reboot_pending"`

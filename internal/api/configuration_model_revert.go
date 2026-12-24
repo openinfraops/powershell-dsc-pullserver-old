@@ -91,7 +91,7 @@ func ConfigurationModelRevertHandler(dbConn *sql.DB) http.HandlerFunc {
 		// 3. Mark the linked nodes for re-application. Pre-enrolled nodes
 		// (waiting_for_registration / pending_enroll legacy) stay in
 		// pre-enrollment: they are not yet enrolled, so nothing to re-apply.
-		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1, state = 'pending_apply' WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, base)
+		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1, state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, store.NowValue(config.Current.Database.Driver), base)
 
 		// 4. Audit (gap #7 of #95): record the active version that was replaced
 		// (before) and the version promoted to active (after).

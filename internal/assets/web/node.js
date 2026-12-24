@@ -551,6 +551,7 @@ function fillAgentInfo() {
     }
     $('#agent-rereg-block').html(renderReregBlock());
     $('#agent-maintenance-block').html(renderMaintenanceBlock());
+    $('#agent-deployment').html(window.Deployment.details(state.agent.deployment));
     if (Array.isArray(state.agent.configurations) && state.agent.configurations.length > 0) {
         let html = `<strong>Associated configuration${state.agent.configurations.length > 1 ? 's' : ''}:</strong> ` +
             state.agent.configurations.map(c => `<span class="badge badge-info mr-1">${escapeHtml(c)}</span>`).join(' ');

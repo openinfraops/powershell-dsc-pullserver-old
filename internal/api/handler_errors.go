@@ -21,3 +21,13 @@ func badRequestError(w http.ResponseWriter, r *http.Request, label string, err e
 	slog.Error(label, "method", r.Method, "path", r.URL.Path, "error", err)
 	http.Error(w, "Bad request", http.StatusBadRequest)
 }
+
+// conflictError logs the underlying error and writes a 409 with the error's
+// message. It is used for a state-precondition failure (e.g. approving a ring
+// that is no longer waiting for manual approval, or recalling a version that has
+// already reached a node), where the message is an operational explanation the
+// caller must see, not a database/driver detail.
+func conflictError(w http.ResponseWriter, r *http.Request, label string, err error) {
+	slog.Error(label, "method", r.Method, "path", r.URL.Path, "error", err)
+	http.Error(w, err.Error(), http.StatusConflict)
+}

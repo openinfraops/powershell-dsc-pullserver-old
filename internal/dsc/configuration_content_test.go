@@ -62,7 +62,7 @@ func TestConfigurationContentHandler_ExtractsAgentIdFromDSCWrapper(t *testing.T)
 	if _, err := database.Exec(`CREATE TABLE agent_configurations (agent_id TEXT, configuration_name TEXT)`); err != nil {
 		t.Fatalf("create agent_configurations: %v", err)
 	}
-	if _, err := database.Exec(`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`); err != nil {
+	if _, err := database.Exec(`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`); err != nil {
 		t.Fatalf("create configuration_model: %v", err)
 	}
 

@@ -107,6 +107,128 @@ changing them will need a new major version:
   `GET /api/v1/groups/overlaps` surfaces rings whose winner is upstream of
   another matched ring.
 
+### Manual promotion approval (item 6)
+
+- A ring set to `promotion_mode = "manual"` stays in `manual_wait` once its
+  dependencies and observation window are satisfied — ready but not released —
+  until an administrator **approves** it for that configuration version.
+- New admin endpoints: `POST /api/v1/rollout/gates/{id}/approve` and
+  `.../unapprove` (mandatory `reason`, **409** on a bad precondition).
+- The approval is recorded on the gate (`approved_version`, `approved_by`,
+  `approved_at`, `approved_reason`) and is **version-scoped**: a newer
+  configuration resets it, so an approval never carries over to a different
+  version.
+- `unapprove` is refused (**409**, naming the affected node count) as soon as any
+  node of the ring has been served the current version since the approval
+  (`agents.served_at`) — the release is no longer recallable (use **Freeze**).
+- Distinct from an emergency **force**: an approval only releases a ring that is
+  already ready and never touches the `forced_*` columns. A frozen ring wins over
+  an approval.
+- Front end: the rings overview shows a "Waiting for approval" badge and counts
+  rings that need an action; the ring detail shows "Approve promotion" only in
+  `manual_wait` and "Undo approval" only while the ring is open through an
+  approval (not a force).
+- Audited (`rollout.gate.approve` / `rollout.gate.unapprove`) and historized
+  (`manual_open` / `approval_revoked` gate events).
+
+### Progressive rollout — rc3 (pre-enrolled nodes)
+
+- **Non-enrolled nodes no longer block a ring.** A pre-enrolled node (state
+  `waiting_for_registration`, the `TEMP-*` identity, or the legacy
+  `pending_enroll`) has never registered and never reports, so it no longer
+  counts in a ring's numerator or denominator. Previously such a node stayed in
+  `Missing` for ever, lowered the promotion ratio and could keep a downstream
+  ring closed (e.g. `blocked by "recette": 50% validated < 100%; awaiting:
+  <pre-enrolled node>`). The ring list and detail now show them as
+  **"N pre-enrolled (not counted)"** (`progress.not_enrolled`; the names are
+  admin-only via `not_enrolled_names`), and they never appear in `missing_nodes`
+  or in a blocking reason's `awaiting` list. A ring that holds only pre-enrolled
+  nodes reads as **empty** and follows `empty_dependency` (default `block`),
+  with the reason `no enrolled node (N pre-enrolled)` so it is not mistaken for
+  a rule typo. A node in `pending_reregistration` still counts (it was enrolled
+  before; blocking is the safe side). Pre-enrolled nodes are not pinned by a
+  version-scoped deployment window, so one that enrols during an open roll joins
+  the next version. Serving rules are unchanged: a pre-enrolled node still
+  receives nothing until it registers.
+
+### Progressive rollout — rc3 (ring detail counters)
+
+- **Ring detail no longer shows 0/0/0 or "N/A".** The ring detail page read the
+  materialized `group_gate` row, whose `applied_members`/`validated_members`/
+  `total_members` were never written (they stayed `0`), so a ring that the list
+  showed open at `3/6` rendered as `Members: 0 applied / 0 validated / 0 total`
+  and `Validated: N/A`. `ensureGroupGateRefreshed` now persists the three
+  counters from the same live progress the list uses (one extra aggregated query
+  per refresh), so the materialized row, any export and the audit history read
+  the same numbers as the list. The detail recap labels are renamed so the two
+  percentages cannot be confused: **"Members applied / validated / total"** and
+  **"Ring validation"** (`validated/total`, `N/A` when empty) versus **"Gate
+  promotion"** (the percent the gate itself uses, forced to 100 when open).
+
+### Quarantine switch in the console (item 2)
+
+- The DSC settings page now exposes the `quarantine_enabled` switch, previously
+  reachable only through the API or SQL. It sits in the "Deployment group
+  management" tab with an explanation (a node with no ring tag is not served;
+  new installs default to on, upgrades to off) and a link to the rollout guide.
+- Enabling on a fleet that has tagless nodes still requires the explicit
+  confirmation: the server answers **409** with `would_quarantine`, the console
+  shows a dialog naming the count and resends with `quarantine_confirm_count`.
+  When nothing would be quarantined the switch flips without a prompt.
+- Disabling warns that tagless nodes are served again once their membership is
+  recomputed (the monitor / next membership refresh). Both transitions are
+  audited (`quarantine.enable` / `quarantine.disable`).
+
+### Empty upstream ring (item 3)
+
+- The ring policy panel adds **"If the upstream ring has no active node"**:
+  `Block (recommended)` — the safe default so a rule typo or an accidentally empty
+  upstream ring keeps the ring closed — or `Let this ring through`. Switching to
+  "let through" asks for a confirmation, because a version can then reach the ring
+  with no upstream validation.
+- The gate reason for an empty-upstream block already names `empty_dependency`;
+  the console now links it to the policy control in one click.
+
+### Console session: expiry and renewal (item 7)
+
+- **New renewal endpoint** `POST /api/v1/session/refresh` (cookie-authenticated,
+  CSRF-protected). It re-reads the user from the database (active flag, current
+  role), issues a new JWT and cookie, and keeps the **absolute session start**
+  (`auth_time` claim set at login). It refuses `401` when the absolute maximum is
+  exceeded or the user is inactive, refuses tokens issued from an
+  `Authorization` header (API clients keep their own token), and keeps SAML-issued
+  sessions through runtime revocation. `session.refresh` is audited only on
+  denial.
+- **Two config settings** (under `web_ui`): `session_idle_minutes` (default `60`)
+  and `session_max_hours` (default `12`). The token/cookie idle lifetime is the
+  former; the absolute maximum from session start is the latter.
+- **No sliding renewal** and no renewal on background traffic: the browser renews
+  only on **user activity** (click, key press, submit), throttled to once per
+  5 minutes and only once less than half the idle lifetime remains. A forgotten
+  tab is not kept alive for ever.
+- **Expiry is surfaced**: `/api/v1/my` and the login response now return
+  `session_expires_at`, `session_max_expires_at` and `session_idle_minutes` (the
+  cookie stays `HttpOnly`, so these are the only way the client sees expiry).
+- **One shared client wrapper** `jwt_session.js` (loaded on every page): a global
+  `apiFetch()` and the existing jQuery `ajaxError` hook detect `401` and show a
+  "Your session has expired" modal with a "Sign in again" button that goes to
+  `/web/login?next=<current relative path>`, instead of silent errors or abrupt
+  redirects. `next` is validated same-origin and under `/web` (no scheme, no
+  `//`, no backslash, no `..`) both server-side and client-side. `rollout.js`,
+  `deployment_rings.js`, `notifications.js` and `user_session.js` were converted
+  to the wrapper.
+- **Warning banner** "Your session expires in N min" with a "Stay signed in"
+  button appears 5 minutes before expiry, but only for a tab that has had user
+  activity.
+- **Cleanup**: the dead `saml_jwt.js` script and `saml_jwt.tmpl` template (URL/
+  `localStorage` token handling no longer produced by any handler) were removed.
+- **Observability**: authentication refusals are logged via `slog` with a reason
+  (`expired`, `invalid_signature`, `inactive_user`, `saml_revoked`, `missing`,
+  `invalid_api_token`, `max_exceeded`, `api_client_refused`, `cross_origin`) and counted in a new
+  `auth_rejections_total{reason}` metric; the web middleware's French
+  `fmt.Printf` was replaced and the log is rate-limited per reason so an expired
+  tab polling does not flood it. See `doc/webui/authentication.md`.
+
 ### Database and storage (OPT1/OPT2/OPT3)
 
 - **SQLite is opened in WAL mode** (`journal_mode=WAL`, `busy_timeout=5000`,
@@ -213,6 +335,47 @@ test database that ran those builds.
 
 **Drift events.** Open drift events are now resolved when a resource is observed
 compliant, whatever configuration checksum they were recorded under.
+
+**Deployment status is separate from the last report result (2.0.0-rc3).** The
+new migration `0003_v2_0_0_config_apply_state` adds two columns to `agents`:
+`config_apply_state` (`applied` / `pending` / `failed` / `unknown`) and
+`config_apply_checked_at`. They record whether the node runs the **current
+target** configuration, independently of `state`, which keeps holding only the
+last report result. The node list, the node page, the dashboard and the CSV export
+now show one deployment status per node (up to date, update pending, failed, drift,
+quarantined, maintenance, not enrolled, no configuration), with the reason when an
+update is pending. See "Deployment status vs. last report result" in
+`doc/dscpull/rollout.md`.
+
+**Expected change right after the upgrade.** If the progressive rollout was disabled,
+no applied version was stored before this release. The nodes therefore show
+**"Update pending" until their next report**, then move to their real status without
+any action. A node that was held back by a closed gate or by quarantine also moves
+from "compliant" to "Update pending", and stays there until it applies the current
+version: its earlier `Success` was about the previous one.
+
+**Users of rc1 and rc2: check quarantine and the global pause.** In these two
+versions, any save of the DSC settings page turned quarantine off and lifted the
+global rollout pause, without a message. After the upgrade, open the DSC settings
+page and the rings overview and check both. From rc3, a setting that is absent from
+the request keeps its value.
+
+**Console session limits are checked at start-up.** `web_ui.session_idle_minutes` must
+be between 5 and 1440 and `web_ui.session_max_hours` between 1 and 168, and the idle
+lifetime cannot exceed the maximum. Otherwise the server refuses to start and names
+the setting. An absent setting, or `0`, uses the default (60 minutes, 12 hours).
+
+**MOF checksums are stored at publication (2.0.0-rc3).** The same migration
+`0003_v2_0_0_config_apply_state` adds `configuration_model.mof_sha256`. Each MOF's
+SHA-256 is computed once when it is published (upload, edit, revert, repository
+synchronisation) and stored, so the rollout gate evaluation and the `GetDscAction`
+comparison read the stored hash instead of re-reading and re-hashing the blob on
+every evaluation and every node poll. This removes a per-node blob read/hash from
+the hot path (the `/api/v1/rollout` response the maintainer measured around 300 ms
+on 26 nodes / 5 groups). Existing rows are backfilled in Go at startup
+(idempotent); a row whose checksum is missing is lazily repaired on first read.
+`ConfigurationContent` still hashes the bytes it serves so the header always
+matches the body. Downgrade to rc2 is unaffected: it ignores the extra column.
 
 **Minimum supported source version.** You can upgrade to 2.0.0 from **v1.16.0**
 or later. To upgrade from an older version, first upgrade to the most recent

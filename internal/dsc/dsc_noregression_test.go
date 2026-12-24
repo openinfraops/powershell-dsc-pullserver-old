@@ -59,6 +59,8 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 			deleted_at TIMESTAMP NULL,
 			deleted_by TEXT NULL,
 			state TEXT,
+			config_apply_state TEXT NOT NULL DEFAULT 'unknown',
+			config_apply_checked_at TIMESTAMP NULL,
 			reboot_pending INTEGER DEFAULT 0,
 			reboot_pending_since TIMESTAMP NULL,
 			reboot_requested_by TEXT NULL,
@@ -85,6 +87,7 @@ func setupDSCRegisterDB(t *testing.T) *sql.DB {
 			upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 			uploaded_by TEXT NOT NULL,
 			mof_file BLOB NOT NULL,
+			mof_sha256 TEXT NULL,
 			last_usage TIMESTAMP
 		)`,
 		`CREATE TABLE agent_tags (agent_id TEXT)`,

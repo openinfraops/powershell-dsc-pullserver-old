@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -27,7 +28,7 @@ func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 			if err == nil {
 				tokenStr = cookie.Value
 			} else {
-				fmt.Printf("[WebJWTAuthMiddleware] Pas de cookie 'jwt_token'\n")
+				auth.RecordAuthRejection(auth.AuthRejectMissing)
 			}
 		}
 		if tokenStr == "" {
@@ -54,6 +55,11 @@ func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 			return secret, nil
 		})
 		if err != nil || !jwtToken.Valid {
+			reason := auth.AuthRejectInvalidSig
+			if err != nil && errors.Is(err, jwt.ErrTokenExpired) {
+				reason = auth.AuthRejectExpired
+			}
+			auth.RecordAuthRejection(reason)
 			http.Redirect(w, r, "/web/login", http.StatusFound)
 			return
 		}
@@ -63,11 +69,13 @@ func WebJWTAuthMiddleware(dbConn *sql.DB, next http.Handler) http.Handler {
 			// Revoke a SAML-derived session when SAML was disabled at runtime or
 			// its IdP trust was rotated (runtime revocation).
 			if auth.SamlIssuedSessionRevoked(claims) {
+				auth.RecordAuthRejection(auth.AuthRejectSamlRevoked)
 				http.Redirect(w, r, "/web/login", http.StatusFound)
 				return
 			}
 			if sub, ok := claims["sub"].(string); ok {
 				if dbConn != nil && !store.IsUserActive(dbConn, sub) {
+					auth.RecordAuthRejection(auth.AuthRejectInactiveUser)
 					http.Redirect(w, r, "/web/login", http.StatusFound)
 					return
 				}

@@ -118,6 +118,73 @@ func TestPullGateDecision_QueryCountBounded(t *testing.T) {
 	}
 }
 
+// TestOverviewMOFReadsDoNotGrowWithNodes is the item-8 perf assertion: the ring
+// overview (computeGroupProgress) must issue a CONSTANT number of configuration
+// reads regardless of the node count, because the checksum is read from the
+// stored mof_sha256 column once per distinct configuration (not once per node).
+// Seeding 10 then 100 nodes and comparing the measured query count proves it.
+func TestOverviewMOFReadsDoNotGrowWithNodes(t *testing.T) {
+	ctr := &queryCounter{}
+	database := openCountingRolloutDB(t, ctr)
+	if err := applyRolloutTestSchema(database); err != nil {
+		t.Fatalf("schema: %v", err)
+	}
+	if _, err := database.Exec(`UPDATE dsc_settings SET group_deployment_enabled = 1 WHERE id = 1`); err != nil {
+		t.Fatalf("master on: %v", err)
+	}
+	ck := seedConfig(t, database, "cfg", "mof-content")
+	seedGroup(t, database, 1, "A")
+
+	seedRing := func(n int, prefix string) {
+		tx, err := database.Begin()
+		if err != nil {
+			t.Fatalf("begin seed tx: %v", err)
+		}
+		for i := 0; i < n; i++ {
+			id := fmt.Sprintf("%s-%05d", prefix, i)
+			if _, err := tx.Exec(`INSERT INTO agents (agent_id, node_name, state, needs_recompile, effective_group_id) VALUES (?, ?, 'Success', 0, 1)`, id, "NODE-"+id); err != nil {
+				tx.Rollback()
+				t.Fatalf("seed agent: %v", err)
+			}
+			if _, err := tx.Exec(`INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, 'cfg')`, id); err != nil {
+				tx.Rollback()
+				t.Fatalf("seed config link: %v", err)
+			}
+			if _, err := tx.Exec(`UPDATE agents SET applied_config_checksum = ? WHERE agent_id = ?`, ck, id); err != nil {
+				tx.Rollback()
+				t.Fatalf("seed applied: %v", err)
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			t.Fatalf("commit seed tx: %v", err)
+		}
+	}
+
+	seedRing(10, "a")
+	ctr.reset()
+	if _, err := computeGroupProgress(database, 1); err != nil {
+		t.Fatalf("progress 10: %v", err)
+	}
+	count10 := ctr.total()
+
+	seedRing(90, "b")
+	ctr.reset()
+	if _, err := computeGroupProgress(database, 1); err != nil {
+		t.Fatalf("progress 100: %v", err)
+	}
+	count100 := ctr.total()
+
+	t.Logf("overview configuration reads: 10 nodes=%d, 100 nodes=%d", count10, count100)
+	if count100 > count10 {
+		t.Fatalf("configuration checksum reads grew with node count: %d -> %d", count10, count100)
+	}
+	// One membership query + one checksum lookup per distinct configuration (and
+	// the window/gate lookup); it must be a tiny constant, far below N.
+	if count10 > 8 {
+		t.Fatalf("overview issued %d configuration reads for 10 nodes; expected a small constant", count10)
+	}
+}
+
 // queryCounter counts SQL statements executed through a counting-connector DB.
 type queryCounter struct {
 	mu    sync.Mutex

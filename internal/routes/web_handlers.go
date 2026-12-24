@@ -12,6 +12,13 @@ import (
 
 // WebLoginHandler serves the login page
 func WebLoginHandler(w http.ResponseWriter, r *http.Request) {
+	// Validate the `next` redirect target server-side (item 7): a session-expired
+	// modal navigates to /web/login?next=<current path>, so a forged value must
+	// not become an open redirect. A bad target is dropped (default console root).
+	if nxt := r.URL.Query().Get("next"); nxt != "" && !web.SafeNext(nxt) {
+		http.Redirect(w, r, "/web/login", http.StatusFound)
+		return
+	}
 	f, err := web.TemplatesFS().Open("login.tmpl")
 	if err != nil {
 		slog.Error("web login: open template", "error", err)

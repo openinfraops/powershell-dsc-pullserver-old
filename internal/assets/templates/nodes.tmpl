@@ -13,6 +13,13 @@
     <div class="container-fluid">
         <div class="d-flex justify-content-between align-items-center mb-2">
             <div class="d-flex align-items-center flex-wrap">
+                <select id="deploy-filter" class="form-control form-control-sm mr-2" style="width:auto;" aria-label="Filter by deployment">
+                    <option value="">All deployments</option>
+                    <option value="pending">Update pending</option>
+                    <option value="failed">Failed</option>
+                    <option value="applied">Applied</option>
+                    <option value="unknown">No configuration</option>
+                </select>
                 <button id="stale-filter-btn" class="btn btn-outline-info btn-sm mr-2" title="Show only nodes with no recent communication">
                     <i class="fas fa-satellite-dish"></i> Silent nodes <span id="stale-filter-indicator" class="badge badge-info ml-1" style="display:none;">ON</span>
                 </button>
@@ -69,7 +76,8 @@
                             <th>Name</th>
                             <th>Last Communication</th>
                             <th>Thumbprint</th>
-                            <th>Status</th>
+                            <th>Last report</th>
+                            <th>Deployment</th>
                             <th>Group</th>
                             <th>Certificates</th>
                             <th>Detail</th>

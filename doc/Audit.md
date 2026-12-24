@@ -96,6 +96,8 @@ the syslog output is enabled (`MSGID = AUDIT`, structured data `audit@48577`).
 | Rollout gate frozen manually (admin, v1.17)         | `rollout.gate.manual_freeze`           | `group`              |
 | Rollout gate auto-frozen (system, v1.17)            | `rollout.gate.auto_frozen`             | `group`              |
 | Rollout ring blocked (system, v1.17)                | `rollout.gate.blocked`                 | `group`              |
+| Rollout gate promotion approved (admin, 2.0.0-rc3)  | `rollout.gate.approve`                 | `group`              |
+| Rollout gate promotion unapproved (admin, 2.0.0-rc3)| `rollout.gate.unapprove`               | `group`              |
 
 ---
 

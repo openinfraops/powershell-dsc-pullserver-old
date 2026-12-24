@@ -58,12 +58,16 @@ func AgentConfigsAPIHandlerPostDelete(dbConn *sql.DB) http.HandlerFunc {
 				// link set with the new revision. The bump runs after the write (safe
 				// order). See BumpConfigRevisionWith.
 				err := store.BumpConfigRevisionWith(database, true, func(tx *sql.Tx) error {
+					var err error
 					if driver == "sqlite" {
-						_, err := tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, req.ConfigurationName)
+						_, err = tx.Exec(`INSERT OR REPLACE INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, req.ConfigurationName)
+					} else {
+						_, err = tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, req.ConfigurationName, agentId, req.ConfigurationName)
+					}
+					if err != nil {
 						return err
 					}
-					_, err := tx.Exec(`IF NOT EXISTS (SELECT 1 FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?) INSERT INTO agent_configurations (agent_id, configuration_name) VALUES (?, ?)`, agentId, req.ConfigurationName, agentId, req.ConfigurationName)
-					return err
+					return store.RefreshConfigApplyStateTx(tx, driver, agentId)
 				})
 				if err != nil {
 					http.Error(w, "Error inserting config", http.StatusInternalServerError)
@@ -83,8 +87,10 @@ func AgentConfigsAPIHandlerPostDelete(dbConn *sql.DB) http.HandlerFunc {
 				// See the POST branch: write the unassign and bump the config revision in
 				// one transaction (R10).
 				err := store.BumpConfigRevisionWith(database, true, func(tx *sql.Tx) error {
-					_, err := tx.Exec(`DELETE FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?`, agentId, req.ConfigurationName)
-					return err
+					if _, err := tx.Exec(`DELETE FROM agent_configurations WHERE agent_id = ? AND configuration_name = ?`, agentId, req.ConfigurationName); err != nil {
+						return err
+					}
+					return store.RefreshConfigApplyStateTx(tx, driver, agentId)
 				})
 				if err != nil {
 					http.Error(w, "Error deleting config", http.StatusInternalServerError)

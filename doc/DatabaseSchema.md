@@ -82,6 +82,8 @@ DSC nodes (agents). Also stores the node certificate used for client-cert authen
 | deleted_at                | TIMESTAMP | Soft-delete timestamp (nullable)      |
 | deleted_by                | TEXT    | Who soft-deleted the agent (nullable)    |
 | state                     | TEXT    | `success`/`failure`/`pending_apply`/...  |
+| config_apply_state        | TEXT    | **v2.0.0-rc3.** Deployment status of the node relative to the **current target** configuration: `applied` | `pending` | `failed` | `unknown`. Kept **separate** from `state` (the last report result). `pending` covers a target that exists but has not been reported applied — not served, served but not applied, still on the previous version, or held by a closed gate / quarantine. |
+| config_apply_checked_at   | TIMESTAMP | **v2.0.0-rc3.** Timestamp (UTC) of the last `config_apply_state` transition (shown as "pending since"). Nullable. |
 | effective_group_id        | INTEGER | Cached deployment ring id (nullable). Resolved from the membership rules (or a forced assignment); lets the pull path read the ring as a single column instead of re-evaluating rules. `NULL` = no real ring (orphan or quarantine). |
 | quarantined               | INTEGER | **R3.** `1` = the node has **no tag** and must not be served a configuration (built-in Quarantine ring, id `-1`). Set at registration for a tagless node and by the monitor; cleared once an admin adds a tag that matches a rule or forces the node into a ring. `0` = not quarantined. |
 | maintenance               | INTEGER | **v2.0.0.** `1` = node is in a maintenance window: it keeps what it has, is never given an update, and is excluded from the gate's validated/missing counts. |
@@ -89,6 +91,7 @@ DSC nodes (agents). Also stores the node certificate used for client-cert authen
 | maintenance_since         | TIMESTAMP | When maintenance started (nullable). |
 | served_config_name        | TEXT    | Name of the configuration currently served to the node (nullable). |
 | served_config_checksum    | TEXT    | Checksum of the served configuration (nullable). |
+| served_at                 | TIMESTAMP | **v2.0.0-rc3.** When the node was last served its configuration. Used by the manual-promotion undo (item 6) to tell whether a node was served the current version **after** an approval (nullable). |
 | applied_config_name       | TEXT    | Name of the configuration the node last reported as applied (nullable). |
 | applied_config_checksum   | TEXT    | Checksum of the applied configuration (nullable). |
 | applied_at                | TIMESTAMP | When the node last applied a configuration (nullable). |
@@ -138,6 +141,7 @@ Versioned MOF configuration files.
 | upload_date    | TIMESTAMP | Upload timestamp (default now)              |
 | uploaded_by    | TEXT      | User who uploaded (not null)                |
 | mof_file       | BLOB      | MOF content                                 |
+| mof_sha256     | TEXT      | **v2.0.0-rc3.** Uppercase SHA-256 of `mof_file`, computed once at publication (migration `0003`) so the rollout gate and `GetDscAction` compare against the stored hash instead of re-reading/re-hashing the blob. Nullable, no default, no index; backfilled in Go at startup (idempotent), a NULL/empty value is lazily repaired on first read. |
 | last_usage     | TIMESTAMP | Last time the MOF was applied (nullable)    |
 
 Indexes (MSSQL): `idx_configuration_model_name` on `name`, `idx_configuration_model_original_name` on `original_name`.
@@ -480,6 +484,10 @@ The materialized gate state per ring, computed by the rollout monitor and read b
 | forced_reason        | TEXT      | Forced-open justification (nullable). |
 | forced_at            | TIMESTAMP | When forced (nullable). |
 | frozen_manually      | BOOLEAN   | Whether the freeze was manual (default 0). |
+| approved_version     | TEXT      | Version a manual-promotion approval applies to (item 6; nullable). |
+| approved_by          | TEXT      | Who approved the promotion (item 6; nullable). |
+| approved_at          | TIMESTAMP | When approved (item 6; nullable). |
+| approved_reason      | TEXT      | Approval justification (item 6; nullable). |
 | updated_at           | TIMESTAMP | Last update timestamp (default now). |
 
 ### `group_gate_events`

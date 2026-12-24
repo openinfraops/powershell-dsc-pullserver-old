@@ -22,6 +22,8 @@ func setupAgentConfigsTestDB(t *testing.T) *sql.DB {
 	t.Helper()
 	database := testutil.SetupAgentsDB(t)
 	stmts := []string{
+		`ALTER TABLE agents ADD COLUMN applied_config_checksum TEXT`,
+		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY, name TEXT, mof_file BLOB, mof_sha256 TEXT)`,
 		`CREATE TABLE agent_configurations (
 			agent_id TEXT,
 			configuration_name TEXT,

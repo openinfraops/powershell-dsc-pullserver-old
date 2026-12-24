@@ -14,7 +14,7 @@ func TestPruneOldConfigurationVersionsKeepsActiveAndRecentHistory(t *testing.T) 
 	database.SetMaxOpenConns(1)
 
 	for _, statement := range []string{
-		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`,
+		`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`,
 	} {
 		if _, err := database.Exec(statement); err != nil {
 			t.Fatal(err)
@@ -110,6 +110,7 @@ func TestPruneOldConfigurationVersionsUnlinksPreviousIDChain(t *testing.T) {
 		upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 		uploaded_by TEXT NOT NULL,
 		mof_file BLOB NOT NULL,
+		mof_sha256 TEXT NULL,
 		last_usage TIMESTAMP NULL,
 		FOREIGN KEY (previous_id) REFERENCES configuration_model(id)
 	)`); err != nil {
@@ -198,7 +199,7 @@ func TestPruneOldConfigurationVersionsMaxKeepOneKeepsOnlyActive(t *testing.T) {
 	defer database.Close()
 	database.SetMaxOpenConns(1)
 
-	if _, err := database.Exec(`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, last_usage TIMESTAMP NULL)`); err != nil {
+	if _, err := database.Exec(`CREATE TABLE configuration_model (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, original_name TEXT, previous_id INTEGER, upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP, uploaded_by TEXT NOT NULL, mof_file BLOB NOT NULL, mof_sha256 TEXT NULL, last_usage TIMESTAMP NULL)`); err != nil {
 		t.Fatal(err)
 	}
 

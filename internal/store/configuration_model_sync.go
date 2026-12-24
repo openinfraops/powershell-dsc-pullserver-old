@@ -55,7 +55,7 @@ func ImportCompiledConfigurationsAndAssign(database *sql.DB, compiled []service.
 				}
 				previousID = existingID
 			}
-			if _, err := tx.Exec(`INSERT INTO configuration_model (name, original_name, previous_id, uploaded_by, mof_file) VALUES (?, ?, ?, ?, ?)`, name, name, previousID, "configuration_repo", config.Data); err != nil {
+			if _, err := tx.Exec(`INSERT INTO configuration_model (name, original_name, previous_id, uploaded_by, mof_file, mof_sha256) VALUES (?, ?, ?, ?, ?, ?)`, name, name, previousID, "configuration_repo", config.Data, MofSHA256(config.Data)); err != nil {
 				return 0, err
 			}
 			// A pre-enrolled node does not move to pending_apply when receiving
@@ -63,7 +63,7 @@ func ImportCompiledConfigurationsAndAssign(database *sql.DB, compiled []service.
 			// registration (register.go). This covers the current
 			// waiting_for_registration state and the legacy pending_enroll state
 			// (written by older versions).
-			if _, err := tx.Exec(`UPDATE agents SET state = 'pending_apply' WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, name); err != nil {
+			if _, err := tx.Exec(`UPDATE agents SET state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id IN (SELECT agent_id FROM agent_configurations WHERE configuration_name = ?) AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, NowValue(currentDBDriver()), name); err != nil {
 				return 0, err
 			}
 			changed++
@@ -75,7 +75,7 @@ func ImportCompiledConfigurationsAndAssign(database *sql.DB, compiled []service.
 			// Same: do not move a pre-enrolled node out of its state
 			// (waiting_for_registration / legacy pending_enroll) when the
 			// configuration is assigned to it.
-			if _, err := tx.Exec(`UPDATE agents SET state = 'pending_apply' WHERE agent_id = ? AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, agentID); err != nil {
+			if _, err := tx.Exec(`UPDATE agents SET state = 'pending_apply', config_apply_state = 'pending', config_apply_checked_at = ? WHERE agent_id = ? AND LOWER(COALESCE(state, '')) NOT IN ('waiting_for_registration','pending_enroll')`, NowValue(currentDBDriver()), agentID); err != nil {
 				return 0, err
 			}
 		}

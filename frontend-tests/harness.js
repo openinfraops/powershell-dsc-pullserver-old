@@ -7,6 +7,12 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { JSDOM, VirtualConsole } = require('jsdom');
+const { after } = require('node:test');
+
+// Close every window at the end of the file: a page timer (setInterval) would
+// otherwise keep the test process alive for ever.
+const openWindows = [];
+after(() => { openWindows.forEach((w) => w.close()); });
 
 const WEB_DIR = path.join(__dirname, '..', 'internal', 'assets', 'web');
 
@@ -41,6 +47,7 @@ function createWindow({ url, body } = {}) {
         virtualConsole: quietConsole(),
     });
     dom.window.__ENABLE_TEST_HOOKS__ = true;
+    openWindows.push(dom.window);
     return dom;
 }
 

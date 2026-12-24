@@ -239,22 +239,26 @@ func (f *sendReportFlow) applyNodeState() {
 	if f.mofApplied == 1 {
 		hasError := 1
 		state := "Failure"
+		reportedOK := false
 		if strings.ToLower(strings.TrimSpace(f.report.Status)) == "success" {
 			hasError = 0
 			state = "Success"
+			reportedOK = true
 		}
 		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, f.agentId)
 		if err != nil {
 			slog.Error(fmt.Sprintf("[SENDREPORT] Error updating has_error_last_report/state: %v", err))
 			f.txFailed = true
 		}
-		// Progressive rollout: promote the node to the "applied" version it
-		// reports (the MOF it actually consumed). Applies regardless of the
-		// outcome; the gate separately requires Success (validated) before a
-		// downstream ring opens.
-		if !f.txFailed && store.RolloutEnabled(f.db) {
+		// Record the applied configuration and derive config_apply_state from the
+		// reported checksum versus the current target, ALWAYS (whether or not the
+		// rollout master switch is on): a node held back by a closed gate keeps
+		// reporting with its OLD MOF, and a Success for that old MOF must not be
+		// mistaken for the node having applied the new target (the rc3 fix). Only
+		// the rollout/gate side effects remain conditional on the switch.
+		if !f.txFailed {
 			if checksum := store.ReportChecksum(f.report.StatusData); checksum != "" {
-				if err := store.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, store.AgentConfigName(f.db, f.agentId), checksum); err != nil {
+				if err := store.SetAgentAppliedConfigTx(f.tx, config.Current.Database.Driver, f.agentId, store.AgentConfigName(f.db, f.agentId), checksum, reportedOK); err != nil {
 					slog.Error(fmt.Sprintf("[SENDREPORT] Error recording applied config for rollout: %v", err))
 					f.txFailed = true
 				}

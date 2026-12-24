@@ -37,7 +37,7 @@
         if (!name) { msg('Name is required.'); return; }
         var btn = document.getElementById('ring-group-save');
         if (btn) { btn.disabled = true; }
-        fetch('/api/v1/groups', {
+        window.apiFetch('/api/v1/groups', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ name: name, position: position, description: description })

@@ -23,21 +23,25 @@ func CreateConfigurationModel(db *sql.DB, cm *schema.ConfigurationModel) error {
 	if _, err := bumpConfigRevisionTx(tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file, original_name) VALUES (?, ?, ?, ?)`, cm.Name, cm.UploadedBy, cm.MofFile, cm.OriginalName); err != nil {
+	if _, err := tx.Exec(`INSERT INTO configuration_model (name, uploaded_by, mof_file, mof_sha256, original_name) VALUES (?, ?, ?, ?, ?)`, cm.Name, cm.UploadedBy, cm.MofFile, MofSHA256(cm.MofFile), cm.OriginalName); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
 
 func GetConfigurationModel(db *sql.DB, id int64) (*schema.ConfigurationModel, error) {
-	row := db.QueryRow(`SELECT id, name, original_name, previous_id, uploaded_by, mof_file, upload_date, last_usage FROM configuration_model WHERE id = ?`, id)
+	row := db.QueryRow(`SELECT id, name, original_name, previous_id, uploaded_by, mof_file, mof_sha256, upload_date, last_usage FROM configuration_model WHERE id = ?`, id)
 	var cm schema.ConfigurationModel
 	var uploadDate string
 	var lastUsage sql.NullString
 	var originalName sql.NullString
 	var previousID sql.NullInt64
-	if err := row.Scan(&cm.ID, &cm.Name, &originalName, &previousID, &cm.UploadedBy, &cm.MofFile, &uploadDate, &lastUsage); err != nil {
+	var mofSHA256 sql.NullString
+	if err := row.Scan(&cm.ID, &cm.Name, &originalName, &previousID, &cm.UploadedBy, &cm.MofFile, &mofSHA256, &uploadDate, &lastUsage); err != nil {
 		return nil, err
+	}
+	if mofSHA256.Valid {
+		cm.MofSHA256 = mofSHA256.String
 	}
 	if originalName.Valid {
 		cm.OriginalName = &originalName.String
@@ -61,7 +65,7 @@ func GetConfigurationModel(db *sql.DB, id int64) (*schema.ConfigurationModel, er
 }
 
 func ListConfigurationModels(db *sql.DB) ([]schema.ConfigurationModel, error) {
-	rows, err := db.Query(`SELECT id, name, original_name, previous_id, uploaded_by, mof_file, upload_date, last_usage FROM configuration_model ORDER BY upload_date DESC`)
+	rows, err := db.Query(`SELECT id, name, original_name, previous_id, uploaded_by, mof_file, mof_sha256, upload_date, last_usage FROM configuration_model ORDER BY upload_date DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -73,8 +77,12 @@ func ListConfigurationModels(db *sql.DB) ([]schema.ConfigurationModel, error) {
 		var lastUsage sql.NullString
 		var originalName sql.NullString
 		var previousID sql.NullInt64
-		if err := rows.Scan(&cm.ID, &cm.Name, &originalName, &previousID, &cm.UploadedBy, &cm.MofFile, &uploadDate, &lastUsage); err != nil {
+		var mofSHA256 sql.NullString
+		if err := rows.Scan(&cm.ID, &cm.Name, &originalName, &previousID, &cm.UploadedBy, &cm.MofFile, &mofSHA256, &uploadDate, &lastUsage); err != nil {
 			return nil, err
+		}
+		if mofSHA256.Valid {
+			cm.MofSHA256 = mofSHA256.String
 		}
 		if originalName.Valid {
 			cm.OriginalName = &originalName.String
@@ -111,7 +119,14 @@ func UpdateConfigurationModel(db *sql.DB, cm *schema.ConfigurationModel) error {
 	if _, err := bumpConfigRevisionTx(tx); err != nil {
 		return err
 	}
-	if _, err := tx.Exec(`UPDATE configuration_model SET name = ?, uploaded_by = ?, mof_file = ? WHERE id = ?`, cm.Name, cm.UploadedBy, cm.MofFile, cm.ID); err != nil {
+	var oldName string
+	if err := tx.QueryRow(`SELECT name FROM configuration_model WHERE id = ?`, cm.ID).Scan(&oldName); err != nil && err != sql.ErrNoRows {
+		return err
+	}
+	if _, err := tx.Exec(`UPDATE configuration_model SET name = ?, uploaded_by = ?, mof_file = ?, mof_sha256 = ? WHERE id = ?`, cm.Name, cm.UploadedBy, cm.MofFile, MofSHA256(cm.MofFile), cm.ID); err != nil {
+		return err
+	}
+	if err := refreshConfigTargetsTx(tx, oldName, cm.Name); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -129,7 +144,14 @@ func DeleteConfigurationModel(db *sql.DB, id int64) error {
 	if _, err := bumpConfigRevisionTx(tx); err != nil {
 		return err
 	}
+	var name string
+	if err := tx.QueryRow(`SELECT name FROM configuration_model WHERE id = ?`, id).Scan(&name); err != nil && err != sql.ErrNoRows {
+		return err
+	}
 	if _, err := tx.Exec(`DELETE FROM configuration_model WHERE id = ?`, id); err != nil {
+		return err
+	}
+	if err := refreshConfigTargetsTx(tx, name); err != nil {
 		return err
 	}
 	return tx.Commit()

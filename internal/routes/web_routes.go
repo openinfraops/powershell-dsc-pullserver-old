@@ -165,6 +165,8 @@ func (c *webRouteCtx) registerRolloutRoutes() {
 	mux.Handle("POST /api/v1/rollout/gates/{id}/force", c.jwtAuthMiddleware(c.adminOnly(api.RolloutGateForceHandler(c.rolloutStore))))
 	mux.Handle("POST /api/v1/rollout/gates/{id}/freeze", c.jwtAuthMiddleware(c.adminOnly(api.RolloutGateFreezeHandler(c.rolloutStore))))
 	mux.Handle("POST /api/v1/rollout/gates/{id}/unfreeze", c.jwtAuthMiddleware(c.adminOnly(api.RolloutGateUnfreezeHandler(c.rolloutStore))))
+	mux.Handle("POST /api/v1/rollout/gates/{id}/approve", c.jwtAuthMiddleware(c.adminOnly(api.RolloutGateApproveHandler(c.rolloutStore))))
+	mux.Handle("POST /api/v1/rollout/gates/{id}/unapprove", c.jwtAuthMiddleware(c.adminOnly(api.RolloutGateUnapproveHandler(c.rolloutStore))))
 	mux.Handle("PUT /api/v1/rollout/groups/{id}/policy", c.jwtAuthMiddleware(c.adminOnly(api.RolloutPolicyHandler(c.rolloutStore))))
 	mux.Handle("GET /api/v1/rollout/groups/{id}/dependencies", c.jwtAuthMiddleware(api.RolloutDependenciesHandler(c.rolloutStore)))
 	mux.Handle("POST /api/v1/rollout/groups/{id}/dependencies", c.jwtAuthMiddleware(c.adminOnly(api.RolloutDependencyAddHandler(c.rolloutStore))))
@@ -277,6 +279,7 @@ func (c *webRouteCtx) registerAuthRoutes() {
 	mux := c.mux
 	mux.Handle("POST /api/v1/login", api.LoginHandler(c.dbConn))
 	mux.Handle("POST /api/v1/logout", api.LogoutHandler())
+	mux.Handle("POST /api/v1/session/refresh", c.jwtAuthMiddleware(http.HandlerFunc(api.SessionRefreshHandler(c.dbConn))))
 	mux.HandleFunc("/web/login", WebLoginHandler)
 	mux.Handle("/web/login/saml", samlRequireAccount(web.SAMLLoginHandler(c.dbConn)))
 	mux.HandleFunc("/saml/login", samlServeCurrent)

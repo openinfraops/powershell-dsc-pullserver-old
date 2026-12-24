@@ -12,6 +12,23 @@ This page explains the authentication mechanisms available in the DSC Pull Serve
 > ```
 > This generates a single-use 30-character random password and prints it on the console. See [Security](../dscpull/security.md) for details.
 
+## Console session lifetime and renewal
+
+A browser console session is a short-lived JWT held in an `HttpOnly` cookie. It is **not** a "stay signed in" session: an idle tab expires, and the session is only renewed while you are actually working.
+
+- **Idle lifetime** (`web_ui.session_idle_minutes`, default **60**): an issued token and its cookie are valid for this many minutes. An operator who keeps working is not signed out every hour, because the session is renewed on activity.
+- **Absolute maximum** (`web_ui.session_max_hours`, default **12**): the session may last at most this long from its start (`auth_time`), whatever the activity. Once exceeded, renewal is refused (401) and the operator must sign in again.
+- **Renewal endpoint** `POST /api/v1/session/refresh` issues a fresh token and cookie, keeping the absolute session start and re-reading the current role and active flag from the database. It refuses tokens issued from an `Authorization` header (API clients keep their own token) and a session that is inactive or past the maximum.
+- **Renewal is activity-driven.** The browser renews on a click, key press or form submit — never on background traffic (the notification poll, the ring monitor). Renewal is throttled to once per 5 minutes and only happens once less than half the idle lifetime remains, so a forgotten tab is not kept alive for ever.
+- **Role change.** The token's `role` claim is only re-read at login and at each renewal. A demotion therefore takes effect at the latest at the next renewal, or after `session_idle_minutes` without activity. Deactivating an account is enforced immediately on every request (see the security page).
+- **On expiry.** The `jwt_session.js` wrapper shows a "Your session has expired" modal with a "Sign in again" button that navigates to `/web/login?next=<same-origin relative path>`. The `next` target is validated server-side (same-origin, under `/web`, no scheme/`//`/backslash/`..`) so it can never become an open redirect. A "Your session expires in N min" banner appears 5 minutes before expiry, but only for a tab that has had user activity.
+- **Near the absolute maximum**, the banner reads "Your session ends in N min. You will have to sign in again; save your work." and has no "Stay signed in" button, because a renewal cannot extend the session any further.
+- **Accepted values.** `session_idle_minutes` must be between 5 and 1440, `session_max_hours` between 1 and 168, and the idle lifetime cannot exceed the maximum; otherwise the server refuses to start. An absent setting, or `0`, uses the default.
+- **Expiry is exposed** in `/api/v1/my` and the login response
+  (`session_expires_at`, `session_max_expires_at`, `session_idle_minutes`) so the client can warn and renew; the cookie itself stays `HttpOnly`.
+- **Observability.** Authentication refusals are logged with a reason (`expired`, `invalid_signature`, `inactive_user`, `saml_revoked`, `missing`, `max_exceeded`, `api_client_refused`, `invalid_api_token`, `cross_origin`) and counted in the `auth_rejections_total{reason}` metric, so an administrator can tell "no errors" from "errors nobody records". The log is rate-limited so an expired tab polling does not flood it. `invalid_api_token` means that an `Authorization: Token ...` header carried an unknown, revoked or expired API token: look for a script or a monitoring tool that still uses an old token.
+- The cookie is `Secure` unconditionally. Behind a plain-HTTP front (a hostname other than `localhost`) a browser drops it and the login loops.
+
 ## SAML Configuration
 
 SAML Single Sign-On (SSO) allows integration with enterprise identity providers (IdP) for centralized authentication.

@@ -3,6 +3,7 @@ $(document).ready(function() {
     var staleFilter = false; // "silent nodes" filter
     var certFilter = false;  // "at-risk certificates" filter
     var orphanFilter = false; // "orphaned (group)" filter
+    var deployFilter = '';   // deployment filter (config_apply_state)
     var quarantineFilter = false; // "quarantined (no tag)" filter (R3)
     var tagFilter = { key: '', value: '' };
     var selected = {}; // agent_id -> true, persisted across pages
@@ -148,21 +149,7 @@ $(document).ready(function() {
         if (row.deleted_at) {
             return '<span class="badge bg-dark" style="min-width:60px;">Trash</span>';
         }
-        var state = (row.state || '').toLowerCase();
-        var badge;
-        if (state === 'success' || state === 'ok') {
-            badge = '<span class="badge bg-success" style="min-width:60px;">OK</span>';
-        } else if (state === 'waiting_for_registration') {
-            badge = '<span class="badge bg-secondary" style="min-width:100px;">Pending Enroll</span>';
-        } else if (state === 'failure') {
-            badge = '<span class="badge bg-danger" style="min-width:60px;">Failed</span>';
-        } else if (state) {
-            badge = '<span class="badge bg-info" style="min-width:80px;">' + esc(row.state) + '</span>';
-        } else {
-            // An agent that reports (alive) but has never applied a config has no
-            // state — render it as such instead of a misleading "Unknown".
-            badge = '<span class="badge bg-light text-dark" style="min-width:80px;">No state</span>';
-        }
+        var badge = window.Deployment.lastReport(row.deployment);
         if (isStale(row.last_communication)) {
             badge += ' <span class="badge bg-warning text-dark" style="min-width:60px;">Silent</span>';
         }
@@ -170,6 +157,10 @@ $(document).ready(function() {
             badge += ' <span class="badge bg-danger" style="min-width:60px;" title="No tag — never served a configuration (R3 quarantine)"><i class="fas fa-ban"></i> Quarantined</span>';
         }
         return badge;
+    }
+
+    function deploymentRender(data, type, row) {
+        return window.Deployment.status(row.deployment);
     }
 
     function detailRender(data, type, row) {
@@ -241,6 +232,7 @@ $(document).ready(function() {
             };
             if (viewMode === 'deleted') params.deleted = 'true';
             if (staleFilter) params.stale = 'true';
+            if (deployFilter) params.config_apply_state = deployFilter;
             if (certFilter) params['cert_at_risk'] = 'true';
             if (orphanFilter) params['group'] = 'orphaned';
             if (quarantineFilter) params['group'] = 'quarantine';
@@ -274,7 +266,11 @@ $(document).ready(function() {
                 data: 'certificate_thumbprint', title: 'Thumbprint',
                 render: function(data) { return data ? esc(data) : ''; }
             },
-            { data: 'has_error_last_report', title: 'Status', className: 'text-center', render: statusRender },
+            { data: 'has_error_last_report', title: 'Last report', className: 'text-center', render: statusRender },
+            {
+                data: 'config_apply_state', title: 'Deployment', className: 'text-center',
+                render: deploymentRender
+            },
             {
                 data: 'group_name', title: 'Group', orderable: false, className: 'text-center',
                 render: function(data) {
@@ -340,6 +336,12 @@ $(document).ready(function() {
     });
 
     // --- Filters -------------------------------------------------------------
+
+    // Deployment filter
+    $('#deploy-filter').on('change', function() {
+        deployFilter = $(this).val();
+        dataTable.ajax.reload();
+    });
 
     // "Silent nodes" filter
     $('#stale-filter-btn').click(function() {

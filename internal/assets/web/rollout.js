@@ -29,7 +29,7 @@
     function req(method, url, body) {
         const opts = { method: method, headers: { 'Content-Type': 'application/json' } };
         if (body) { opts.body = JSON.stringify(body); }
-        return fetch(url, opts).then(function (r) {
+        return window.apiFetch(url, opts).then(function (r) {
             if (!r.ok) {
                 return r.text().then(function (t) { throw new Error(t || ('HTTP ' + r.status)); });
             }
@@ -73,6 +73,24 @@
         if (reason) {
             td.className = 'rollout-blocking-badge';
             td.textContent = reason;
+        }
+        return td;
+    }
+
+    // validatedCell renders the "Validated" table column: the validated/total ratio
+    // plus, when the ring holds pre-enrolled (non-enrolled) nodes, a badge showing
+    // how many are excluded from the progression maths (item 5).
+    function validatedCell(prog) {
+        const td = document.createElement('td');
+        td.textContent = (prog.validated || 0) + '/' + (prog.total || 0);
+        const ne = prog.not_enrolled || 0;
+        if (ne > 0) {
+            const b = document.createElement('span');
+            b.className = 'badge badge-secondary ml-2';
+            b.textContent = ne + ' pre-enrolled';
+            const names = (prog.not_enrolled_names || []);
+            b.title = (names.length ? names.join(', ') : ne) + ' not counted';
+            td.appendChild(b);
         }
         return td;
     }
@@ -215,10 +233,13 @@
     // renderStatusBanner shows a global banner for the deployment state: paused
     // (global pause active) or a plain status when enabled/off. It is kept
     // separate from the per-ring gate badges so an operator sees the global
-    // state even when a ring is open.
+    // state even when a ring is open. When a ring is waiting for a manual
+    // promotion approval (item 6), the banner surfaces a count so the ring that
+    // needs an action is visible at a glance.
     function renderStatusBanner() {
         const banner = document.getElementById('rollout-status-banner');
         if (!banner) { return; }
+        const waitingApproval = (state.groups || []).filter(function (g) { return g.gate && g.gate.approval_pending; }).length;
         if (state.paused) {
             banner.style.display = '';
             banner.className = 'alert alert-warning mb-3';
@@ -226,7 +247,8 @@
         } else if (state.enabled) {
             banner.style.display = '';
             banner.className = 'alert alert-info mb-3';
-            banner.textContent = 'Deploy by group is ON. Rings are evaluated by the rollout monitor.';
+            banner.textContent = 'Deploy by group is ON. Rings are evaluated by the rollout monitor.' +
+                (waitingApproval > 0 ? (' ' + waitingApproval + ' ring(s) waiting for manual approval.') : '');
         } else {
             banner.style.display = '';
             banner.className = 'alert alert-secondary mb-3';
@@ -286,9 +308,15 @@
 
             const stateCell = document.createElement('td');
             stateCell.appendChild(stateBadge(gate.state));
+            if (gate.approval_pending) {
+                const waiting = document.createElement('span');
+                waiting.className = 'badge badge-primary ml-1';
+                waiting.textContent = 'Waiting for approval';
+                stateCell.appendChild(waiting);
+            }
             tr.appendChild(stateCell);
 
-            tr.appendChild(cell((prog.validated || 0) + '/' + (prog.total || 0)));
+            tr.appendChild(validatedCell(prog));
             tr.appendChild(cell(promo));
             tr.appendChild(blockingCell(gate.blocking_reason));
 
@@ -330,24 +358,65 @@
 
     function renderGate(g) {
         const gate = g.gate || {};
-        // Summary recap (state / members / completion %).
+        const prog = g.progress || {};
+        // Summary recap (state / members / ring validation / gate promotion).
         const stateEl = document.getElementById('rd-state');
         stateEl.replaceChildren();
         const stateWrap = document.createElement('span');
         stateWrap.appendChild(stateBadge(gate.state));
         stateEl.appendChild(stateWrap);
-        document.getElementById('rd-members').textContent = (gate.applied_members || 0) + ' applied / ' + (gate.validated_members || 0) + ' validated / ' + (gate.total_members || 0) + ' total';
-        // "Validated" is only meaningful when the ring actually has members:
-        // an empty ring (0/0/0) must not read as "100% validated".
+        // Members come from the live progress (same source as the ring list), so
+        // a detail page can never show 0/0/0 while the list shows e.g. 3/6.
+        document.getElementById('rd-members').textContent = (prog.applied || 0) + ' applied / ' + (prog.validated || 0) + ' validated / ' + (prog.total || 0) + ' total';
+        // "Ring validation" is the ring's own validated/total ratio (N/A when the
+        // ring has no member). It is NOT the gate's promotion percent.
+        const total = prog.total || 0;
         document.getElementById('rd-percent').textContent =
-            (gate.total_members || 0) === 0 ? 'N/A' : (gate.percent == null ? '-' : (gate.percent + '%'));
+            total === 0 ? 'N/A' : Math.round(((prog.validated || 0) / total) * 100) + '%';
+        // "Gate promotion" is the percent the gate itself uses to decide (forced
+        // to 100 when the ring is open) — distinct from ring validation.
+        document.getElementById('rd-gate-percent').textContent =
+            gate.percent == null ? '-' : (gate.percent + '%');
+
+        // Pre-enrolled (non-enrolled) members are excluded from the progression
+        // maths (item 5); surface them so an operator does not mistake a low ratio
+        // for a rule typo.
+        const preRow = document.getElementById('rd-pre-enrolled-row');
+        const preEl = document.getElementById('rd-pre-enrolled');
+        if (preRow && preEl) {
+            const prog = g.progress || {};
+            const ne = prog.not_enrolled || 0;
+            if (ne > 0) {
+                preRow.style.display = '';
+                preEl.textContent = ne + ' pre-enrolled (not counted)';
+            } else {
+                preRow.style.display = 'none';
+                preEl.textContent = '';
+            }
+        }
 
         // Blocking reason: a full-width red alert, only when the gate is blocked.
         const blockEl = document.getElementById('rd-blocking');
         if (gate.blocking_reason) {
             blockEl.style.display = '';
             blockEl.className = 'alert alert-danger py-2 px-3 mb-3';
-            blockEl.textContent = gate.blocking_reason;
+            blockEl.replaceChildren();
+            const txt = document.createElement('span');
+            txt.textContent = gate.blocking_reason;
+            blockEl.appendChild(txt);
+            // For an "empty upstream ring" block (item 3) give a one-click shortcut
+            // to the policy that controls it (empty_dependency), so an operator is
+            // not taken by surprise by the reason.
+            if (gate.blocking_reason.indexOf('blocked by empty group') !== -1) {
+                const sep = document.createElement('span');
+                sep.textContent = ' ';
+                blockEl.appendChild(sep);
+                const link = document.createElement('a');
+                link.href = '#rollout-policy-form';
+                link.className = 'font-weight-bold';
+                link.textContent = 'Review policy';
+                blockEl.appendChild(link);
+            }
         } else {
             blockEl.style.display = 'none';
             blockEl.replaceChildren();
@@ -357,8 +426,22 @@
         // "Forced" recap row: who forced the gate open (and why), or "no". The
         // version-scoped "deploying window" is intentionally not shown: it is an
         // internal denominator detail with limited operator value.
-        document.getElementById('rd-forced').textContent =
-            gate.forced_by ? (gate.forced_by + ' (' + (gate.forced_reason || '') + ')') : 'no';
+        const forcedEl = document.getElementById('rd-forced');
+        forcedEl.textContent = gate.forced_by ? (gate.forced_by + ' (' + (gate.forced_reason || '') + ')') : 'no';
+
+        // "Approval" recap row: a manual-promotion ring that is waiting for an
+        // administrator, or that has been approved (who, when) — distinct from a
+        // force.
+        const approvedEl = document.getElementById('rd-approved');
+        if (approvedEl) {
+            if (gate.approval_pending) {
+                approvedEl.textContent = 'Waiting for approval';
+            } else if (gate.approved_version) {
+                approvedEl.textContent = (gate.approved_by || 'yes') + (gate.approved_reason ? ' (' + gate.approved_reason + ')' : '');
+            } else {
+                approvedEl.textContent = 'no';
+            }
+        }
     }
 
     function renderPolicyForm(g) {
@@ -367,10 +450,18 @@
         document.getElementById('rp-percent').value = p.promotion_percent != null ? p.promotion_percent : 100;
         document.getElementById('rp-tolerance').value = p.failure_tolerance_percent != null ? p.failure_tolerance_percent : 10;
         document.getElementById('rp-gate-enabled').checked = !!p.gate_enabled;
+        document.getElementById('rp-empty-dep').value = p.empty_dependency || 'block';
         const form = document.getElementById('rollout-policy-form');
         const note = document.getElementById('rollout-policy-note');
         if (isAdmin) { form.style.display = ''; note.textContent = ''; }
         else { form.style.display = 'none'; note.textContent = 'Policy editing requires an administrator.'; }
+    }
+
+    // Pure helper (item 3): switching a ring's empty_dependency to "open" lets a
+    // version reach it with no upstream validation, so the operator must confirm.
+    // Returns true only on a transition to "open" from any other value.
+    function needsEmptyDepConfirm(prev, next) {
+        return String(prev || 'block') !== 'open' && next === 'open';
     }
 
     // setupDepsSelect turns the dependency-add <select> into a select2 searchable
@@ -456,6 +547,19 @@
         setupDepsSelect();
     }
 
+    // approvalButtonVisibility decides which manual-promotion buttons to show for
+    // a gate: "Approve promotion" only while the ring is waiting for approval
+    // (manual_wait); "Undo approval" only while the ring is open through an
+    // approval (approved, not forced). Pure so the front-end test can assert it
+    // without a full DOM, and shared with renderActions.
+    function approvalButtonVisibility(gate) {
+        const state = gate && gate.state;
+        const manualWait = state === 'manual_wait';
+        const open = state === 'open';
+        const approved = open && !!gate.approved_version;
+        return { approve: manualWait, unapprove: approved };
+    }
+
     function renderActions(g) {
         const box = document.getElementById('rollout-actions');
         if (!isAdmin) {
@@ -471,6 +575,14 @@
         const frozen = state === 'frozen' || !!gate.frozen_manually;
         const open = state === 'open';
         const forcedOpen = state === 'forced_open';
+        const vis = approvalButtonVisibility(gate);
+        // Approve only applies when the ring is actually waiting for a manual
+        // promotion; once opened (through approval or force) there is nothing to
+        // approve.
+        document.getElementById('rollout-approve-btn').style.display = vis.approve ? '' : 'none';
+        // Undo approval shows only when the ring is open through an approval
+        // (approved_version for the current version), not a force.
+        document.getElementById('rollout-unapprove-btn').style.display = vis.unapprove ? '' : 'none';
         // Force open only has an effect when the gate is NOT already open/forced
         // open: there is nothing to override otherwise.
         document.getElementById('rollout-force-btn').style.display = (open || forcedOpen) ? 'none' : '';
@@ -569,6 +681,12 @@
         on('rollout-force-btn', function () {
             doAction('/api/v1/rollout/gates/' + state.selectedId + '/force', document.getElementById('rollout-action-reason').value, 'forced');
         });
+        on('rollout-approve-btn', function () {
+            doAction('/api/v1/rollout/gates/' + state.selectedId + '/approve', document.getElementById('rollout-action-reason').value, 'approved');
+        });
+        on('rollout-unapprove-btn', function () {
+            doAction('/api/v1/rollout/gates/' + state.selectedId + '/unapprove', document.getElementById('rollout-action-reason').value, 'unapproved');
+        });
         on('rollout-freeze-btn', function () {
             doAction('/api/v1/rollout/gates/' + state.selectedId + '/freeze', document.getElementById('rollout-action-reason').value, 'frozen');
         });
@@ -581,11 +699,17 @@
             if (!g) { return; }
             const reason = document.getElementById('rp-reason').value;
             if (!reason) { alert('A justification is required.'); return; }
+            const prevEmpty = (g.policy && g.policy.empty_dependency) || 'block';
+            const nextEmpty = document.getElementById('rp-empty-dep').value;
+            if (needsEmptyDepConfirm(prevEmpty, nextEmpty)) {
+                if (!confirm('Allow "let this ring through"?\n\nThe version can then reach this ring with no validation from the upstream ring.')) { return; }
+            }
             const body = {
                 promotion_mode: document.getElementById('rp-mode').value,
                 promotion_percent: parseFloat(document.getElementById('rp-percent').value),
                 failure_tolerance_percent: parseFloat(document.getElementById('rp-tolerance').value),
-                gate_enabled: document.getElementById('rp-gate-enabled').checked
+                gate_enabled: document.getElementById('rp-gate-enabled').checked,
+                empty_dependency: nextEmpty
             };
             req('PUT', '/api/v1/rollout/groups/' + state.selectedId + '/policy', body).then(function () { load(); }).catch(function (err) { alert(err.message); });
         });
@@ -626,5 +750,10 @@
     if (window.__ENABLE_TEST_HOOKS__) {
         window.__test = window.__test || {};
         window.__test.groupDetailUrl = groupDetailUrl;
+        window.__test.approvalButtonVisibility = approvalButtonVisibility;
+        window.__test.validatedCell = validatedCell;
+        window.__test.renderGate = renderGate;
+        window.__test.renderPolicyForm = renderPolicyForm;
+        window.__test.needsEmptyDepConfirm = needsEmptyDepConfirm;
     }
 })();
