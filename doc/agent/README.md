@@ -57,6 +57,14 @@ Run the same steps, in this order, and stop when one exits with a code other tha
    the LCM is not neutral;
 6. `sc.exe start DscAgent` (or the service module of your tool).
 
+### Open point: the LCM after a failed apply
+
+Microsoft documents that `ApplyOnly`
+[only takes effect once an apply has succeeded](https://learn.microsoft.com/powershell/dsc/managing-nodes/metaconfig):
+until then DSC keeps trying. After a failed apply the neutral LCM could therefore act by
+itself, next to the agent. This is **not known yet** (`VERIFY.md`, V-049; spike step
+S13) and the agent does nothing about it.
+
 ### When the service fails
 
 Windows restarts the service 1, 5 and 15 minutes after a failure. `dsc-agent install`
