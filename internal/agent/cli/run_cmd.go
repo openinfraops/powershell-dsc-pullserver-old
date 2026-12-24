@@ -56,7 +56,7 @@ func (a *App) runService(ctx context.Context) error {
 	}
 	defer closeLogger()
 
-	logger.Info("svc", "service started", nil)
+	logger.Event(logx.EventServiceStarted, logx.LevelInfo, "svc", "service started", nil)
 
 	// Ensure enrolment before running any cycle (F1, §7.2). The service retries
 	// while a pending key exists; once enrolled it never registers again.
@@ -120,7 +120,7 @@ func (a *App) runService(ctx context.Context) error {
 
 	<-ctx.Done()
 	wg.Wait()
-	logger.Info("svc", "service stopped", nil)
+	logger.Event(logx.EventServiceStopped, logx.LevelInfo, "svc", "service stopped", nil)
 	return nil
 }
 

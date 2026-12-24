@@ -130,7 +130,7 @@ func (a *Applier) VerifyRunCopy(configName, checksum, runDir string) error {
 	sum := sha256.Sum256(data)
 	if hex.EncodeToString(sum[:]) != checksum {
 		if a.log != nil {
-			a.log.Warn("integrity", "run copy integrity mismatch", map[string]any{
+			a.log.Event(logx.EventIntegrity, logx.LevelWarn, "integrity", "the run copy does not have the checksum of the MOF", map[string]any{
 				"config_name": configName,
 				"checksum":    checksum,
 			})

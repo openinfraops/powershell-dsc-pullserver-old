@@ -21,10 +21,11 @@ func TestConsistencyAutoCorrectAppliesStoredConfig(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
-		AgentID:     "agent-1",
+		AgentID:     testAgentID,
 		ConfigNames: []string{"a"},
 		Configs:     map[string]state.ConfigState{"a": {Checksum: cs}},
 	})
+	e.Signer = &fakeMofSigner{} // without a signer the report has a marker (B3)
 	e.Config.Policy.ConfigurationMode = "ApplyAndAutoCorrect"
 	script.testResult = TestResult{InDesiredState: false}
 	if _, err := writeMOFFilePath(t, e, "a", cs, mof); err != nil {
@@ -51,7 +52,7 @@ func TestConsistencyNoConfigsIsNoop(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	// No bound configs yet: report Success and never fail.
@@ -70,7 +71,7 @@ func TestConsistencyApplyOnlyNoReport(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
-		AgentID:     "agent-1",
+		AgentID:     testAgentID,
 		ConfigNames: []string{"web"},
 		Configs:     map[string]state.ConfigState{},
 	})
@@ -92,7 +93,7 @@ func TestConsistencyMonitorNeverApplies(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
-		AgentID:     "agent-1",
+		AgentID:     testAgentID,
 		ConfigNames: []string{"web"},
 		Configs:     map[string]state.ConfigState{"web": {Checksum: cs}},
 	})

@@ -46,7 +46,7 @@ func (a *App) lcmGuard(ctx context.Context, logger *logx.Logger) bool {
 	case state.LCMNeutral:
 		return true
 	case state.LCMNotNeutral:
-		logger.Warn("lcm", "the LCM is not neutral, the agent does nothing; "+neutraliseHint, nil)
+		logger.Event(logx.EventLcmNotNeutral, logx.LevelWarn, "lcm", "the LCM is not neutral, the agent does nothing; "+neutraliseHint, nil)
 	default:
 		logger.Warn("lcm", "cannot read the LCM, the agent does nothing", map[string]any{"error": logx.Escape(err.Error())})
 	}

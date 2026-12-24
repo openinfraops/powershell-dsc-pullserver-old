@@ -28,7 +28,7 @@ func newTestEngineState(t *testing.T, pull *fakePuller, st state.State) (*Engine
 	if err != nil {
 		t.Fatalf("paths.New: %v", err)
 	}
-	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, stState, nil)
+	e := New(testAgentID, cfg, layout, pull, script, &fakeModules{}, stState, nil)
 	e.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	e.NewJobID = func() string { return testJobID }
 	return e, script, stState
@@ -56,7 +56,7 @@ func actionOK(names ...string) *ActionResponse {
 
 // fresh is an enrolled node that has never been bound.
 func fresh() state.State {
-	return state.State{Enrolled: true, AgentID: "agent-1", Configs: map[string]state.ConfigState{}}
+	return state.State{Enrolled: true, AgentID: testAgentID, Configs: map[string]state.ConfigState{}}
 }
 
 func TestFirstCycleLearnsNameFromServer(t *testing.T) {
@@ -183,7 +183,7 @@ func TestInvalidConfigNameFromServerChangesNothing(t *testing.T) {
 	}
 	e, _, stState := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
-		AgentID:     "agent-1",
+		AgentID:     testAgentID,
 		ConfigNames: []string{"x"},
 		Configs:     map[string]state.ConfigState{"x": {Checksum: "aa11"}},
 	})
@@ -205,7 +205,7 @@ func TestReapplyCurrentRemovesEveryRunDir(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
-		AgentID:     "agent-1",
+		AgentID:     testAgentID,
 		ConfigNames: []string{"a"},
 		Configs:     map[string]state.ConfigState{"a": {Checksum: "aa11"}},
 	})

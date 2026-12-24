@@ -11,7 +11,7 @@ func TestStatusGetConfigurationApplies(t *testing.T) {
 	pull := &fakePuller{action: actionGet("web"), mof: []byte("// mof")}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -26,7 +26,7 @@ func TestStatusOKDoesNotApply(t *testing.T) {
 	pull := &fakePuller{action: actionOK("web")}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -50,7 +50,7 @@ func TestUnknownStatusDoesNotApply(t *testing.T) {
 	}
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {
@@ -78,7 +78,7 @@ func TestUnknownStatusAddsWarningMarker(t *testing.T) {
 	}
 	e, _, _ := newTestEngineState(t, pull, state.State{
 		Enrolled: true,
-		AgentID:  "agent-1",
+		AgentID:  testAgentID,
 		Configs:  map[string]state.ConfigState{},
 	})
 	if err := e.Run(context.Background()); err != nil {

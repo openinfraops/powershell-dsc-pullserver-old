@@ -16,7 +16,8 @@ import (
 // Store is the set of stored MOFs under a work layout.
 type Store struct {
 	Layout *paths.Layout
-	// Signer signs and verifies the applied checksum. Nil: hash-only checks.
+	// Signer verifies the signatures. Nil: a configuration that has a signature cannot
+	// be verified and is not trusted; one without is checked by its hash.
 	Signer MofSigner
 	Now    func() time.Time
 	// Guard creates the directories. New sets a guard that only creates them.
@@ -33,10 +34,28 @@ func New(layout *paths.Layout, signer MofSigner, now func() time.Time) *Store {
 	return &Store{Layout: layout, Signer: signer, Now: now, Guard: paths.NoopGuard()}
 }
 
+// Reasons of a Failure. They are also the start of the DscAgentIntegrity marker.
+const (
+	// ReasonIntegrity: the stored bytes do not have the recorded checksum.
+	ReasonIntegrity = "mof_integrity_failure"
+	// ReasonSignatureInvalid: the recorded signature does not verify.
+	ReasonSignatureInvalid = "signature_invalid"
+	// ReasonUnverifiable: there is a signature and no signer to check it.
+	ReasonUnverifiable = "signature_unverifiable"
+	// SignerUnavailable is the marker of a run without a signer. It names no
+	// configuration.
+	SignerUnavailable = "signer_unavailable"
+)
+
 // Failure is a stored configuration that must not be applied.
 type Failure struct {
-	Name string
+	Name   string
+	Reason string
 }
+
+// Marker is the value of the DscAgentIntegrity marker. The name was validated when the
+// server gave it, and never holds other text of the server.
+func (f Failure) Marker() string { return f.Reason + ":" + f.Name }
 
 // Path returns the path of a stored MOF, or "" when the name or the checksum is not
 // valid.
@@ -114,6 +133,15 @@ func (s *Store) Retain(st state.State) error {
 func (s *Store) info(phase, msg string, extra map[string]any) {
 	if s.Log != nil {
 		s.Log.Info(phase, msg, extra)
+	}
+}
+
+// integrity logs an integrity problem with its own event ID.
+func (s *Store) integrity(msg string, f Failure, checksum string) {
+	if s.Log != nil {
+		s.Log.Event(logx.EventIntegrity, logx.LevelWarn, "integrity", msg, map[string]any{
+			"config_name": f.Name, "reason": f.Reason, "checksum": checksum,
+		})
 	}
 }
 

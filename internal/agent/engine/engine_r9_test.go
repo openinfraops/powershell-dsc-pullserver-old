@@ -8,20 +8,18 @@ import (
 )
 
 // TestApplyRecordsSignature: with a signer configured, a successful apply stores
-// a signature over the applied checksum in state (brief §7.4, R9).
+// a signature over the canonical payload in state (brief §7.4, R9).
 func TestApplyRecordsSignature(t *testing.T) {
-	pull := &fakePuller{action: testActionApply(), mof: []byte("// mof")}
+	mof := []byte("// mof")
+	sum := mofChecksum(mof)
+	pull := &fakePuller{action: testActionApply(), mof: mof, mofChecksum: sum}
 	e, _, stState := newTestEngine(t, pull)
 	e.Signer = &fakeMofSigner{}
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	sig := stState.st.Configs["web"].Signature
-	if sig == "" {
-		t.Fatalf("a successful apply must record a signature over the checksum")
-	}
-	if sig != "sig-abcdef" {
-		t.Fatalf("signature = %q, want sig-abcdef (fake signer)", sig)
+	if got, want := stState.st.Configs["web"].Signature, fakeSig("web", sum, testAgentID); got != want {
+		t.Fatalf("signature = %q, want %q", got, want)
 	}
 }
 
@@ -68,16 +66,16 @@ func TestStoredMofIntegritySignatureValidPasses(t *testing.T) {
 	if _, err := writeMOFFilePath(t, e, "web", checksum, mof); err != nil {
 		t.Fatalf("write mof: %v", err)
 	}
-	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: "sig-" + checksum}
+	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: fakeSig("web", checksum, testAgentID)}
 	if names := e.store().Verify(stState.st); len(names) != 0 {
 		t.Fatalf("storedIntegrityFailures = %v, want none", names)
 	}
 }
 
-// TestStoredMofIntegrityNoSignerSkipsSignature: with no signer the signature half
-// is skipped, so a present-but-unverifiable signature does not fail the check
-// (degraded mode, R8).
-func TestStoredMofIntegrityNoSignerSkipsSignature(t *testing.T) {
+// TestStoredMofIntegrityNoSignerIsNotTrusted: without a signer a recorded signature
+// cannot be checked, so the stored MOF is not trusted (fail closed). It replaces
+// TestStoredMofIntegrityNoSignerSkipsSignature, which wanted the opposite.
+func TestStoredMofIntegrityNoSignerIsNotTrusted(t *testing.T) {
 	pull := &fakePuller{action: &ActionResponse{NodeStatus: "OK"}}
 	e, _, stState := newTestEngine(t, pull)
 	mof := []byte("// mof")
@@ -86,8 +84,9 @@ func TestStoredMofIntegrityNoSignerSkipsSignature(t *testing.T) {
 		t.Fatalf("write mof: %v", err)
 	}
 	stState.st.Configs["web"] = state.ConfigState{Checksum: checksum, Signature: "bogus"}
-	if names := e.store().Verify(stState.st); len(names) != 0 {
-		t.Fatalf("storedIntegrityFailures = %v, want none (no signer)", names)
+	got := e.store().Verify(stState.st)
+	if len(got) != 1 || got[0].Marker() != "signature_unverifiable:web" {
+		t.Fatalf("Verify = %v, want signature_unverifiable:web", got)
 	}
 }
 
@@ -115,7 +114,7 @@ func TestSignatureMismatchRepairsAndResigns(t *testing.T) {
 	if stState.st.LastRun.Result != state.ResultOK {
 		t.Fatalf("last run result = %q, want ok", stState.st.LastRun.Result)
 	}
-	if got := stState.st.Configs["web"].Signature; got != "sig-"+checksum {
-		t.Fatalf("signature after repair = %q, want %q", got, "sig-"+checksum)
+	if got := stState.st.Configs["web"].Signature; got != fakeSig("web", checksum, testAgentID) {
+		t.Fatalf("signature after repair = %q, want %q", got, fakeSig("web", checksum, testAgentID))
 	}
 }

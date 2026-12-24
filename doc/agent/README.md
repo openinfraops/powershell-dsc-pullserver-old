@@ -202,9 +202,10 @@ go there.
 | 1301 | reboot performed |
 | 1400 | LCM not or no longer neutral |
 | 1500 | certificate rotated |
-| 1501 | certificate problem |
+| 1501 | certificate problem, or no signer for the applied configurations |
 | 1600 | server unreachable (rate limited) |
-| 1700 | stored MOF integrity mismatch |
+| 1700 | a stored MOF, or its run copy, is not trusted |
+| 1900 | any other warning or error |
 
 ## MOF integrity and its limit
 
@@ -212,16 +213,27 @@ The applied configuration is stored under
 `C:\ProgramData\DscAgent\work\configs\<name>\<checksum>\` and the hash is recorded
 in the state file. Before each apply the MOF is copied into a per-run directory
 (`run\<jobId>\`) and the copy is verified. At each cycle the stored MOF is
-re-hashed; a mismatch raises Event ID 1700 and a report entry
-(`AdditionalData` key `DscAgentIntegrity`). Retention keeps the last
-`mof_retention` versions (default 3).
+re-hashed; a mismatch raises Event ID 1700 and a report entry. Retention keeps the
+last `mof_retention` versions (default 3).
 
-The applied checksum is also **signed with the agent certificate key** and the
-signature is stored in the state file; at each cycle it is re-verified, so a
-**substituted state file** (a checksum swapped out to match a tampered MOF) is
-also an integrity failure and triggers the re-download repair. The signer uses
-the agent's private key (the portable software key today; the Windows
-non-exportable `LocalMachine\My` key is a spike-gated item).
+After a successful apply the agent also **signs** `dscagent-mof-v1|<configuration
+name>|<checksum>|<agent id>` with its certificate key and keeps the signature in the
+state file. It is checked at each cycle, before a drift correction and before the resume
+after a reboot. A stored MOF that is not trusted is never applied: the next refresh
+downloads and applies it again, and signs it again. When the server is not reachable the
+agent changes nothing. The report says why, in `AdditionalData`, key `DscAgentIntegrity`,
+also when the repair succeeded in the same run:
+
+| Value | Meaning |
+|---|---|
+| `mof_integrity_failure:<name>` | the stored bytes do not have the recorded checksum |
+| `signature_invalid:<name>` | the recorded signature does not verify |
+| `signature_unverifiable:<name>` | there is a signature, but no signer to check it |
+| `signer_unavailable` | this run could not sign or verify; only the hash is checked |
+
+**Until the Windows non-exportable key is in use (R8), the signature uses the software
+key stored on disk, so it does not stop a local administrator.** It detects accidental
+corruption, a state file copied from another machine, and a swapped checksum.
 
 **Documented limit:** these protections detect accidents and naive tampering.
 A local administrator, or code running as SYSTEM, can still alter the MOF, the

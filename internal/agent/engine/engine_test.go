@@ -181,6 +181,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	script := &fakeScripter{}
 	var st state.State
 	st.Enrolled = true
+	st.AgentID = testAgentID
 	st.ConfigNames = []string{"web"}
 	st.Configs = map[string]state.ConfigState{}
 	stState := &fakeState{st: st}
@@ -190,7 +191,7 @@ func newTestEngine(t *testing.T, pull *fakePuller) (*Engine, *fakeScripter, *fak
 	if err != nil {
 		t.Fatalf("paths.New: %v", err)
 	}
-	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, stState, nil)
+	e := New(testAgentID, cfg, layout, pull, script, &fakeModules{}, stState, nil)
 	e.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC) }
 	e.NewJobID = func() string { return testJobID }
 	return e, script, stState
@@ -212,7 +213,7 @@ func TestRunNotEnrolled(t *testing.T) {
 	cfg := config.Default()
 	cfg.ServerURL = "https://pull.example.com"
 	layout, _ := paths.New(t.TempDir(), "localhost")
-	e := New("agent-1", cfg, layout, pull, script, &fakeModules{}, st, nil)
+	e := New(testAgentID, cfg, layout, pull, script, &fakeModules{}, st, nil)
 	if err := e.Run(context.Background()); !errors.Is(err, ErrNotEnrolled) {
 		t.Fatalf("Run = %v, want ErrNotEnrolled", err)
 	}

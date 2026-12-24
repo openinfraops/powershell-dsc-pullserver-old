@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -158,10 +159,7 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 		stStore,
 		logger,
 	)
-	// R9: sign the applied-configuration checksum with the agent certificate key
-	// (brief §7.4). It is the portable software key today; the Windows
-	// non-exportable LocalMachine\My key is spike-gated (review S1, V-036).
-	eng.Signer = buildMofSigner(certs)
+	eng.Signer = newMofSigner(certs, logger)
 	eng.AgentVers = version.Short()
 	eng.Disk = diag.NewReaderSet().Disk
 	client.SetSpaceCheck(eng.CheckSpace)
@@ -170,30 +168,41 @@ func (a *App) newEngine(logger *logx.Logger) (*engine.Engine, error) {
 	return eng, nil
 }
 
-// buildMofSigner adapts the certificate store to the engine's MofSigner using
-// the agent certificate key. It returns nil when the certificate/key cannot be
-// loaded, so the engine degrades to the hash-only integrity check.
-func buildMofSigner(certs *certstore.Store) mofstore.MofSigner {
-	if certs == nil {
+// newMofSigner returns the signer of the engine. Without one the engine still runs, but
+// it says so in every report and trusts no signed configuration (B3).
+func newMofSigner(certs *certstore.Store, logger *logx.Logger) mofstore.MofSigner {
+	signer, err := buildMofSigner(certs)
+	if err != nil {
+		logger.Event(logx.EventCertProblem, logx.LevelError, "cert", "certificate problem: no signer for the applied configurations",
+			map[string]any{"error": logx.Escape(err.Error())})
 		return nil
+	}
+	return signer
+}
+
+// buildMofSigner makes a signer from the agent certificate key: the software key of
+// the certificate store until R8.
+func buildMofSigner(certs *certstore.Store) (mofstore.MofSigner, error) {
+	if certs == nil {
+		return nil, errors.New("no certificate store")
 	}
 	_, key, err := certs.Signer()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the private key: %w", err)
 	}
 	c, err := certs.Ensure()
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("read the certificate: %w", err)
 	}
 	der, err := base64.StdEncoding.DecodeString(c.DER)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("decode the certificate: %w", err)
 	}
 	xc, err := x509.ParseCertificate(der)
 	if err != nil {
-		return nil
+		return nil, fmt.Errorf("parse the certificate: %w", err)
 	}
-	return mofstore.NewMofSigner(key, xc)
+	return mofstore.NewMofSigner(key, xc), nil
 }
 
 // psModuleRoot is the PowerShell module path the LCM reads modules from. The

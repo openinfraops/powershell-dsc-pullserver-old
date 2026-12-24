@@ -3,10 +3,12 @@ package engine
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/apply"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/mofstore"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/report"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
@@ -156,8 +158,10 @@ func (e *Engine) checkOutcome(ctx context.Context, st *state.State, at *applyAtt
 		// The server derives the drift from the resource lists; the node itself did
 		// not fail.
 		out.result = state.ResultDrift
+		e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected", map[string]any{"checksum": checksum})
 		return out
 	}
+	e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected, correcting it", map[string]any{"checksum": checksum})
 	e.correctDrift(ctx, st, at)
 	if at.last != nil {
 		out = e.attemptOutcome(st, at.last)
@@ -183,20 +187,14 @@ func (e *Engine) buildRunReport(st *state.State, jobID string, start time.Time, 
 	if len(unknownStatuses) > 0 {
 		in.Warnings = append(in.Warnings, report.WarnUnknownStatus)
 	}
-	// A stored MOF that failed integrity and could not be re-downloaded is a
-	// tamper/accident the operator must see (brief 7.4, R6).
-	if at.repairFailures > 0 {
-		in.Integrity = append(in.Integrity, "stored-mof-integrity")
-	}
+	// A tamper or an accident the operator must see, repaired or not (B3).
+	in.Integrity = at.integrity
 	return e.buildReport(st, start, in, out)
 }
 
 // buildConsistencyReport builds the report of a consistency run.
 func (e *Engine) buildConsistencyReport(st *state.State, jobID string, start time.Time, out *outcome, at applyAttempts) report.WireReport {
-	in := report.RunInput{JobID: jobID, OperationType: report.OperationConsistency}
-	for _, name := range at.integrity {
-		in.Integrity = append(in.Integrity, "stored-mof-integrity:"+name)
-	}
+	in := report.RunInput{JobID: jobID, OperationType: report.OperationConsistency, Integrity: at.integrity}
 	return e.buildReport(st, start, in, out)
 }
 
@@ -206,6 +204,9 @@ func (e *Engine) buildReport(st *state.State, start time.Time, in report.RunInpu
 	if e.rebootLoop(st) {
 		out.fail("reboot_loop", fmt.Sprintf("the configuration still asks for a reboot after %d reboots, the agent stopped rebooting", maxReboots))
 		in.Warnings = append(in.Warnings, report.WarnRebootLoop)
+	}
+	if e.signerProblem {
+		in.Integrity = append(slices.Clone(in.Integrity), mofstore.SignerUnavailable)
 	}
 	in.Start, in.End = start, e.Now()
 	in.OK, in.Errors = out.ok, out.errors

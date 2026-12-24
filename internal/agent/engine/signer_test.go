@@ -10,29 +10,25 @@ func mofChecksum(b []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// --- fake signer for the R8/R9 integrity tests ---
+// The agent identities of the tests: a signature needs a real GUID.
+const (
+	testAgentID  = "11111111-2222-3333-4444-555555555555"
+	otherAgentID = "99999999-2222-3333-4444-555555555555"
+)
 
-// fakeMofSigner is a deterministic fake: Sign returns "sig-<checksum>" and
-// Verify accepts exactly that, so tests can drive signing without a real key.
-type fakeMofSigner struct {
-	signFn   func(string) (string, error)
-	last     string
-	lastSig  string
-	callSign int
+// fakeMofSigner is a deterministic fake: the signature is "sig-" and the payload.
+type fakeMofSigner struct{ calls int }
+
+func (f *fakeMofSigner) Sign(payload []byte) (string, error) {
+	f.calls++
+	return "sig-" + string(payload), nil
 }
 
-func (f *fakeMofSigner) Sign(checksum string) (string, error) {
-	f.callSign++
-	f.last = checksum
-	if f.signFn != nil {
-		sig, err := f.signFn(checksum)
-		f.lastSig = sig
-		return sig, err
-	}
-	f.lastSig = "sig-" + checksum
-	return f.lastSig, nil
+func (f *fakeMofSigner) Verify(payload []byte, sig string) bool {
+	return sig == "sig-"+string(payload)
 }
 
-func (f *fakeMofSigner) Verify(checksum, sig string) bool {
-	return sig == "sig-"+checksum
+// fakeSig is the signature the fake signer makes for a configuration.
+func fakeSig(name, checksum, agentID string) string {
+	return "sig-dscagent-mof-v1|" + name + "|" + checksum + "|" + agentID
 }

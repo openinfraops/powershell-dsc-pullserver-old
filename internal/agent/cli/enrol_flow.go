@@ -74,7 +74,7 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 		// Expired: destroy the file and mark expired; an admin must re-enroll.
 		_ = store.Clear()
 		_ = stStore.Update(func(s *state.State) error { s.Enrolment = "expired"; return nil })
-		logger.Warn("svc", "enrolment key expired; run `dsc-agent enroll`", nil)
+		logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment key expired; run `dsc-agent enroll`", nil)
 		return false, nil
 	}
 	if errors.Is(err, os.ErrNotExist) || store.State() == pendingkey.StateNone {
@@ -93,7 +93,7 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 	res, rerr := a.attemptEnrol(ctx, key)
 	if rerr != nil {
 		// Network or internal failure: keep the pending key and retry later.
-		logger.Warn("svc", "enrolment attempt failed; will retry", map[string]any{"error": rerr.Error()})
+		logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment attempt failed; will retry", map[string]any{"error": rerr.Error()})
 		return false, nil
 	}
 	if res.Outcome == enrol.OutcomeEnrolled {
@@ -102,10 +102,10 @@ func (a *App) ensureEnrolled(ctx context.Context, logger *logx.Logger) (bool, er
 			st, lerr := stStore.Load()
 			return lerr == nil && st.Enrolled, nil
 		}
-		logger.Info("svc", "enrolment success", map[string]any{"agent_id": res.AgentID})
+		logger.Event(logx.EventEnrolmentSuccess, logx.LevelInfo, "svc", "enrolment success", map[string]any{"agent_id": res.AgentID})
 		return true, nil
 	}
-	logger.Warn("svc", "enrolment not accepted yet; will retry", map[string]any{"outcome": res.Outcome.String()})
+	logger.Event(logx.EventEnrolmentFailed, logx.LevelWarn, "svc", "enrolment not accepted yet; will retry", map[string]any{"outcome": res.Outcome.String()})
 	return false, nil
 }
 

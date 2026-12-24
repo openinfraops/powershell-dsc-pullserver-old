@@ -110,16 +110,39 @@ func (l *Logger) Error(component, msg string, fields Fields) {
 	l.Log(LevelError, component, msg, fields)
 }
 
-// Log writes one JSON line if level is at or above the minimum.
+// Log writes one JSON line if level is at or above the minimum. A warning or an error
+// also goes to the event log, with an ID guessed from the wording: messages that need a
+// given ID use Event.
 func (l *Logger) Log(level Level, component, msg string, fields Fields) {
 	if level < l.min {
 		return
 	}
+	l.write(level, component, msg, fields, nil)
+	if level >= LevelWarn {
+		l.emit(eventID(component, msg), level, msg)
+	}
+}
+
+// Event writes one line and sends an event with an explicit ID, whatever the wording
+// and the level: it is for the events of the documented table. The event is sent even
+// when the level of the line is below the minimum of the file.
+func (l *Logger) Event(id EventID, level Level, component, msg string, fields Fields) {
+	if level >= l.min {
+		l.write(level, component, msg, fields, &id)
+	}
+	l.emit(id, level, msg)
+}
+
+// write appends one JSON line to the file.
+func (l *Logger) write(level Level, component, msg string, fields Fields, id *EventID) {
 	rec := map[string]any{
 		"time":      l.now().UTC().Format(time.RFC3339),
 		"level":     level.String(),
 		"component": component,
 		"message":   sanitize(msg),
+	}
+	if id != nil {
+		rec["event_id"] = *id
 	}
 	if l.runID != "" {
 		rec["run_id"] = l.runID
@@ -134,25 +157,23 @@ func (l *Logger) Log(level Level, component, msg string, fields Fields) {
 	if err != nil {
 		return
 	}
-	line := append(data, '\n')
-
 	l.mu.Lock()
+	defer l.mu.Unlock()
 	if l.w != nil {
-		_, _ = l.w.Write(line) // best effort; rotation must never kill the service
+		_, _ = l.w.Write(append(data, '\n')) // best effort; rotation must never kill the service
 	}
-	// Decide under the lock whether to emit an event: warn/error only, and the
-	// 1600 "unreachable" event is rate-limited (first occurrence + state changes,
-	// brief §7.5) so a retry loop does not flood the event log.
-	evID := uint32(0)
-	emit := false
-	if l.event != nil && level >= LevelWarn {
-		evID = eventID(component, msg)
-		emit = l.shouldEmit(evID)
-	}
-	l.mu.Unlock()
+}
 
-	if emit {
-		l.event.Log(evID, level, sanitize(msg))
+// emit sends the event unless it is rate-limited (see shouldEmit).
+func (l *Logger) emit(id EventID, level Level, msg string) {
+	if l.event == nil {
+		return
+	}
+	l.mu.Lock()
+	send := l.shouldEmit(id)
+	l.mu.Unlock()
+	if send {
+		l.event.Log(uint32(id), level, sanitize(msg))
 	}
 }
 
@@ -160,8 +181,8 @@ func (l *Logger) Log(level Level, component, msg string, fields Fields) {
 // event sink. It rate-limits the 1600 "server unreachable" event to the first
 // occurrence and to state changes (a different event implies the state changed),
 // and resets the limiter on any other event.
-func (l *Logger) shouldEmit(id uint32) bool {
-	if id == 1600 {
+func (l *Logger) shouldEmit(id EventID) bool {
+	if id == EventServerUnreachable {
 		if l.unreachableEmitted {
 			return false
 		}
@@ -244,42 +265,41 @@ func Escape(s string) string {
 	return out
 }
 
-// eventID maps a component/message to a fixed Application event-log ID. The
-// mapping is by message content (the component alone is not specific enough);
-// the canonical table is documented in doc/agent/README.md.
-func eventID(component, msg string) uint32 {
+// eventID guesses the event ID of a message that was logged without one, from its
+// wording. A message it does not know is EventOther. New code uses Logger.Event.
+func eventID(component, msg string) EventID {
 	m := strings.ToLower(msg)
 	switch {
 	case strings.HasPrefix(m, "service started"):
-		return 1000
+		return EventServiceStarted
 	case strings.HasPrefix(m, "service stopped"):
-		return 1001
+		return EventServiceStopped
 	case strings.Contains(m, "enrolment success"):
-		return 1100
+		return EventEnrolmentSuccess
 	case strings.Contains(m, "enrolment"):
-		return 1101
+		return EventEnrolmentFailed
 	case strings.Contains(m, "apply failed"):
-		return 1201
+		return EventApplyFailed
 	case strings.Contains(m, "applied"):
-		return 1200
+		return EventApplied
 	case strings.Contains(m, "drift"):
-		return 1202
+		return EventDrift
 	case strings.Contains(m, "reboot performed"), strings.Contains(m, "triggering reboot"):
-		return 1301
+		return EventRebootPerformed
 	case strings.Contains(m, "reboot"):
-		return 1300
+		return EventRebootRequested
 	case strings.Contains(m, "not neutral"), strings.Contains(m, "no longer neutral"):
-		return 1400
+		return EventLcmNotNeutral
 	case strings.Contains(m, "certificate problem"):
-		return 1501
+		return EventCertProblem
 	case strings.Contains(m, "certificate rotated"), strings.Contains(m, "cert rotated"):
-		return 1500
+		return EventCertRotated
 	case strings.Contains(m, "server unreachable"), strings.Contains(m, "unreachable"):
-		return 1600
+		return EventServerUnreachable
 	case strings.Contains(m, "integrity"):
-		return 1700
+		return EventIntegrity
 	default:
-		return 1500
+		return EventOther
 	}
 }
 

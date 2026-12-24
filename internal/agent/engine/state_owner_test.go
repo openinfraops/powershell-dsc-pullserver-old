@@ -30,13 +30,13 @@ func TestEngineDoesNotOverwriteLCMPrevious(t *testing.T) {
 	e.Pull = pull
 	e.State = state.NewStore(path)
 	cli := state.NewStore(path)
-	if err := cli.Update(func(s *state.State) error { s.Enrolled, s.AgentID = true, "agent-1"; return nil }); err != nil {
+	if err := cli.Update(func(s *state.State) error { s.Enrolled, s.AgentID = true, testAgentID; return nil }); err != nil {
 		t.Fatal(err)
 	}
 	pull.change = func() {
 		if err := cli.Update(func(s *state.State) error {
 			s.LCMPrevious = &lcm.Settings{RefreshMode: "Pull", ConfigurationMode: "ApplyAndMonitor"}
-			s.LCMStatus, s.AgentID = state.LCMNeutral, "agent-2"
+			s.LCMStatus, s.AgentID = state.LCMNeutral, otherAgentID
 			return nil
 		}); err != nil {
 			t.Error(err)
@@ -49,7 +49,7 @@ func TestEngineDoesNotOverwriteLCMPrevious(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if st.LCMPrevious == nil || st.LCMStatus != state.LCMNeutral || st.AgentID != "agent-2" {
+	if st.LCMPrevious == nil || st.LCMStatus != state.LCMNeutral || st.AgentID != otherAgentID {
 		t.Fatalf("the change made during the run is lost: previous = %+v, status = %q, agent = %q", st.LCMPrevious, st.LCMStatus, st.AgentID)
 	}
 	if st.Configs["web"].Checksum != "abcdef" || len(st.Runs) != 1 {

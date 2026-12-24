@@ -123,12 +123,11 @@ type Engine struct {
 	// AgentVers is the agent version, placed in the DscAgent report marker.
 	AgentVers string
 
-	// Signer signs/verifies the applied-configuration checksum (brief §7.4, R8).
-	// It is optional: when nil the agent does not produce or verify a MOF
-	// signature (the integrity check degrades to the hash-only check). The
-	// production value is built from the agent's certificate key; the Windows
-	// non-exportable key is spike-gated (review S1).
+	// Signer signs and verifies the applied configurations (brief 7.4, R9). When it is
+	// nil each report says so, and a configuration that has a signature is not trusted.
 	Signer mofstore.MofSigner
+	// signerProblem: in this run nothing could be signed or verified.
+	signerProblem bool
 
 	// Reboot restarts the machine and gives its boot time (F11). When nil no reboot
 	// is performed or detected.
@@ -211,6 +210,10 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 // beginRun starts the record of a run.
 func (e *Engine) beginRun(st *state.State, runType string, start time.Time) {
 	st.LastRun = state.RunInfo{Type: runType, Start: start, Checksum: recordedChecksum(st), Result: state.ResultOK}
+	e.signerProblem = e.Signer == nil
+	if e.Signer == nil {
+		e.event(logx.EventCertProblem, logx.LevelWarn, "sign", "no signer: the applied configuration is checked by its hash only", nil)
+	}
 }
 
 // runRefresh handles a pull cycle.
@@ -221,6 +224,8 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		if serverRefused(err) {
 			e.warn("pull", "server refused pull", map[string]any{"http_status": dscpm.HTTPStatus(err)})
 			st.LastRun.ErrorCode = "server_refused"
+		} else {
+			e.event(logx.EventServerUnreachable, logx.LevelWarn, "pull", "server unreachable", map[string]any{"error": logx.Escape(err.Error())})
 		}
 		return fmt.Errorf("engine: get dsc action: %w", err)
 	}
@@ -290,24 +295,11 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 		_ = e.store().MarkStatus(configName, previous, mofstore.MetaStatusSuperseded)
 	}
 	e.store().MarkApplied(configName, checksum, jobID)
+	e.event(logx.EventApplied, logx.LevelInfo, "apply", "configuration applied", map[string]any{"config_name": configName, "checksum": checksum})
 
 	// F8: only a successful apply advances the per-config checksum, clears the
-	// recorded failure and stamps the time (R1). A signature over the applied
-	// checksum is recorded when a signer is available (brief §7.4, R9) so a
-	// substituted state file (a checksum swapped to match a tampered MOF) is
-	// detectable.
-	sig := ""
-	if e.Signer != nil {
-		s, err := e.Signer.Sign(checksum)
-		if err != nil {
-			e.warn("sign", "could not sign applied checksum", map[string]any{
-				"config_name": configName,
-				"error":       err.Error(),
-			})
-		} else {
-			sig = s
-		}
-	}
+	// recorded failure and stamps the time (R1).
+	sig := e.sign(configName, checksum, st.AgentID)
 	now := e.Now()
 	old := st.Configs[configName]
 	st.Configs[configName] = state.ConfigState{
@@ -319,6 +311,26 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 	}
 	// Retention: keep only the last MofRetention versions (brief §7.4).
 	return e.store().Retain(*st)
+}
+
+// sign returns the signature of an applied configuration (brief 7.4, R9), or "" when it
+// cannot be made: the report then says signer_unavailable.
+func (e *Engine) sign(configName, checksum, agentID string) string {
+	if e.Signer == nil {
+		return ""
+	}
+	payload, err := mofstore.MofSignaturePayload(configName, checksum, agentID)
+	if err == nil {
+		var sig string
+		if sig, err = e.Signer.Sign(payload); err == nil {
+			return sig
+		}
+	}
+	e.signerProblem = true
+	e.event(logx.EventCertProblem, logx.LevelError, "sign", "the applied configuration could not be signed", map[string]any{
+		"config_name": configName, "error": logx.Escape(err.Error()),
+	})
+	return ""
 }
 
 // recordApplyFailure records a per-config failure after a download: the failed
@@ -457,6 +469,13 @@ func (e *Engine) info(phase, msg string, extra map[string]any) {
 func (e *Engine) debug(phase, msg string, extra map[string]any) {
 	if e.Log != nil {
 		e.Log.Debug(phase, msg, extra)
+	}
+}
+
+// event logs a message with an explicit event ID.
+func (e *Engine) event(id logx.EventID, level logx.Level, phase, msg string, extra map[string]any) {
+	if e.Log != nil {
+		e.Log.Event(id, level, phase, msg, extra)
 	}
 }
 

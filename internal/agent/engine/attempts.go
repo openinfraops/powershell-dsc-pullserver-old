@@ -26,7 +26,7 @@ type applyAttempts struct {
 	// repairFailures counts the stored MOFs that failed their integrity check and
 	// could not be replaced.
 	repairFailures int
-	// integrity holds the configurations whose stored MOF failed its check.
+	// integrity holds the markers of the stored MOFs that are not trusted.
 	integrity []string
 	// errors are escaped texts for the Errors of the report.
 	errors []string
@@ -40,16 +40,16 @@ func (e *Engine) correctDrift(ctx context.Context, st *state.State, at *applyAtt
 		if checksum == "" {
 			continue
 		}
-		if !e.store().Matches(name, checksum) {
-			e.warn("integrity", "stored MOF integrity mismatch", map[string]any{"config_name": name})
-			at.integrity = append(at.integrity, name)
-			at.errors = append(at.errors, "configuration "+name+": the stored MOF is missing or altered, the drift is not corrected")
+		if f := e.store().Trusted(*st, name, checksum); f != nil {
+			// The next refresh downloads it again.
+			at.integrity = append(at.integrity, f.Marker())
+			at.errors = append(at.errors, "configuration "+name+": the stored MOF is not trusted ("+f.Reason+"), the drift is not corrected")
 			continue
 		}
 		a, err := e.applyStored(ctx, st, name, checksum)
 		at.note(a, err)
 		if err != nil {
-			e.warn("apply", "apply failed: stored configuration", map[string]any{
+			e.event(logx.EventApplyFailed, logx.LevelError, "apply", "apply failed: stored configuration", map[string]any{
 				"config_name": name,
 				"error":       logx.Escape(err.Error()),
 			})
@@ -85,7 +85,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 	for _, failure := range e.store().Verify(*st) {
 		name := failure.Name
 		repaired[name] = true
-		at.integrity = append(at.integrity, name)
+		at.integrity = append(at.integrity, failure.Marker())
 		a, err := e.applyOne(ctx, st, name)
 		if a != nil {
 			at.last = a
@@ -93,7 +93,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		if err != nil && !errors.Is(err, errRebootPending) {
 			at.repairFailures++
 			at.errors = append(at.errors, logx.Escape(err.Error()))
-			e.warn("apply", "integrity repair failed", map[string]any{
+			e.event(logx.EventIntegrity, logx.LevelError, "integrity", "the stored MOF could not be replaced", map[string]any{
 				"config_name": name,
 				"error":       logx.Escape(err.Error()),
 			})
@@ -106,7 +106,7 @@ func (e *Engine) applyRequested(ctx context.Context, st *state.State, action *Ac
 		a, err := e.applyOne(ctx, st, d.ConfigurationName)
 		at.note(a, err)
 		if err != nil && !errors.Is(err, errRebootPending) {
-			e.warn("apply", "apply failed", map[string]any{
+			e.event(logx.EventApplyFailed, logx.LevelError, "apply", "apply failed", map[string]any{
 				"config_name": d.ConfigurationName,
 				"error":       logx.Escape(err.Error()),
 			})

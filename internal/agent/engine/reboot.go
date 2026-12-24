@@ -92,13 +92,11 @@ func (e *Engine) logRebootRequest(rb *state.RebootState) {
 	fields := map[string]any{"config_name": rb.ConfigName, "checksum": rb.Checksum, "attempts": rb.Attempts}
 	switch {
 	case !e.Config.Policy.RebootIfNeeded:
-		e.warn("reboot", "reboot requested by the configuration, not started: the policy does not allow it", fields)
+		e.event(logx.EventRebootRequested, logx.LevelWarn, "reboot", "reboot requested by the configuration, not started: the policy does not allow it", fields)
 	case rb.Attempts >= maxReboots:
-		if e.Log != nil {
-			e.Log.Error("reboot", "reboot loop: the configuration still asks for a reboot, the agent stops rebooting", fields)
-		}
+		e.event(logx.EventRebootRequested, logx.LevelError, "reboot", "reboot loop: the configuration still asks for a reboot, the agent stops rebooting", fields)
 	default:
-		e.warn("reboot", "reboot requested by the configuration", fields)
+		e.event(logx.EventRebootRequested, logx.LevelWarn, "reboot", "reboot requested by the configuration", fields)
 	}
 }
 
@@ -195,12 +193,12 @@ func (e *Engine) afterReboot(ctx context.Context, st *state.State) (handled bool
 	}
 	if e.seenReboot != rb.JobID {
 		e.seenReboot = rb.JobID
-		e.warn("reboot", "reboot performed", map[string]any{"config_name": rb.ConfigName, "checksum": rb.Checksum})
+		e.event(logx.EventRebootPerformed, logx.LevelInfo, "reboot", "reboot performed", map[string]any{"config_name": rb.ConfigName, "checksum": rb.Checksum})
 	}
 	if e.Config.Policy.ActionAfterReboot != config.ActionContinue {
 		return false, e.clearReboot(st)
 	}
-	if !slices.Contains(st.ConfigNames, rb.ConfigName) || !e.store().Matches(rb.ConfigName, rb.Checksum) {
+	if !slices.Contains(st.ConfigNames, rb.ConfigName) || e.store().Trusted(*st, rb.ConfigName, rb.Checksum) != nil {
 		// The next refresh downloads what is needed.
 		e.warn("reboot", "the stored MOF cannot be applied again, waiting for the next refresh", map[string]any{"config_name": rb.ConfigName})
 		return false, e.clearReboot(st)
