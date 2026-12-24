@@ -2,21 +2,32 @@ package store
 
 import (
 	"database/sql"
+	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
 )
 
-// openTestSQLite opens a single-connection in-memory SQLite database. A
-// single connection is required: a connection pool would give each connection
-// its own private :memory: database (a modernc/sqlite gotcha).
+// openTestSQLite opens an empty SQLite database exactly as the server does: a
+// file opened by OpenDB, with foreign keys on, WAL and immediate transactions.
 func openTestSQLite(t *testing.T) *sql.DB {
 	t.Helper()
-	conn, err := sql.Open("sqlite", ":memory:")
+	conn, err := OpenDB(&config.DBConfig{Driver: "sqlite", Database: filepath.Join(t.TempDir(), "test.db")})
 	if err != nil {
-		t.Fatalf("open in-memory sqlite: %v", err)
+		t.Fatalf("open sqlite: %v", err)
 	}
-	conn.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = conn.Close() })
+	return conn
+}
+
+// openMigratedSQLite is openTestSQLite with the real schema.
+func openMigratedSQLite(t *testing.T) *sql.DB {
+	t.Helper()
+	conn := openTestSQLite(t)
+	if err := Migrate(conn, "sqlite"); err != nil {
+		t.Fatalf("Migrate: %v", err)
+	}
 	return conn
 }
 

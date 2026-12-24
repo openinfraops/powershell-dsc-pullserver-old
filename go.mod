@@ -3,7 +3,7 @@ module github.com/openinfraops/powershell-dsc-pullserver
 go 1.26.12
 
 require (
-	github.com/crewjam/saml v0.6.3
+	github.com/crewjam/saml v0.6.5
 	github.com/go-git/go-git/v5 v5.19.5
 	github.com/golang-jwt/jwt/v5 v5.4.0
 	github.com/josephspurrier/goversioninfo v1.7.0
@@ -15,6 +15,7 @@ require (
 )
 
 require (
+	code.dny.dev/ssrf v0.3.0 // indirect
 	dario.cat/mergo v1.0.0 // indirect
 	github.com/Microsoft/go-winio v0.6.2 // indirect
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect

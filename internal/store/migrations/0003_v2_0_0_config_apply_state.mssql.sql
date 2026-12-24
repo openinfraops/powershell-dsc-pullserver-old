@@ -37,13 +37,40 @@ IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'grou
     ALTER TABLE group_gate ADD approved_version NVARCHAR(128) NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_by')
-    ALTER TABLE group_gate ADD approved_by NVARCHAR(128) NULL;
+    ALTER TABLE group_gate ADD approved_by NVARCHAR(255) NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_at')
     ALTER TABLE group_gate ADD approved_at DATETIME2 NULL;
 GO
 IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'group_gate' AND COLUMN_NAME = 'approved_reason')
     ALTER TABLE group_gate ADD approved_reason NVARCHAR(MAX) NULL;
+GO
+
+-- configuration_repo_settings: last commit fully imported (see the SQLite comment).
+IF NOT EXISTS (SELECT * FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_NAME = 'configuration_repo_settings' AND COLUMN_NAME = 'last_imported_commit')
+    ALTER TABLE configuration_repo_settings ADD last_imported_commit NVARCHAR(64) NULL;
+GO
+
+-- pending_reregistrations: identity awaiting approval (see the SQLite comment).
+IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='pending_reregistrations' AND xtype='U')
+CREATE TABLE pending_reregistrations (
+    agent_id NVARCHAR(128) NOT NULL PRIMARY KEY,
+    new_agent_id NVARCHAR(128) NOT NULL DEFAULT '',
+    node_name NVARCHAR(512) NOT NULL DEFAULT '',
+    lcm_version NVARCHAR(512) NOT NULL DEFAULT '',
+    registration_type NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_thumbprint NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_subject NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_issuer NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_notbefore NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_notafter NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_public_key NVARCHAR(MAX) NOT NULL DEFAULT '',
+    certificate_key_algorithm NVARCHAR(512) NOT NULL DEFAULT '',
+    certificate_der NVARCHAR(MAX) NOT NULL DEFAULT '',
+    configuration_names NVARCHAR(MAX) NOT NULL DEFAULT '',
+    ip_address NVARCHAR(512) NOT NULL DEFAULT '',
+    requested_at DATETIME2 NULL
+);
 GO
 
 -- Every migration stamps the recorded schema version (read by the "About" page);

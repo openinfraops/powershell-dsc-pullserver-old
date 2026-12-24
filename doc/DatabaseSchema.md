@@ -6,8 +6,8 @@ This page documents the database schema for the DSC Pull Server. The same data m
 
 | Backend | Migration files | Notes |
 |---------|-----------------|-------|
-| SQLite  | `internal/store/migrations/0001_initial.sqlite.sql`, `0002_v2_0_0.sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
-| MSSQL   | `internal/store/migrations/0001_initial.mssql.sql`, `0002_v2_0_0.mssql.sql`  | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
+| SQLite  | `internal/store/migrations/0001_initial.sqlite.sql`, `0002_v2_0_0.sqlite.sql`, `0003_v2_0_0_config_apply_state.sqlite.sql` | Uses `TEXT`/`INTEGER`/`TIMESTAMP`/`BLOB`, `AUTOINCREMENT`, `CURRENT_TIMESTAMP`. |
+| MSSQL   | `internal/store/migrations/0001_initial.mssql.sql`, `0002_v2_0_0.mssql.sql`, `0003_v2_0_0_config_apply_state.mssql.sql` | Uses `NVARCHAR`/`INT IDENTITY`/`BIT`/`DATETIME`/`VARBINARY(MAX)`, `GETDATE()`. |
 
 > Type mapping (SQLite → MSSQL): `TEXT`→`NVARCHAR`, `INTEGER`→`INT`, `BOOLEAN`→`BIT`, `TIMESTAMP`→`DATETIME`, `BLOB`→`VARBINARY(MAX)`, auto-increment `INTEGER PRIMARY KEY AUTOINCREMENT`→`INT IDENTITY(1,1) PRIMARY KEY`.
 
@@ -367,6 +367,19 @@ Execution history of scheduler tasks.
 
 Index: `idx_scheduler_runs_task_started` on (`task_name`, `started_at DESC`).
 
+### `pending_reregistrations`
+**v2.0.0-rc3.** Identity presented by a node whose re-registration awaits approval; one row per node.
+
+| Column | Type | Description |
+|---|---|---|
+| agent_id | TEXT | PK, node concerned |
+| new_agent_id | TEXT | Agent id presented (differs after the loss of the LCM state) |
+| node_name, lcm_version, registration_type | TEXT | As presented |
+| certificate_* | TEXT | Certificate presented (thumbprint, subject, issuer, validity, public key, DER) |
+| configuration_names | TEXT | Requested names (JSON), applied on approval |
+| ip_address | TEXT | Source address |
+| requested_at | TIMESTAMP | Date of the request (UTC) |
+
 ### `configuration_repo_settings`
 Single-row table holding the configuration-repository sync settings.
 
@@ -385,6 +398,7 @@ Single-row table holding the configuration-repository sync settings.
 | compile_on_node_registration | BOOLEAN | Compile when a node registers   |
 | legacy_imported             | BOOLEAN  | Whether legacy config was imported |
 | updated_at                  | TIMESTAMP | Last update timestamp          |
+| last_imported_commit        | TEXT     | **v2.0.0-rc3.** Last commit fully compiled and imported. `NULL`: not recorded yet; empty: an import is owed |
 
 ### `dsc_settings`
 Single-row table (id = 1) holding the DSC server's hot-adjustable settings, modified through the admin API (`GET`/`PUT /api/v1/dsc/settings`) without a restart.

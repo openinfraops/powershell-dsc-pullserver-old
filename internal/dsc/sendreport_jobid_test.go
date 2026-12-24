@@ -109,9 +109,10 @@ func TestSendReport_OtherNodeCannotClaimJobID(t *testing.T) {
 		t.Fatalf("node B overwrote A's report content: status=%q raw=%q", status, raw)
 	}
 
-	// B must not have created its own report row either.
+	// B must not have created its own report row either (the server stores the
+	// canonical, lower-case id).
 	var count int
-	if err := database.QueryRow(`SELECT COUNT(*) FROM reports WHERE agent_id = ? AND job_id = ?`, agentB, jobID).Scan(&count); err != nil {
+	if err := database.QueryRow(`SELECT COUNT(*) FROM reports WHERE agent_id = ? AND job_id = ?`, strings.ToLower(agentB), jobID).Scan(&count); err != nil {
 		t.Fatalf("count B reports: %v", err)
 	}
 	if count != 0 {

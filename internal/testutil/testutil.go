@@ -19,6 +19,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -92,11 +93,12 @@ func SetupAgentsDB(t *testing.T) *sql.DB {
 
 // SetupMigratedDB opens an in-memory SQLite database with the full production
 // schema applied via the migration runner (the single source of truth). It is
-// used by tests that need the complete schema (all tables/columns) rather than a
+// opened the way the server opens it (file, foreign keys on, WAL, immediate
+// transactions). Used by tests that need the complete schema (all tables/columns) rather than a
 // hand-built subset.
 func SetupMigratedDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", UniqueMemoryDSN(t))
+	database, err := store.OpenDB(&config.DBConfig{Driver: "sqlite", Database: filepath.Join(t.TempDir(), "test.db")})
 	if err != nil {
 		t.Fatalf("open sqlite: %v", err)
 	}
@@ -268,6 +270,33 @@ func SetupReregDB(t *testing.T) *sql.DB {
 		}
 	}
 	if _, err := database.Exec(`INSERT OR IGNORE INTO dsc_settings (id, certificate_rotation_enabled, certificate_renewal_days, legacy_imported, reregistration_mode, ephemeral_reregistration_mode, registration_validation_mode) VALUES (1, 0, 30, 1, 'deny', 'allow', 'lax')`); err != nil {
+		t.Fatalf("seed dsc_settings: %v", err)
+	}
+
+	old := config.Current
+	config.Current = &config.AppConfig{
+		Database:      config.DBConfig{Driver: "sqlite"},
+		DSCPullServer: config.HTTPConfig{RegistrationKey: "test-registration-key", EnableClientCertValidation: config.Ptr(false)},
+		WebUI:         config.HTTPConfig{TrustedProxies: []string{}},
+	}
+	t.Cleanup(func() {
+		// The register handler may leave an async recompile goroutine reading the
+		// shared config; await it before restoring so teardown is deterministic.
+		service.WaitForCompiles(10 * time.Second)
+		config.Current = old
+	})
+	store.SetShared(database)
+	return database
+}
+
+// SetupReregServerDB opens the production database (see SetupMigratedDB) with the
+// settings used by the re-registration policy tests, and injects it as the shared
+// DB with a minimal app config.
+func SetupReregServerDB(t *testing.T) *sql.DB {
+	t.Helper()
+	database := SetupMigratedDB(t)
+	t.Cleanup(func() { store.SetShared(nil) })
+	if _, err := database.Exec(`UPDATE dsc_settings SET certificate_rotation_enabled = 0, certificate_renewal_days = 30, legacy_imported = 1, reregistration_mode = 'deny', ephemeral_reregistration_mode = 'allow', registration_validation_mode = 'lax', quarantine_enabled = 0 WHERE id = 1`); err != nil {
 		t.Fatalf("seed dsc_settings: %v", err)
 	}
 

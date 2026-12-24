@@ -138,11 +138,20 @@ func TestMSSQL_EndToEnd(t *testing.T) {
 		t.Fatal("RunRolloutMonitor returned an empty summary")
 	}
 
-	// 7. Force, then freeze, then re-open the gate, reading the state each time.
+	// 7. Force, freeze, then unfreeze the gate, reading the state each time.
+	// Unfreezing evaluates the gate again: it returns to what the monitor decided,
+	// closed here because canary depends on pilot, which has proven nothing.
+	g, err := GetGroupGate(db, gid1)
+	if err != nil {
+		t.Fatalf("GetGroupGate (evaluated): %v", err)
+	}
+	if g.State != GateStateClosed {
+		t.Fatalf("gate state after the monitor = %q, want %q", g.State, GateStateClosed)
+	}
 	if err := ForceGroupGateOpen(db, "mssql", gid1, actor, "promote canary"); err != nil {
 		t.Fatalf("ForceGroupGateOpen: %v", err)
 	}
-	g, err := GetGroupGate(db, gid1)
+	g, err = GetGroupGate(db, gid1)
 	if err != nil {
 		t.Fatalf("GetGroupGate (forced): %v", err)
 	}
@@ -166,8 +175,8 @@ func TestMSSQL_EndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetGroupGate (unfrozen): %v", err)
 	}
-	if g.State != GateStateOpen {
-		t.Fatalf("gate state after unfreeze = %q, want %q", g.State, GateStateOpen)
+	if g.State != GateStateClosed || g.FrozenManually {
+		t.Fatalf("gate state after unfreeze = %q (frozen_manually=%v), want %q", g.State, g.FrozenManually, GateStateClosed)
 	}
 
 	// 8. Record a report + drift event (open), then resolve it, reading each back.

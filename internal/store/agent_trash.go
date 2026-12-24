@@ -79,6 +79,11 @@ func purgeAgentTx(tx *sql.Tx, id string) error {
 		`DELETE FROM agent_ips WHERE agent_id = ?`,
 		`DELETE FROM node_properties WHERE node_id = ?`,
 		`DELETE FROM error_occurrences WHERE node_id = ?`,
+		`DELETE FROM ring_deployment_members WHERE agent_id = ?`,
+		`DELETE FROM agent_group_assignments WHERE agent_id = ?`,
+		`DELETE FROM drift_events WHERE agent_id = ?`,
+		`DELETE FROM drift_state WHERE agent_id = ?`,
+		`DELETE FROM pending_reregistrations WHERE agent_id = ?`,
 	} {
 		if _, err := tx.Exec(q, id); err != nil {
 			return err

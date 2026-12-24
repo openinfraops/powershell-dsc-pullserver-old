@@ -203,8 +203,8 @@ func TestUpsertAgent_ConfigApplyStateTransition(t *testing.T) {
 	// Pre-enrolment: the TEMP-identity agent is inserted with state
 	// waiting_for_registration and no config_apply_state column -> 'unknown'.
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, last_communication, state) VALUES (?, ?, ?, ?)`,
-		agentId, "NODE", "0000-00-01 00:00:00", "waiting_for_registration")
-	if got := readApplyStateRowValue(t, database, agentId); got != store.ConfigApplyStateUnknown {
+		"TEMP-node", "NODE", "0000-00-01 00:00:00", "waiting_for_registration")
+	if got := readApplyStateRowValue(t, database, "TEMP-node"); got != store.ConfigApplyStateUnknown {
 		t.Fatalf("pre-enrolled node config_apply_state = %q, want unknown", got)
 	}
 

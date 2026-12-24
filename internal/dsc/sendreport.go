@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -41,6 +42,7 @@ type sendReportFlow struct {
 	driftCfg           store.DriftConfig
 	tx                 *sql.Tx
 	txFailed           bool
+	refused            bool // the report was refused on purpose, not lost
 	reportId           int64
 }
 
@@ -134,6 +136,21 @@ func (f *sendReportFlow) beginTx() bool {
 	return true
 }
 
+// reportWriterMu queues the reports on SQLite, which has a single writer. SQLite
+// itself does not queue: under a burst, some transactions keep missing the lock
+// until busy_timeout expires.
+var reportWriterMu sync.Mutex
+
+// lockReportWriter waits for this report's turn and returns the release function.
+// SQL Server handles concurrent writers itself.
+func lockReportWriter() func() {
+	if config.Current != nil && store.IsMSSQL(config.Current.Database.Driver) {
+		return func() {}
+	}
+	reportWriterMu.Lock()
+	return reportWriterMu.Unlock
+}
+
 // writeReportRow writes the report row (update of an owned job, refusal of a
 // foreign job, or insert of a new job) inside the transaction. The DSC job_id
 // ownership check (GHSA-j7jm-8j59-cf2x) is preserved.
@@ -149,9 +166,13 @@ func (f *sendReportFlow) writeReportRow() {
 	var owned, foreign int
 	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id = ?`, report.JobId, agentId).Scan(&owned); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error SELECT COUNT (owned) on reports: %v", err))
+		f.txFailed = true
+		return
 	}
 	if err := f.tx.QueryRow(`SELECT COUNT(*) FROM reports WHERE job_id = ? AND agent_id <> ?`, report.JobId, agentId).Scan(&foreign); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error SELECT COUNT (foreign) on reports: %v", err))
+		f.txFailed = true
+		return
 	}
 	switch {
 	case owned > 0:
@@ -189,6 +210,7 @@ func (f *sendReportFlow) writeReportRow() {
 		}
 	case foreign > 0:
 		slog.Warn(fmt.Sprintf("[SENDREPORT] Refusing job_id=%q for agent_id=%q: already owned by another node", report.JobId, agentId))
+		f.refused = true
 		f.txFailed = true
 	default:
 		slog.Info(fmt.Sprintf("[SENDREPORT] Inserting report in database: agent_id=%s, job_id=%s, operation_type=%s", agentId, report.JobId, report.OperationType))
@@ -245,7 +267,7 @@ func (f *sendReportFlow) applyNodeState() {
 			state = "Success"
 			reportedOK = true
 		}
-		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = ? WHERE agent_id = ?", hasError, state, f.agentId)
+		_, err := f.tx.Exec("UPDATE agents SET has_error_last_report = ?, state = CASE WHEN LOWER(COALESCE(state, '')) = 'pending_reregistration' THEN state ELSE ? END WHERE agent_id = ?", hasError, state, f.agentId)
 		if err != nil {
 			slog.Error(fmt.Sprintf("[SENDREPORT] Error updating has_error_last_report/state: %v", err))
 			f.txFailed = true
@@ -270,23 +292,47 @@ func (f *sendReportFlow) applyNodeState() {
 }
 
 // finalizeTx commits the transaction after applying the reboot state and the
-// error groups, or rolls it back when any step failed.
-func (f *sendReportFlow) finalizeTx() {
+// error groups, or rolls it back when any step failed. It returns false when the
+// report could not be stored.
+func (f *sendReportFlow) finalizeTx() bool {
 	if f.txFailed {
 		_ = f.tx.Rollback()
 		slog.Warn(fmt.Sprintf("[SENDREPORT] Transaction rolled back (report not persisted): agent_id=%s, job_id=%s", f.agentId, f.report.JobId))
-		return
+		return f.refused
 	}
 	// Update of the derived reboot state, in the same transaction.
 	if err := store.ApplyRebootReportState(f.tx, f.agentId, f.rebootRequested, f.requester, f.now, f.thr, f.win); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error applying reboot report state: %v", err))
 		_ = f.tx.Rollback()
+		return false
 	} else if err := applyErrorGroups(f.tx, f.agentId, f.report, f.now, f.reportId, f.driftCfg); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error applying error groups: %v", err))
 		_ = f.tx.Rollback()
+		return false
 	} else if err := f.tx.Commit(); err != nil {
 		slog.Error(fmt.Sprintf("[SENDREPORT] Error committing transaction: %v", err))
+		return false
 	}
+	return true
+}
+
+// store writes the report and the state it implies in one transaction. It returns
+// false when the report could not be stored.
+func (f *sendReportFlow) store() bool {
+	defer lockReportWriter()()
+	if !f.beginTx() {
+		return false
+	}
+	f.writeReportRow()
+	f.touchAgentHeartbeat()
+	f.applyNodeState()
+	return f.finalizeTx()
+}
+
+// respondNotStored tells the node that its report was not recorded, so that the
+// loss is visible on the node and in the HTTP metrics.
+func (f *sendReportFlow) respondNotStored() {
+	http.Error(f.w, "Report not stored", http.StatusInternalServerError)
 }
 
 // respond signals a certificate rotation if applicable and writes the DSC
@@ -318,14 +364,10 @@ func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
 		// as not to leave an inconsistent partial state between reports.reboot_requested and
 		// agents.reboot_*.
 		f.initRuntime()
-		if !f.beginTx() {
-			f.respond()
+		if !f.store() {
+			f.respondNotStored()
 			return
 		}
-		f.writeReportRow()
-		f.touchAgentHeartbeat()
-		f.applyNodeState()
-		f.finalizeTx()
 		f.respond()
 	}
 }

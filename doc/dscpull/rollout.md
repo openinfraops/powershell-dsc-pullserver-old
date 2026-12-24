@@ -228,7 +228,7 @@ dev ──► rec ──► val ──► prod
 | Control | Scope | How | Effect | Audit action |
 | --- | --- | --- | --- | --- |
 | **Force open** | one ring, **current version only** | `POST /api/v1/rollout/gates/{id}/force`, reason required | the ring is served now; the force expires when the ring moves to a newer version | `rollout.gate.force` |
-| **Freeze / unfreeze** | one ring | `POST .../freeze`, `POST .../unfreeze` | the ring is held until explicitly unfrozen; the monitor never clears a manual freeze | `rollout.gate.manual_freeze` |
+| **Freeze / unfreeze** | one ring | `POST .../freeze`, `POST .../unfreeze` | the ring is held until explicitly unfrozen; the monitor never clears a manual freeze. Unfreezing re-evaluates the gate: the ring opens only if its conditions are met | `rollout.gate.manual_freeze`, `rollout.gate.unfreeze` |
 | **Global pause** | all rings and Orphaned | `PUT /api/v1/rollout/pause` with `{"paused": true}` | stops everything cleanly without opening any gate | `rollout.pause`, `rollout.resume` |
 | **Maintenance** | one node | `PUT /api/v1/agents/{id}/maintenance` with `{"maintenance": true, "reason": "..."}` | the node keeps what it has, is never given an update, and is excluded from gate counts | `agent.maintenance.enter`, `.exit` |
 | **Force assignment** | one node | `PUT /api/v1/agents/{id}/group` | puts the node in a chosen ring (reason required); `group_id: null` returns it to rule-based membership | `group.force.set`, `group.force.clear` |
@@ -370,7 +370,8 @@ Check the result on `/web/rings/rollout`: `dev` is open, `prod` is closed with a
 | `403` on `ConfigurationContent` or `ModuleContent` | node quarantined or its ring is gated | Same as above; this is expected. |
 | A ring awaited the observation window and stays closed | the monitor has not yet observed it for `observation_minutes` | Wait one monitor interval; check the `observation_minutes` policy. |
 | A node tagged in bulk is still quarantined | (pre-2.0.0) bulk tag did not refresh the state | On 2.0.0 the bulk path refreshes quarantine; if it still shows quarantined, re-tag or force it into a ring. |
-| A ring froze by itself | more than `failure_tolerance_percent` of its nodes fail | Fix the cause, then unfreeze (the auto-freeze clears when the ratio returns below the threshold). |
+| A ring froze by itself | more than `failure_tolerance_percent` of its nodes fail to apply the **current** version | Publish a corrected version: failures of the previous one no longer count, and the ring opens under the usual conditions. |
+| A ring cannot be deleted (`409`) | another ring depends on it | Remove that dependency first. |
 
 ## 13. Summary of known limitations
 

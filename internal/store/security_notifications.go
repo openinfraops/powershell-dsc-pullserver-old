@@ -68,9 +68,10 @@ func sensitiveSecurityNotification(action, details string) (severity string, ok 
 	}
 	// The re-registration policy records every attempt (allowed, pending, proof,
 	// …). Only the events that need review surface a notification: a refused
-	// re-registration (outcome=denied) or a failed proof (outcome=proof_failed).
+	// re-registration (outcome=denied), a failed proof (outcome=proof_failed) or a
+	// request that awaits approval (outcome=pending).
 	if action == "agent.reregistration" {
-		if !strings.Contains(details, "outcome=denied") && !strings.Contains(details, "outcome=proof_failed") {
+		if !strings.Contains(details, "outcome=denied") && !strings.Contains(details, "outcome=proof_failed") && !strings.Contains(details, "outcome=pending") {
 			return "", false
 		}
 	}

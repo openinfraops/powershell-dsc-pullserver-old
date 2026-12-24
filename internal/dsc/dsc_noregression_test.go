@@ -22,82 +22,12 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// setupDSCRegisterDB creates an in-memory SQLite DB in shared cache
-// (cache=shared) with all tables needed by the DSC registration flow, including
-// those re-attached by migrateTempAgentToRealID (agent_tags, agent_ips,
-// node_properties). The shared cache guarantees that all pool connections see the
-// same schema and data.
+// setupDSCRegisterDB opens the production database and injects it with the config
+// the registration handler needs.
 func setupDSCRegisterDB(t *testing.T) *sql.DB {
 	t.Helper()
-	database, err := sql.Open("sqlite", testutil.UniqueMemoryDSN(t))
-	if err != nil {
-		t.Fatalf("open sqlite: %v", err)
-	}
-	t.Cleanup(func() {
-		database.Close()
-		store.SetShared(nil)
-	})
-
-	for _, stmt := range []string{
-		`CREATE TABLE agents (
-			agent_id TEXT PRIMARY KEY,
-			node_name TEXT,
-			lcm_version TEXT,
-			registration_type TEXT,
-			certificate_thumbprint TEXT,
-			certificate_subject TEXT,
-			certificate_issuer TEXT,
-			certificate_notbefore TEXT,
-			certificate_notafter TEXT,
-			certificate_public_key TEXT,
-			certificate_key_algorithm TEXT,
-			registered_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			last_communication TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			has_error_last_report BOOLEAN DEFAULT 0,
-			needs_recompile INTEGER DEFAULT 0,
-			force_cert_rotation INTEGER DEFAULT 0,
-			deleted_at TIMESTAMP NULL,
-			deleted_by TEXT NULL,
-			state TEXT,
-			config_apply_state TEXT NOT NULL DEFAULT 'unknown',
-			config_apply_checked_at TIMESTAMP NULL,
-			reboot_pending INTEGER DEFAULT 0,
-			reboot_pending_since TIMESTAMP NULL,
-			reboot_requested_by TEXT NULL,
-			reboot_loop INTEGER DEFAULT 0,
-			reboot_request_count INTEGER DEFAULT 0,
-			persistent INTEGER DEFAULT 0,
-			reregistration_window_until TIMESTAMP NULL,
-			maintenance INTEGER DEFAULT 0,
-			maintenance_reason TEXT NULL,
-			maintenance_since TIMESTAMP NULL,
-			effective_group_id INTEGER NULL,
-			quarantined INTEGER NOT NULL DEFAULT 0
-		)`,
-		`CREATE TABLE agent_configurations (
-			agent_id TEXT,
-			configuration_name TEXT,
-			PRIMARY KEY (agent_id, configuration_name)
-		)`,
-		`CREATE TABLE configuration_model (
-			id INTEGER PRIMARY KEY AUTOINCREMENT,
-			name TEXT NOT NULL,
-			original_name TEXT,
-			previous_id INTEGER,
-			upload_date TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
-			uploaded_by TEXT NOT NULL,
-			mof_file BLOB NOT NULL,
-			mof_sha256 TEXT NULL,
-			last_usage TIMESTAMP
-		)`,
-		`CREATE TABLE agent_tags (agent_id TEXT)`,
-		`CREATE TABLE agent_ips (agent_id TEXT)`,
-		`CREATE TABLE node_properties (node_id TEXT)`,
-	} {
-		if _, err := database.Exec(stmt); err != nil {
-			t.Fatalf("create table: %v", err)
-		}
-	}
+	database := testutil.SetupMigratedDB(t)
+	t.Cleanup(func() { store.SetShared(nil) })
 
 	old := config.Current
 	config.Current = &config.AppConfig{

@@ -520,6 +520,7 @@ func configurationRepoSyncTask(repoSettings store.ConfigurationRepoSettings) ser
 		Interval:    interval,
 		Run: func(dbConn *sql.DB, driver string) (string, error) {
 			runConfig := repoCfg
+			runConfig.ImportedCommit = store.ImportedCommitMarker{DB: dbConn}
 			// Compilation context resolution is lazy: the repository is
 			// synchronized first, and node properties are only resolved if the
 			// repository has changed (actual compilation).

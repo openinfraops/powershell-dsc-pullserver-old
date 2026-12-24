@@ -918,6 +918,7 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		config.NodeContexts = contexts
+		config.ImportedCommit = store.ImportedCommitMarker{DB: database}
 		changed, err := service.RunConfigurationRepoSync(config, func(compiled []service.CompiledConfiguration) (int, error) {
 			return store.ImportCompiledConfigurationsAndAssign(database, compiled, nodeAgentIDs)
 		})
@@ -930,7 +931,9 @@ func SchedulerRunConfigurationRepoAPIHandler(dbConn *sql.DB) http.HandlerFunc {
 		// A global recompute recompiles all configurations from the current state:
 		// nodes whose config was marked obsolete are now up to date.
 		if changed > 0 {
-			_, _ = database.Exec(`UPDATE agents SET needs_recompile = 0`)
+			if _, err := database.Exec(`UPDATE agents SET needs_recompile = 0`); err != nil {
+				logs.Errorf("[CONFIGURATION REPO] Error clearing needs_recompile: %v", err)
+			}
 		}
 		message := fmt.Sprintf("Updated configurations: %d", changed)
 		_ = store.InsertAudit(database, driver, schedulerActorEmail(r, database), "run", "scheduler_task", "Manual run: "+schedulerTaskConfigurationRepoSync+", "+message, r.RemoteAddr)

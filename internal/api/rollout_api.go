@@ -394,7 +394,15 @@ func RolloutGateUnfreezeHandler(s *store.RolloutStore) http.HandlerFunc {
 			badRequestError(w, r, "rollout: unfreeze gate", err)
 			return
 		}
-		writeJSON(w, map[string]interface{}{"status": "open"})
+		// The ring is not necessarily open: report the state it has without the
+		// freeze.
+		gate, err := store.GetGroupGate(database, id)
+		if err != nil {
+			logs.Errorf("rollout: read gate after unfreeze: %v", err)
+			http.Error(w, "DB query error", http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]interface{}{"status": gate.State})
 	}
 }
 

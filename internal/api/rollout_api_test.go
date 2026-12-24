@@ -272,6 +272,9 @@ func TestRolloutGateFreezeHandler_Unfreeze(t *testing.T) {
 	if gate.FrozenManually {
 		t.Fatalf("expected unfreeze to clear frozen_manually")
 	}
+	if want := `{"status":"` + gate.State + `"}`; strings.TrimSpace(w2.Body.String()) != want {
+		t.Fatalf("unfreeze answered %s, want %s", w2.Body.String(), want)
+	}
 }
 
 // TestRolloutDependencyAddHandler_RejectsCycle verifies dependency edges are

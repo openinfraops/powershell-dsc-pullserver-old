@@ -28,6 +28,17 @@ func ModuleDownloadHandler(db *sql.DB) http.HandlerFunc {
 		// with no resolvable node (mTLS off, bypass mode) are left unchanged. A
 		// database error on a serving path fails closed (F9/F20).
 		if agentID := agentIDForRequestCert(r, db); agentID != "" {
+			awaiting, err := store.AgentAwaitsApproval(db, agentID)
+			if err != nil {
+				slog.Error(fmt.Sprintf("[MODULECONTENT] Error reading the state of agentId=%q: %v", agentID, err))
+				http.Error(w, "Service Unavailable", http.StatusServiceUnavailable)
+				return
+			}
+			if awaiting {
+				slog.Warn(fmt.Sprintf("[MODULECONTENT] Refusing module to agentId=%q: re-registration awaits approval", agentID))
+				http.Error(w, "Forbidden", http.StatusForbidden)
+				return
+			}
 			quarantined, err := store.AgentQuarantineState(db, agentID)
 			if err != nil {
 				slog.Error(fmt.Sprintf("[MODULECONTENT] Error checking quarantine for agentId=%q: %v", agentID, err))

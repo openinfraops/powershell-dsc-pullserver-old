@@ -155,40 +155,48 @@ The versions below were scoped together. Each item is **additive** and, where
 relevant, off or neutral by default, so it does not change how existing nodes are
 classified or released (see the 2.0.0 stability contract).
 
-### 2.1 — Identity and alerts
+### 2.1 — Agent, roles and preparation for several instances
 
-- [ ] Identity-provider layer shared by all providers (one account model, provider binding, stable subject identifier, no email-based matching by default).
-- [ ] OpenID Connect sign-in (Entra ID, Okta, Keycloak) alongside SAML.
-- [ ] LDAP / LDAPS sign-in and group lookup.
-- [ ] Roles beyond admin and user: **read-only**, **operator**, **administrator**, **auditor**, with scoped API tokens. Proposed permissions, to be confirmed in the 2.1 design:
-  - read-only: view nodes, rings, reports, drift; no change, no secrets;
-  - operator: everything read-only plus trigger a synchronisation, acknowledge alerts, pause or resume a ring; cannot edit tags, rules, rings, rollout policies or forced assignments, and cannot force a gate open;
-  - administrator: all of the above plus tags, rules, rings, policies, forced assignments, settings, users;
-  - auditor: read the audit log and reports; no configuration content and no secrets.
-- [ ] Outbound webhooks for alerts (drift, gate state changes, quarantine, security notifications), with signed payloads and retries.
+- [ ] Windows agent `dsc-agent`, first version (unsigned).
+- [ ] Roles: **viewer**, **operator**, **auditor**, **administrator**. The operator
+  publishes modules and MOFs, releases nodes from quarantine and approves
+  re-registrations.
+- [ ] Preparation for load balancing: a worker role option and module
+  synchronisation.
+- [ ] Readable revision labels and per-node history.
+- [ ] Rollout: ring membership and checksums computed once per request.
+- [ ] Security and quality fixes.
 
-### 2.2 — Change control and trust
+### 2.2 — Identity providers and web load balancing
 
-- [ ] Change freeze (maintenance window that blocks configuration updates and repository synchronisation), unlocked by an administrator after MFA step-up.
-- [ ] Per-node enrollment key (authenticates a node; does not reclassify nodes that already have tags).
-- [ ] Incremental compilation: compile only the nodes whose source files changed (Git diff of the previous and current commit passed to the compile script, which answers "already up to date" otherwise); an administrator-forced synchronisation and a "compile all" flag ignore the check.
-- [ ] Hash-chained audit log (tamper evidence).
+- [ ] OpenID Connect sign-in (Entra ID, Okta, Keycloak) and LDAP / LDAPS sign-in,
+  alongside SAML.
+- [ ] Vault connector.
+- [ ] Worker lease and task queue; web load balancing.
+- [ ] Explanation of errors by an AI service (optional).
 
-### 2.3 — Operations and ephemeral nodes
+### 2.3 — Worker load balancing
 
-- [ ] Ephemeral nodes: pool tokens that carry the tag, so autoscaled or short-lived nodes enrol without per-node approval.
-- [ ] Key rotation procedures.
-- [ ] Backup and restore.
-- [ ] Grafana dashboards and metrics documentation.
-- [ ] Multi-instance operation.
-- [ ] Waves inside a ring.
-- [ ] Pre-publication checks on configuration changes.
-- [ ] Terraform provider or module.
+- [ ] Several workers sharing the task queue.
 
-### 3.0 — DSC v3 agent
+### 2.4 — Advanced agent
 
-- [ ] A DSC v3 agent that reuses the server stack and infrastructure already built, reproducing the logic of the Local Configuration Manager (pull, apply, report).
-- DSC v3 is reserved for 3.0; it is not part of 2.x.
+- [ ] Reboot windows, repairs, signed updates and signed MOFs.
+
+### 3.0 — DSC v3
+
+- [ ] DSC v3 support. It is not part of 2.x.
+
+### Later, not scheduled
+
+- Outbound webhooks for alerts, with signed payloads and retries.
+- Change freeze (maintenance window for configuration updates).
+- Per-node enrollment key; pool tokens for ephemeral nodes.
+- Incremental compilation: compile only the nodes whose source files changed.
+- Hash-chained audit log; key rotation procedures.
+- Backup and restore.
+- Waves inside a ring; pre-publication checks on configuration changes.
+- Grafana dashboards; Terraform provider or module.
 
 ## Out of scope
 

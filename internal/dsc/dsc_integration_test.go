@@ -549,7 +549,8 @@ func TestConfigurationContent_404_ConfigNotBound(t *testing.T) {
 	thumb := thumbprintOf(t, cert)
 	testutil.MustExec(t, database, `INSERT INTO agents (agent_id, node_name, certificate_thumbprint, state) VALUES (?, ?, ?, ?)`,
 		dscAgentID, dscNodeName, thumb, "compliant")
-	// No agent_configurations row: the configuration is not bound to the node.
+	// The configuration exists but no agent_configurations row binds it to the node.
+	testutil.MustExec(t, database, `INSERT INTO configuration_model (name, uploaded_by, mof_file) VALUES (?, 'test', ?)`, dscConfigName, []byte("mof"))
 
 	req := httptest.NewRequest(http.MethodGet,
 		"/PSDSCPullServer.svc/Nodes(AgentId='"+dscAgentID+"')/Configurations(ConfigurationName='"+dscConfigName+"')/ConfigurationContent",
@@ -832,9 +833,9 @@ func TestRegisterHandler_NoConfigLink_WhenAgentNotCreated(t *testing.T) {
 	rec := httptest.NewRecorder()
 	RegisterHandler(database)(rec, dscRegisterRequest(t, body, dscRegAgentID, cert))
 
-	// The handler returns 200 even if the upsert fails (the error is only logged).
-	if rec.Code != http.StatusOK {
-		t.Fatalf("expected 200, got %d (body: %s)", rec.Code, rec.Body.String())
+	// The node must not believe it is registered.
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("expected 500, got %d (body: %s)", rec.Code, rec.Body.String())
 	}
 
 	var cfgCount int

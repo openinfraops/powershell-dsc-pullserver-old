@@ -2,6 +2,7 @@ package api
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strconv"
@@ -247,6 +248,10 @@ func GroupDeleteHandler(s *store.GroupStore) http.HandlerFunc {
 			return
 		}
 		if err := s.DeleteGroup(id); err != nil {
+			if errors.Is(err, store.ErrGroupHasDependents) {
+				http.Error(w, "Another ring depends on this one: remove that dependency first", http.StatusConflict)
+				return
+			}
 			logs.Errorf("GroupDeleteHandler: DB delete error: %s", err.Error())
 			http.Error(w, "Internal error", http.StatusInternalServerError)
 			return

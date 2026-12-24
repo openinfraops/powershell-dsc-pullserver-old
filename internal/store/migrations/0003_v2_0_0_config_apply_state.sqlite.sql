@@ -57,6 +57,43 @@ ALTER TABLE group_gate ADD COLUMN approved_by TEXT NULL;
 ALTER TABLE group_gate ADD COLUMN approved_at TIMESTAMP NULL;
 ALTER TABLE group_gate ADD COLUMN approved_reason TEXT NULL;
 
+-- configuration_repo_settings: commit whose configurations were all compiled and
+-- imported. The scheduled sync compares it with the checkout, so a commit that
+-- was fetched but not imported (failed compile, single-node compile) is retried.
+--   NULL : not recorded yet (database that predates the column)
+--   ''   : an import is owed
+ALTER TABLE configuration_repo_settings ADD COLUMN last_imported_commit TEXT NULL;
+
+-- Indexes that the SQL Server schema already has (see 0001_initial.mssql.sql).
+CREATE INDEX IF NOT EXISTS idx_reports_job_id ON reports(job_id);
+CREATE INDEX IF NOT EXISTS idx_configuration_model_name ON configuration_model(name);
+CREATE INDEX IF NOT EXISTS idx_configuration_model_original_name ON configuration_model(original_name);
+CREATE INDEX IF NOT EXISTS idx_agent_configurations_configuration_name ON agent_configurations(configuration_name);
+CREATE INDEX IF NOT EXISTS idx_agents_state ON agents(state);
+CREATE INDEX IF NOT EXISTS idx_modules_name ON modules(name);
+
+-- pending_reregistrations: identity presented by a node whose re-registration
+-- awaits approval. The node keeps its current identity until then. At most one
+-- request per node; the latest replaces the previous one.
+CREATE TABLE IF NOT EXISTS pending_reregistrations (
+    agent_id TEXT NOT NULL PRIMARY KEY,
+    new_agent_id TEXT NOT NULL DEFAULT '',
+    node_name TEXT NOT NULL DEFAULT '',
+    lcm_version TEXT NOT NULL DEFAULT '',
+    registration_type TEXT NOT NULL DEFAULT '',
+    certificate_thumbprint TEXT NOT NULL DEFAULT '',
+    certificate_subject TEXT NOT NULL DEFAULT '',
+    certificate_issuer TEXT NOT NULL DEFAULT '',
+    certificate_notbefore TEXT NOT NULL DEFAULT '',
+    certificate_notafter TEXT NOT NULL DEFAULT '',
+    certificate_public_key TEXT NOT NULL DEFAULT '',
+    certificate_key_algorithm TEXT NOT NULL DEFAULT '',
+    certificate_der TEXT NOT NULL DEFAULT '',
+    configuration_names TEXT NOT NULL DEFAULT '',
+    ip_address TEXT NOT NULL DEFAULT '',
+    requested_at TIMESTAMP NULL
+);
+
 -- Every migration stamps the recorded schema version (read by the "About" page);
 -- the release workflow requires it from the highest-numbered one.
 UPDATE dsc_infra_info SET db_version = '2.0.0', updated_at = CURRENT_TIMESTAMP WHERE id = 1;

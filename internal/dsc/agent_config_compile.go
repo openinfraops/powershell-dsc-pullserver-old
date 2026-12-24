@@ -49,6 +49,7 @@ func compileNodeConfig(database *sql.DB, agentId, nodeName string) error {
 		RepositoryPassword:          repoSettings.RepositoryPassword,
 		SecretCertificateFile:       config.SecretCertFile(),
 		SecretCertificateThumbprint: config.SecretCertThumbprint(),
+		ImportedCommit:              store.ImportedCommitMarker{DB: database},
 	}
 	// Node's CURRENT certificate (DER base64) used to encrypt the MOF
 	// credentials. Empty if unavailable/stale (the compiler will then inject
@@ -87,9 +88,17 @@ func TriggerNodeRecompileAsync(dbConn *sql.DB, agentId, nodeName string) {
 			logs.Errorf("[RECOMPILE] Compilation failed for %s: %v", nodeName, err)
 			return
 		}
-		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, agentId)
+		clearNeedsRecompile(dbConn, agentId)
 		logs.Infof("[RECOMPILE] Compilation completed for %s", nodeName)
 	}()
+}
+
+// clearNeedsRecompile records that a node's configuration is up to date. On error
+// the flag stays set, so the node is compiled again.
+func clearNeedsRecompile(dbConn *sql.DB, agentID string) {
+	if _, err := dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, agentID); err != nil {
+		logs.Errorf("[RECOMPILE] Error clearing needs_recompile for %s: %v", agentID, err)
+	}
 }
 
 // RecompileTarget identifies a node whose configuration must be recompiled, used
@@ -118,7 +127,7 @@ func TriggerNodeRecompilesAsync(dbConn *sql.DB, targets []RecompileTarget) {
 				finish()
 				continue
 			}
-			_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 0 WHERE agent_id = ?`, t.AgentID)
+			clearNeedsRecompile(dbConn, t.AgentID)
 			logs.Infof("[RECOMPILE] Compilation completed for %s", t.NodeName)
 			finish()
 		}

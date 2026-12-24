@@ -40,11 +40,14 @@ function renderNodeActionBlock() {
             if (reregMode === 'window') {
                 html += '<button id="open-rereg-window-btn" class="btn btn-outline-warning btn-sm mr-1">Open re-registration window</button>';
             }
-            if (String(state.agent.state || '').toLowerCase() === 'pending_reregistration') {
-                html += '<button id="approve-rereg-btn" class="btn btn-success btn-sm mr-1">Approve re-registration</button>';
-            }
         } else {
             html += '<button id="mark-persistent-btn" class="btn btn-outline-secondary btn-sm mr-1">Make persistent</button>';
+        }
+        if (awaitsReregApproval(state.agent)) {
+            html += '<button id="approve-rereg-btn" class="btn btn-success btn-sm mr-1">Approve re-registration</button>';
+        }
+        if (state.agent.pending_reregistration) {
+            html += '<button id="reject-rereg-btn" class="btn btn-outline-danger btn-sm mr-1">Reject re-registration</button>';
         }
     }
     // Maintenance (#: freeze the node): enter/exit maintenance. Admin only.
@@ -123,17 +126,31 @@ $(document).on('click', '#exit-maintenance-btn', function() {
     });
 });
 
+// A re-registration awaits approval, either as a recorded request or, for a node
+// put on hold by an earlier version, through its state.
+function awaitsReregApproval(agent) {
+    return !!agent.pending_reregistration || String(agent.state || '').toLowerCase() === 'pending_reregistration';
+}
+
 // Info block about the persistence / re-registration policy (#87):
 // "pending approval" state and open re-registration window.
 function renderReregBlock() {
     if (!state.agent) return '';
     const a = state.agent;
     let html = '';
-    const isPending = String(a.state || '').toLowerCase() === 'pending_reregistration';
-    if (isPending) {
+    const pending = a.pending_reregistration;
+    if (pending) {
         html += '<div class="alert alert-warning py-2 px-3 mt-2" style="max-width:520px;">' +
             '<strong>⏳ Pending re-registration approval</strong>' +
-            '<div class="small">This persistent node attempted to re-register; its configuration is not served until an admin approves it.</div>' +
+            '<div class="small">A machine asks to take the identity of this node. The node keeps working with its current certificate. Approve only if you recognise the request:</div>' +
+            '<div class="small">Certificate: <code>' + escapeHtml(pending.certificate_thumbprint) + '</code> ' + escapeHtml(pending.certificate_subject) + '</div>' +
+            '<div class="small">Agent id: <code>' + escapeHtml(pending.new_agent_id) + '</code></div>' +
+            '<div class="small">IP: ' + escapeHtml(pending.ip_address) + ' · ' + escapeHtml(formatDateTime(pending.requested_at)) + '</div>' +
+            '</div>';
+    } else if (awaitsReregApproval(a)) {
+        html += '<div class="alert alert-warning py-2 px-3 mt-2" style="max-width:520px;">' +
+            '<strong>⏳ Pending re-registration approval</strong>' +
+            '<div class="small">This node re-registered with another certificate; its configuration is not served until an admin approves it.</div>' +
             '</div>';
     }
     const reregMode = (state.dscSettings && state.dscSettings.reregistration_mode || 'deny').toLowerCase();
@@ -375,16 +392,42 @@ $(document).on('click', '#open-rereg-window-btn', function() {
 $(document).on('click', '#approve-rereg-btn', function() {
     const nodeId = getNodeIdFromUrl();
     if (!nodeId) return;
-    if (!confirm('Approve the pending re-registration of this persistent node?')) return;
+    if (!confirm('Approve the pending re-registration of this node?')) return;
+    const pending = state.agent && state.agent.pending_reregistration;
     $.ajax({
         url: '/api/v1/agents/' + encodeURIComponent(nodeId) + '/approve-reregistration',
         type: 'POST',
-        success: function() {
+        contentType: 'application/json',
+        data: JSON.stringify({ certificate_thumbprint: pending ? pending.certificate_thumbprint : '' }),
+        success: function(res) {
+            // The node may have come back under another agent id.
+            if (res && res.agent_id && res.agent_id !== nodeId) {
+                window.location.href = window.location.href.replace(encodeURIComponent(nodeId), encodeURIComponent(res.agent_id));
+                return;
+            }
             showNodeMessage('Re-registration approved; configuration will be served again.', 'success');
             refreshAgent();
         },
         error: function(xhr) {
             showNodeMessage('Approve error: ' + (xhr.responseText || xhr.status), 'error');
+        }
+    });
+});
+
+// Discards a pending re-registration: the node keeps its current identity.
+$(document).on('click', '#reject-rereg-btn', function() {
+    const nodeId = getNodeIdFromUrl();
+    if (!nodeId) return;
+    if (!confirm('Reject the pending re-registration? The node keeps its current identity.')) return;
+    $.ajax({
+        url: '/api/v1/agents/' + encodeURIComponent(nodeId) + '/reject-reregistration',
+        type: 'POST',
+        success: function() {
+            showNodeMessage('Re-registration rejected.', 'success');
+            refreshAgent();
+        },
+        error: function(xhr) {
+            showNodeMessage('Reject error: ' + (xhr.responseText || xhr.status), 'error');
         }
     });
 });

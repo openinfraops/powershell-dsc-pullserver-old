@@ -8,17 +8,25 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/utils"
 )
 
-// agentIDCarrierTables lists every table that carries an agent_id column and must
-// therefore be canonicalised together with agents when the agent_id is rewritten.
-var agentIDCarrierTables = []string{
-	"agents",
-	"agent_configurations",
-	"agent_group_assignments",
-	"agent_ips",
-	"agent_tags",
-	"drift_events",
-	"drift_state",
-	"reports",
+// agentIDCarrier is a column that holds an agent id.
+type agentIDCarrier struct {
+	table  string
+	column string
+}
+
+// agentIDCarriers lists every column that holds an agent id and must therefore be
+// canonicalised together with agents when the agent_id is rewritten.
+var agentIDCarriers = []agentIDCarrier{
+	{"agents", "agent_id"},
+	{"agent_configurations", "agent_id"},
+	{"agent_group_assignments", "agent_id"},
+	{"agent_ips", "agent_id"},
+	{"agent_tags", "agent_id"},
+	{"drift_events", "agent_id"},
+	{"drift_state", "agent_id"},
+	{"reports", "agent_id"},
+	{"node_properties", "node_id"},
+	{"error_occurrences", "node_id"},
 }
 
 // canonicalAgentID normalises an agent_id value for the SEC2/F13 case-insensitive
@@ -46,13 +54,20 @@ func canonicalAgentID(s string) string {
 //  1. refuses (without changing anything) when two distinct agent_id values map to
 //     the same canonical form — the operator must keep the most recent row and
 //     delete/merge the others before re-running migrate;
-//  2. otherwise canonicalises agent_id across all eight agent_id carrier tables in
+//  2. otherwise canonicalises agent_id across every column of agentIDCarriers in
 //     ONE transaction BEFORE the index is created, recording an agent.id_canonicalised
 //     audit entry for every row whose value changed.
 //
 // It is wired only to the pending 0002 migration, so a second migrate (or a later
 // start-up) is a no-op.
 func preflightAgentIDCanonicalisation(database *sql.DB, drv string) error {
+	return canonicaliseAgentIDs(database, drv, true)
+}
+
+// canonicaliseAgentIDs does the work of the preflight. With commit=false the
+// rewrite is rolled back: `migrate --check` uses it to report a rewrite that
+// would fail without changing the database.
+func canonicaliseAgentIDs(database *sql.DB, drv string, commit bool) error {
 	rows, err := database.Query(`SELECT agent_id, node_name FROM agents WHERE agent_id IS NOT NULL AND agent_id <> ''`)
 	if err != nil {
 		return err
@@ -106,6 +121,14 @@ func preflightAgentIDCanonicalisation(database *sql.DB, drv string) error {
 	}
 	defer func() { _ = tx.Rollback() }()
 
+	// The server enforces foreign keys on SQLite: agents and its child tables are
+	// rewritten by separate statements, so the check must wait for the commit.
+	if !IsMSSQL(drv) {
+		if _, err := tx.Exec(`PRAGMA defer_foreign_keys = ON`); err != nil {
+			return fmt.Errorf("defer foreign keys: %w", err)
+		}
+	}
+
 	changed := false
 	for _, canon := range order {
 		ents := groups[canon]
@@ -123,7 +146,29 @@ func preflightAgentIDCanonicalisation(database *sql.DB, drv string) error {
 	if !changed {
 		return nil
 	}
+	if !commit {
+		// The deferred check normally runs at commit; run it before rolling back.
+		if !IsMSSQL(drv) {
+			return sqliteForeignKeyCheck(tx)
+		}
+		return nil
+	}
 	return tx.Commit()
+}
+
+// sqliteForeignKeyCheck returns an error naming the first table that holds a row
+// with a broken foreign key.
+func sqliteForeignKeyCheck(tx *sql.Tx) error {
+	var table, parent string
+	var rowid, fkid sql.NullInt64
+	err := tx.QueryRow(`PRAGMA foreign_key_check`).Scan(&table, &rowid, &parent, &fkid)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("table %s holds a row whose %s no longer exists", table, parent)
 }
 
 // canonicaliseAgentIDRow rewrites agent_id from orig to canon across every carrier
@@ -135,12 +180,12 @@ func preflightAgentIDCanonicalisation(database *sql.DB, drv string) error {
 // on such a database, so tables that do not exist are skipped rather than erroring
 // with an invalid-object-name.
 func canonicaliseAgentIDRow(tx *sql.Tx, drv, orig, canon, nodeName string) error {
-	for _, table := range agentIDCarrierTables {
-		if !tableExistsInTx(tx, drv, table) {
+	for _, c := range agentIDCarriers {
+		if !tableExistsInTx(tx, drv, c.table) {
 			continue
 		}
-		if _, err := tx.Exec(`UPDATE `+table+` SET agent_id = ? WHERE agent_id = ?`, canon, orig); err != nil {
-			return fmt.Errorf("canonicalise agent_id in %s: %w", table, err)
+		if _, err := tx.Exec(`UPDATE `+c.table+` SET `+c.column+` = ? WHERE `+c.column+` = ?`, canon, orig); err != nil {
+			return fmt.Errorf("canonicalise %s in %s: %w", c.column, c.table, err)
 		}
 	}
 	_, err := tx.Exec(`INSERT INTO audit (user_email, action, target, details, before_value, after_value, ip_address, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,

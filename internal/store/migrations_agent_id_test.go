@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-// newAgentIDPreflightDB builds the eight agent_id carrier tables plus the audit
+// newAgentIDPreflightDB builds the agent id carrier tables plus the audit
 // table with the minimal columns the preflight touches.
 func newAgentIDPreflightDB(t *testing.T) *sql.DB {
 	t.Helper()
@@ -25,6 +25,8 @@ func newAgentIDPreflightDB(t *testing.T) *sql.DB {
 		`CREATE TABLE drift_events (agent_id TEXT)`,
 		`CREATE TABLE drift_state (agent_id TEXT)`,
 		`CREATE TABLE reports (agent_id TEXT)`,
+		`CREATE TABLE node_properties (node_id TEXT)`,
+		`CREATE TABLE error_occurrences (node_id TEXT)`,
 		`CREATE TABLE audit (id INTEGER PRIMARY KEY AUTOINCREMENT, user_email TEXT, action TEXT, target TEXT, details TEXT, before_value TEXT, after_value TEXT, ip_address TEXT, created_at TIMESTAMP)`,
 	} {
 		if _, err := database.Exec(stmt); err != nil {
@@ -35,7 +37,7 @@ func newAgentIDPreflightDB(t *testing.T) *sql.DB {
 }
 
 // TestPreflightAgentIDCanonicalises verifies the 0002 preflight rewrites
-// mixed-case / braced agent_id values across all eight carrier tables in one
+// mixed-case / braced agent_id values across all carrier tables in one
 // transaction and records an agent.id_canonicalised audit entry.
 func TestPreflightAgentIDCanonicalises(t *testing.T) {
 	database := newAgentIDPreflightDB(t)
@@ -49,6 +51,8 @@ func TestPreflightAgentIDCanonicalises(t *testing.T) {
 		`INSERT INTO drift_events (agent_id) VALUES ('AGENT-A')`,
 		`INSERT INTO drift_state (agent_id) VALUES ('AGENT-A')`,
 		`INSERT INTO reports (agent_id) VALUES ('AGENT-A')`,
+		`INSERT INTO node_properties (node_id) VALUES ('AGENT-A')`,
+		`INSERT INTO error_occurrences (node_id) VALUES ('AGENT-A')`,
 	} {
 		if _, err := database.Exec(stmt); err != nil {
 			t.Fatal(err)
@@ -68,12 +72,13 @@ func TestPreflightAgentIDCanonicalises(t *testing.T) {
 	}
 
 	// Every carrier table must have been rewritten.
-	for _, table := range agentIDCarrierTables {
+	for _, c := range agentIDCarriers {
+		table := c.table
 		if table == "agents" {
 			continue
 		}
 		var n int
-		if err := database.QueryRow(`SELECT COUNT(*) FROM ` + table + ` WHERE agent_id = 'agent-a'`).Scan(&n); err != nil {
+		if err := database.QueryRow(`SELECT COUNT(*) FROM ` + table + ` WHERE ` + c.column + ` = 'agent-a'`).Scan(&n); err != nil {
 			t.Fatalf("query %s: %v", table, err)
 		}
 		if n != 1 {

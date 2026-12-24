@@ -139,6 +139,7 @@ POST,/api/v1/agents/{id}/approve-reregistration,admin
 POST,/api/v1/agents/{id}/configs,admin-in-handler
 POST,/api/v1/agents/{id}/purge,admin
 POST,/api/v1/agents/{id}/recompile,admin
+POST,/api/v1/agents/{id}/reject-reregistration,admin
 POST,/api/v1/agents/{id}/reregistration-window,admin
 POST,/api/v1/agents/{id}/restore,admin
 POST,/api/v1/agents/{id}/rotate-certificate,admin

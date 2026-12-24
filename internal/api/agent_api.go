@@ -295,6 +295,13 @@ func (f *agentsFlow) handleList() {
 	} else {
 		slog.Error("agent list: deployment status", "error", err)
 	}
+	if pending, err := store.ListPendingReregistrations(f.db); err == nil {
+		for i := range agents {
+			agents[i].PendingReregistration = pending[agents[i].AgentId]
+		}
+	} else {
+		slog.Error("agent list: pending re-registrations", "error", err)
+	}
 	f.w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(f.w).Encode(agents)
 }
@@ -393,7 +400,9 @@ func RestoreNodeHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 		// On return from trash, the node's configuration must be recalculated.
-		_, _ = dbConn.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId)
+		if _, err := dbConn.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentId); err != nil {
+			slog.Error(fmt.Sprintf("[API][RESTORE] Error marking %s for recompilation: %v", agentId, err))
+		}
 		var nodeName string
 		found, err := store.QueryOptional(dbConn.QueryRow(`SELECT node_name FROM agents WHERE agent_id = ?`, agentId), &nodeName)
 		if err != nil {

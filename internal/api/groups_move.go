@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
+	"github.com/openinfraops/powershell-dsc-pullserver/internal/platform/logs"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/schema"
 	store "github.com/openinfraops/powershell-dsc-pullserver/internal/store"
 )
@@ -36,7 +37,9 @@ func auditAgentGroupMove(database *sql.DB, agentID, actor, ip, trigger string, b
 		fmt.Sprintf("Node %s moved from group %s to %s (trigger: %s)", agentID, beforeName, afterName, trigger),
 		time.Now().UTC())
 	// A group change makes the node's configuration stale.
-	_, _ = database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentID)
+	if _, err := database.Exec(`UPDATE agents SET needs_recompile = 1 WHERE agent_id = ?`, agentID); err != nil {
+		logs.Errorf("[GROUPS] Error marking %s for recompilation: %v", agentID, err)
+	}
 }
 
 // detectAgentGroupMove resolves the node's effective group after a change and

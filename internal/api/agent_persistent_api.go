@@ -3,7 +3,9 @@ package api
 import (
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -76,8 +78,11 @@ func SetAgentPersistentHandler(dbConn *sql.DB) http.HandlerFunc {
 	}
 }
 
-// ApproveReregistrationHandler clears the 'pending_reregistration' state of a
-// persistent node after admin approval (#87). The configuration is served again.
+// ApproveReregistrationHandler accepts the re-registration that awaits approval
+// (#87): the node takes the identity it presented. An optional body
+// {"certificate_thumbprint": "..."} names the certificate being approved; the
+// request is refused with 409 when another one was presented since. A node put on
+// hold by an earlier version (state 'pending_reregistration') is released.
 // POST /api/v1/agents/{id}/approve-reregistration. Admin only. The pool is
 // injected at route registration (OPT6/F24).
 func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
@@ -101,8 +106,21 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 			return
 		}
 
+		pending, err := store.GetPendingReregistration(database, agentId)
+		if err != nil {
+			logs.Errorf("[API][APPROVE-REREG] Error reading the request of %s: %v", agentId, err)
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if pending != nil {
+			var ok bool
+			if agentId, ok = applyPendingReregistration(w, r, database, pending); !ok {
+				return
+			}
+		}
+
 		var pendingCount int
-		if err := database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ? AND deleted_at IS NULL AND LOWER(COALESCE(state, '')) = 'pending_reregistration'`, agentId).Scan(&pendingCount); err != nil || pendingCount == 0 {
+		if err := database.QueryRow(`SELECT COUNT(*) FROM agents WHERE agent_id = ? AND deleted_at IS NULL AND LOWER(COALESCE(state, '')) = 'pending_reregistration'`, agentId).Scan(&pendingCount); pending == nil && (err != nil || pendingCount == 0) {
 			http.Error(w, "Agent not found or not awaiting re-registration", http.StatusNotFound)
 			return
 		}
@@ -139,10 +157,66 @@ func ApproveReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
 		actor := currentUserEmail(r, database)
 		ip := auth.ClientIP(r, config.Current.WebUI.TrustedProxies)
 		_ = store.InsertAudit(database, driver, actor, "agent.approve_reregistration", "agent",
-			fmt.Sprintf("Approved re-registration of persistent agent %s (node_name=%s)", agentId, nodeName), ip)
+			fmt.Sprintf("Approved re-registration of agent %s (node_name=%s)", agentId, nodeName), ip)
 
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]interface{}{"agent_id": agentId, "status": "approved"})
+	}
+}
+
+// applyPendingReregistration checks that the request is still the one the
+// administrator saw, then applies it. It returns the agent id of the node, which
+// changes when the node registered again by name.
+func applyPendingReregistration(w http.ResponseWriter, r *http.Request, database *sql.DB, pending *store.PendingReregistration) (string, bool) {
+	var req struct {
+		CertificateThumbprint string `json:"certificate_thumbprint"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "Invalid payload", http.StatusBadRequest)
+		return "", false
+	}
+	if req.CertificateThumbprint != "" && !strings.EqualFold(req.CertificateThumbprint, pending.Thumbprint) {
+		http.Error(w, "The node has presented another certificate since: reload the page and check it", http.StatusConflict)
+		return "", false
+	}
+	agentID, err := dsc.ApplyPendingReregistration(database, config.Current.Database.Driver, pending)
+	if err != nil {
+		logs.Errorf("[API][APPROVE-REREG] Error applying the request of %s: %v", pending.AgentID, err)
+		http.Error(w, "DB update error", http.StatusInternalServerError)
+		return "", false
+	}
+	return agentID, true
+}
+
+// RejectReregistrationHandler discards the re-registration that awaits approval.
+// The node keeps its current identity.
+// POST /api/v1/agents/{id}/reject-reregistration. Admin only.
+func RejectReregistrationHandler(dbConn *sql.DB) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !auth.IsAdmin(r, dbConn) {
+			http.Error(w, "Forbidden: admin only", http.StatusForbidden)
+			return
+		}
+		agentID := r.PathValue("id")
+		pending, err := store.GetPendingReregistration(dbConn, agentID)
+		if err != nil {
+			logs.Errorf("[API][REJECT-REREG] Error reading the request of %s: %v", agentID, err)
+			http.Error(w, "DB read error", http.StatusInternalServerError)
+			return
+		}
+		if pending == nil {
+			http.Error(w, "No re-registration awaits approval", http.StatusNotFound)
+			return
+		}
+		if err := store.DeletePendingReregistration(dbConn, agentID); err != nil {
+			logs.Errorf("[API][REJECT-REREG] Error discarding the request of %s: %v", agentID, err)
+			http.Error(w, "DB update error", http.StatusInternalServerError)
+			return
+		}
+		_ = store.InsertAudit(dbConn, config.Current.Database.Driver, currentUserEmail(r, dbConn), "agent.reject_reregistration", "agent",
+			fmt.Sprintf("Rejected re-registration of agent %s (node_name=%s, certificate_thumbprint=%s, ip=%s)", agentID, pending.NodeName, pending.Thumbprint, pending.IP),
+			auth.ClientIP(r, config.Current.WebUI.TrustedProxies))
+		writeJSON(w, map[string]interface{}{"agent_id": agentID, "status": "rejected"})
 	}
 }
 

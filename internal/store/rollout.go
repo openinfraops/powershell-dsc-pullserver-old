@@ -35,6 +35,7 @@ const (
 
 const (
 	GateEventOpen       = "open"
+	GateEventUnfreeze   = "unfreeze"
 	GateEventClosed     = "closed"
 	GateEventForceOpen  = "force_open"
 	GateEventFreeze     = "freeze"
@@ -412,6 +413,7 @@ func computeGroupProgressAggregated(database *sql.DB, groupID int64) (GroupProgr
 		SELECT a.agent_id, a.node_name,
 		       COALESCE(ac.configuration_name, ''),
 		       COALESCE(a.applied_config_checksum, ''),
+		       COALESCE(a.served_config_checksum, ''),
 		       COALESCE(a.state, '')
 		FROM agents a
 		LEFT JOIN agent_configurations ac ON ac.agent_id = a.agent_id
@@ -432,12 +434,12 @@ func computeGroupProgressAggregated(database *sql.DB, groupID int64) (GroupProgr
 	// Collect the rows first and close the cursor before running any nested query
 	// (the checksum lookup below), so a single-connection pool never deadlocks.
 	type memberInput struct {
-		agentID, nodeName, configName, appliedChecksum, state string
+		agentID, nodeName, configName, appliedChecksum, servedChecksum, state string
 	}
 	var members []memberInput
 	for rows.Next() {
 		var m memberInput
-		if err := rows.Scan(&m.agentID, &m.nodeName, &m.configName, &m.appliedChecksum, &m.state); err != nil {
+		if err := rows.Scan(&m.agentID, &m.nodeName, &m.configName, &m.appliedChecksum, &m.servedChecksum, &m.state); err != nil {
 			rows.Close()
 			return p, err
 		}
@@ -488,7 +490,10 @@ func computeGroupProgressAggregated(database *sql.DB, groupID int64) (GroupProgr
 		} else {
 			p.Missing = append(p.Missing, nodeName)
 		}
-		if strings.EqualFold(state, "Failure") {
+		// Only a failure of the current version counts. A ring held back keeps
+		// reporting the failure of the previous version; counting it would freeze
+		// the ring for good, since a frozen node cannot fetch the correction.
+		if strings.EqualFold(state, "Failure") && (applied || strings.EqualFold(m.servedChecksum, cs)) {
 			p.Failed++
 		}
 	}
@@ -832,9 +837,13 @@ ON CONFLICT(group_id) DO UPDATE SET state = excluded.state, version = excluded.v
 // stamps served_at so the manual-promotion undo (item 6) can tell whether a node
 // was served the current version after the approval (and thus whether the
 // release can still be recalled).
+//
+// Serving a new version ends the failure of the previous one: the node is pending
+// until it reports again.
 func SetAgentServedConfig(database *sql.DB, driver, agentID, configName, checksum string) error {
 	now := NowValue(driver)
-	_, err := database.Exec(`UPDATE agents SET served_config_name = ?, served_config_checksum = ?, served_at = ? WHERE agent_id = ?`, nullIfEmpty(configName), nullIfEmpty(checksum), now, agentID)
+	_, err := database.Exec(`UPDATE agents SET state = CASE WHEN LOWER(COALESCE(state, '')) = 'failure' AND LOWER(COALESCE(served_config_checksum, '')) <> LOWER(?) THEN 'pending_apply' ELSE state END,
+		served_config_name = ?, served_config_checksum = ?, served_at = ? WHERE agent_id = ?`, checksum, nullIfEmpty(configName), nullIfEmpty(checksum), now, agentID)
 	return err
 }
 
@@ -1491,7 +1500,9 @@ func observationElapsed(database *sql.DB, driver string, groupID int64, version 
 // clearObservation stops the observation clock when a dependency stops satisfying
 // the threshold, so a flapping upstream ring cannot accumulate soak time (FN2/F10).
 func clearObservation(database *sql.DB, groupID int64) {
-	_, _ = database.Exec(`UPDATE group_gate SET satisfied_since = NULL, satisfied_version = NULL WHERE group_id = ?`, groupID)
+	if _, err := database.Exec(`UPDATE group_gate SET satisfied_since = NULL, satisfied_version = NULL WHERE group_id = ?`, groupID); err != nil {
+		logs.Errorf("[ROLLOUT] Error clearing the observation clock of group %d: %v", groupID, err)
+	}
 }
 
 // evaluateOrphanGate opens the orphan ring only once every real gated group is
@@ -1947,8 +1958,8 @@ ON CONFLICT(group_id) DO UPDATE SET state = ?, frozen_manually = 1, updated_at =
 	return nil
 }
 
-// UnfreezeGroupGate clears a manual freeze, returning the gate to automatic
-// evaluation.
+// UnfreezeGroupGate clears a manual freeze and stores the state the gate has
+// without it. The ring only opens when its conditions are met.
 func UnfreezeGroupGate(database *sql.DB, driver string, groupID int64, actor, reason string) error {
 	now := NowValue(driver)
 	if IsMSSQL(driver) {
@@ -1956,20 +1967,26 @@ func UnfreezeGroupGate(database *sql.DB, driver string, groupID int64, actor, re
 USING (SELECT ? AS group_id) AS s ON t.group_id = s.group_id
 WHEN MATCHED THEN UPDATE SET state = ?, forced_version = NULL, forced_by = NULL, forced_reason = NULL, forced_at = NULL, frozen_manually = 0, updated_at = ?
 WHEN NOT MATCHED THEN INSERT (group_id, state, updated_at) VALUES (?, ?, ?);`,
-			groupID, GateStateOpen, now, groupID, GateStateOpen, now)
+			groupID, GateStateClosed, now, groupID, GateStateClosed, now)
 		if err != nil {
 			return err
 		}
 	} else {
 		_, err := database.Exec(`INSERT INTO group_gate (group_id, state, updated_at) VALUES (?, ?, ?)
 ON CONFLICT(group_id) DO UPDATE SET state = ?, forced_version = NULL, forced_by = NULL, forced_reason = NULL, forced_at = NULL, frozen_manually = 0, updated_at = ?`,
-			groupID, GateStateOpen, now, GateStateOpen, now)
+			groupID, GateStateClosed, now, GateStateClosed, now)
 		if err != nil {
 			return err
 		}
 	}
-	_ = RecordGateEvent(database, driver, groupID, GateEventOpen, reason, actor, "", 0)
-	return nil
+	_ = RecordGateEvent(database, driver, groupID, GateEventUnfreeze, reason, actor, "", 0)
+	_ = InsertAudit(database, driver, actor, "rollout.gate.unfreeze", "group",
+		fmt.Sprintf("Unfroze gate for group id=%d justify=%q", groupID, reason), "")
+	// The revision is read before the evaluation: a publication in between leaves
+	// a decision that the pull path rejects.
+	revision := currentConfigRevision(database)
+	_, err := ensureGroupGateRefreshed(database, driver, groupID, groupNameFor(database, groupID), currentGroupVersion(database, groupID), revision)
+	return err
 }
 
 // RecordGateEvent appends a gate event to the append-only history.
