@@ -28,8 +28,8 @@ func TestIsStateChangingMethod(t *testing.T) {
 
 func TestVerifySameOriginRequest_SameHost(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr"
-	req.Header.Set("Origin", "https://dsc-console.boursorama.fr")
+	req.Host = "dsc-console.example.test"
+	req.Header.Set("Origin", "https://dsc-console.example.test")
 	w := httptest.NewRecorder()
 	if !verifySameOriginRequest(w, req) {
 		t.Fatalf("same-origin request must be accepted")
@@ -45,8 +45,8 @@ func TestVerifySameOriginRequest_SameHost(t *testing.T) {
 // must be rejected.
 func TestVerifySameOriginRequest_SiblingSubdomain(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr"
-	req.Header.Set("Origin", "https://evil.boursorama.fr")
+	req.Host = "dsc-console.example.test"
+	req.Header.Set("Origin", "https://evil.example.test")
 	w := httptest.NewRecorder()
 	if verifySameOriginRequest(w, req) {
 		t.Fatalf("cross-origin sibling request must be rejected")
@@ -59,8 +59,8 @@ func TestVerifySameOriginRequest_SiblingSubdomain(t *testing.T) {
 func TestVerifySameOriginRequest_RefererFallback(t *testing.T) {
 	// No Origin header: fall back to Referer.
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr"
-	req.Header.Set("Referer", "https://dsc-console.boursorama.fr/web/modules")
+	req.Host = "dsc-console.example.test"
+	req.Header.Set("Referer", "https://dsc-console.example.test/web/modules")
 	w := httptest.NewRecorder()
 	if !verifySameOriginRequest(w, req) {
 		t.Fatalf("same-host Referer must be accepted")
@@ -68,8 +68,8 @@ func TestVerifySameOriginRequest_RefererFallback(t *testing.T) {
 
 	// Referer from a sibling host must be rejected.
 	req2 := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req2.Host = "dsc-console.boursorama.fr"
-	req2.Header.Set("Referer", "https://evil.boursorama.fr/web/modules")
+	req2.Host = "dsc-console.example.test"
+	req2.Header.Set("Referer", "https://evil.example.test/web/modules")
 	w2 := httptest.NewRecorder()
 	if verifySameOriginRequest(w2, req2) {
 		t.Fatalf("cross-host Referer must be rejected")
@@ -83,7 +83,7 @@ func TestVerifySameOriginRequest_RefererFallback(t *testing.T) {
 // (which are not CSRF-able) are not rejected when neither header is present.
 func TestVerifySameOriginRequest_NoOriginReferer(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr"
+	req.Host = "dsc-console.example.test"
 	w := httptest.NewRecorder()
 	if !verifySameOriginRequest(w, req) {
 		t.Fatalf("request without Origin/Referer must be allowed (non-browser client)")
@@ -92,8 +92,8 @@ func TestVerifySameOriginRequest_NoOriginReferer(t *testing.T) {
 
 func TestVerifySameOriginRequest_DefaultPortNormalized(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr"
-	req.Header.Set("Origin", "https://dsc-console.boursorama.fr:443")
+	req.Host = "dsc-console.example.test"
+	req.Header.Set("Origin", "https://dsc-console.example.test:443")
 	w := httptest.NewRecorder()
 	if !verifySameOriginRequest(w, req) {
 		t.Fatalf("default port :443 must be treated as the bare host")
@@ -102,8 +102,8 @@ func TestVerifySameOriginRequest_DefaultPortNormalized(t *testing.T) {
 
 func TestVerifySameOriginRequest_NonDefaultPortMismatch(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/modules/upload", nil)
-	req.Host = "dsc-console.boursorama.fr:8443"
-	req.Header.Set("Origin", "https://dsc-console.boursorama.fr")
+	req.Host = "dsc-console.example.test:8443"
+	req.Header.Set("Origin", "https://dsc-console.example.test")
 	w := httptest.NewRecorder()
 	if verifySameOriginRequest(w, req) {
 		t.Fatalf("non-default port mismatch must be rejected")
