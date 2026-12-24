@@ -2,6 +2,7 @@ package cli
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -21,12 +22,26 @@ import (
 func (a *App) runServiceCommand(args []string) int {
 	err := svc.Run(installer.ServiceName, func(ctx context.Context) error {
 		return a.runService(ctx)
-	})
+	}, a.logServiceFailure)
 	if err != nil {
 		a.errorf("run: %v", err)
 		return 1
 	}
 	return 0
+}
+
+// logServiceFailure logs why the run loop ended by itself. Windows then runs the
+// recovery actions of the service.
+func (a *App) logServiceFailure(cause error) {
+	if cause == nil {
+		cause = errors.New("the run loop ended without a stop request")
+	}
+	logger, closeLogger, err := a.newLogger()
+	if err != nil {
+		return
+	}
+	defer closeLogger()
+	logger.Error("svc", "service failed", map[string]any{"error": logx.Escape(cause.Error())})
 }
 
 // runService is the service loop. WP7 wires the engine cycle (pull, download,

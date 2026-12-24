@@ -70,6 +70,9 @@ jobs:
       - name: Test, race (agent packages)
         run: go test -race -timeout 600s $AGENT_GO_PACKAGES
 
+      - name: Real scripts with stubs (PowerShell 7)
+        run: pwsh -NoProfile -File test/agent-scripts/run.ps1
+
       - name: Windows cross-build (agent packages)
         shell: bash
         run: GOOS=windows go build ./internal/agent/... ./cmd/dsc-agent/... ./test/agent-e2e/...
@@ -102,3 +105,9 @@ jobs:
         # WP2 adds the Windows-tagged tests and the "no listening socket" check,
         # which enumerate sockets/pipes owned by the process and expect none.
         run: go test ./internal/agent/... ./test/agent-e2e/...
+
+      - name: Real scripts with stubs (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          .\test\agent-scripts\run.ps1
+          exit $LASTEXITCODE

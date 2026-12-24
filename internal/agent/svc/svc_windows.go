@@ -11,20 +11,24 @@ import (
 	"golang.org/x/sys/windows/svc"
 )
 
-// Run executes the service control loop for the named service. run is the
-// worker, called with a context cancelled on stop/shutdown. It blocks until the
-// service stops.
-func Run(name string, run func(ctx context.Context) error) error {
-	return svc.Run(name, &serviceHandler{run: run})
+// stopWaitHint tells Windows how long a stop can take: a running script has to end.
+const stopWaitHint = 60 * 1000 // milliseconds
+
+// Run executes the service control loop for the named service. run is the worker,
+// called with a context cancelled on stop/shutdown. onFailure is called when the
+// worker ends without a stop request. Run blocks until the service stops.
+func Run(name string, run func(ctx context.Context) error, onFailure func(error)) error {
+	return svc.Run(name, &serviceHandler{run: run, onFailure: onFailure})
 }
 
 // serviceHandler implements svc.Handler.
 type serviceHandler struct {
-	run func(ctx context.Context) error
+	run       func(ctx context.Context) error
+	onFailure func(error)
 }
 
 // Execute drives the service until a stop/shutdown request arrives or the run
-// loop returns, then reports the final status.
+// loop returns, then reports the final status (see exitStatus).
 func (h *serviceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, changes chan<- svc.Status) (bool, uint32) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -42,12 +46,13 @@ func (h *serviceHandler) Execute(_ []string, r <-chan svc.ChangeRequest, changes
 			case svc.Interrogate:
 				changes <- c.CurrentStatus
 			case svc.Stop, svc.Shutdown:
+				changes <- svc.Status{State: svc.StopPending, WaitHint: stopWaitHint}
 				cancel()
-				<-done
-				return false, 0
+				return exitStatus(<-done, true)
 			}
-		case <-done:
-			return false, 0
+		case err := <-done:
+			h.onFailure(err)
+			return exitStatus(err, false)
 		}
 	}
 }

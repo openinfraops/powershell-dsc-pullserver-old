@@ -53,6 +53,12 @@ func Install(opts Options) error {
 	if err := s.SetRecoveryActions(recoveryActions(), resetPeriod); err != nil {
 		return fmt.Errorf("install: set recovery actions: %w", err)
 	}
+	// Without this flag the actions only run after a crash, not when the service
+	// stops with an error code. Microsoft documents that the change takes effect the
+	// next time the system starts, so it does not help before the first reboot.
+	if err := s.SetRecoveryActionsOnNonCrashFailures(true); err != nil {
+		return fmt.Errorf("install: set recovery on failures: %w", err)
+	}
 
 	// Register the Application event-log source with the binary as its message
 	// file (Error + Warning + Info). If it is already registered, eventlog.Install

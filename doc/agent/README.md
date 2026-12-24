@@ -57,6 +57,15 @@ Run the same steps, in this order, and stop when one exits with a code other tha
    the LCM is not neutral;
 6. `sc.exe start DscAgent` (or the service module of your tool).
 
+### When the service fails
+
+Windows restarts the service 1, 5 and 15 minutes after a failure. `dsc-agent install`
+also asks for these actions when the service stops by itself with an error (not only
+when it crashes). Microsoft documents that this second setting
+[takes effect the next time the system is started](https://learn.microsoft.com/windows/win32/api/winsvc/ns-winsvc-service_failure_actions_flag):
+until the first reboot after the installation, a service that stopped with an error
+stays stopped. Monitor the service state.
+
 ### Uninstall
 
 `dsc-agent uninstall` stops and removes the service and the Event Log source, puts the
