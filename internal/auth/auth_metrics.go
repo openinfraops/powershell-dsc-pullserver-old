@@ -17,7 +17,7 @@ const (
 	AuthRejectInactiveUser    = "inactive_user"
 	AuthRejectSamlRevoked     = "saml_revoked"
 	AuthRejectMaxExceeded     = "max_exceeded"
-	AuthRejectAPITokenRefusal = "api_client_refused"
+	AuthRejectAPIClient       = "api_client_refused"
 	AuthRejectCrossOrigin     = "cross_origin"
 	AuthRejectInvalidAPIToken = "invalid_api_token"
 )

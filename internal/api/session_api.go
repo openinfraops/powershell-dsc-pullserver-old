@@ -31,7 +31,7 @@ func SessionRefreshHandler(db *sql.DB) http.HandlerFunc {
 		// API clients keep their own token; do not refresh a browser session for
 		// them (they would otherwise silently gain a longer-lived cookie).
 		if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-			auth.RecordAuthRejection(auth.AuthRejectAPITokenRefusal)
+			auth.RecordAuthRejection(auth.AuthRejectAPIClient)
 			http.Error(w, "Session refresh is available to browser sessions only", http.StatusUnauthorized)
 			return
 		}
