@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/config"
@@ -133,6 +134,21 @@ func (f *sendReportFlow) beginTx() bool {
 	}
 	f.tx = tx
 	return true
+}
+
+// reportWriterMu queues the reports on SQLite, which has a single writer. SQLite
+// itself does not queue: under a burst, some transactions keep missing the lock
+// until busy_timeout expires.
+var reportWriterMu sync.Mutex
+
+// lockReportWriter waits for this report's turn and returns the release function.
+// SQL Server handles concurrent writers itself.
+func lockReportWriter() func() {
+	if config.Current != nil && store.IsMSSQL(config.Current.Database.Driver) {
+		return func() {}
+	}
+	reportWriterMu.Lock()
+	return reportWriterMu.Unlock
 }
 
 // writeReportRow writes the report row (update of an owned job, refusal of a
@@ -300,6 +316,19 @@ func (f *sendReportFlow) finalizeTx() bool {
 	return true
 }
 
+// store writes the report and the state it implies in one transaction. It returns
+// false when the report could not be stored.
+func (f *sendReportFlow) store() bool {
+	defer lockReportWriter()()
+	if !f.beginTx() {
+		return false
+	}
+	f.writeReportRow()
+	f.touchAgentHeartbeat()
+	f.applyNodeState()
+	return f.finalizeTx()
+}
+
 // respondNotStored tells the node that its report was not recorded, so that the
 // loss is visible on the node and in the HTTP metrics.
 func (f *sendReportFlow) respondNotStored() {
@@ -335,14 +364,7 @@ func SendReportHandler(dbConn *sql.DB) http.HandlerFunc {
 		// as not to leave an inconsistent partial state between reports.reboot_requested and
 		// agents.reboot_*.
 		f.initRuntime()
-		if !f.beginTx() {
-			f.respondNotStored()
-			return
-		}
-		f.writeReportRow()
-		f.touchAgentHeartbeat()
-		f.applyNodeState()
-		if !f.finalizeTx() {
+		if !f.store() {
 			f.respondNotStored()
 			return
 		}

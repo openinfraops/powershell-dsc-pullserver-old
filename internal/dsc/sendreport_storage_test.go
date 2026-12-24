@@ -14,7 +14,7 @@ import (
 // once, on a database opened as the server opens it.
 func TestSendReport_ConcurrentReportsAreAllStored(t *testing.T) {
 	db := testutil.SetupReregServerDB(t)
-	const nodes, perNode = 16, 12
+	const nodes, perNode = 40, 6
 	for i := 0; i < nodes; i++ {
 		testutil.MustExec(t, db, `INSERT INTO agents (agent_id, node_name) VALUES (?, ?)`, fmt.Sprintf("agent-%02d", i), fmt.Sprintf("node-%02d", i))
 	}
