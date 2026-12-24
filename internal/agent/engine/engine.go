@@ -213,7 +213,7 @@ func (e *Engine) performRun(ctx context.Context, runType string) error {
 
 // beginRun starts the record of a run.
 func (e *Engine) beginRun(st *state.State, runType string, start time.Time) {
-	st.LastRun = state.RunInfo{Type: runType, Start: start, Checksum: recordedChecksum(st), Result: state.ResultOK}
+	st.LastRun = state.RunInfo{Type: runType, Start: start, ConfigName: boundName(st), Checksum: recordedChecksum(st), Result: state.ResultOK}
 	e.signerProblem = e.Signer == nil
 	if e.Signer == nil {
 		e.event(logx.EventCertProblem, logx.LevelWarn, "sign", "no signer: the applied configuration is checked by its hash only", nil)
@@ -247,9 +247,7 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 		return e.refuseSeveral(ctx, st, jobID, start, state.RunTypeRefresh)
 	}
 	if len(action.Details) > 0 {
-		// Learn/refresh the bound names and drop any Configs entry no longer bound
-		// (R1). Files are not deleted here; retention (R5) handles cleanup.
-		updateBoundConfigs(st, action.Details)
+		e.bind(st, action.Details[0])
 		if err := e.saveState(st); err != nil {
 			return fmt.Errorf("engine: update bound configs: %w", err)
 		}
@@ -299,7 +297,6 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 		_ = e.store().MarkStatus(configName, previous, mofstore.MetaStatusSuperseded)
 	}
 	e.store().MarkApplied(configName, checksum, jobID)
-	e.event(logx.EventApplied, logx.LevelInfo, "apply", "configuration applied", map[string]any{"config_name": configName, "checksum": checksum})
 
 	// F8: only a successful apply advances the per-config checksum, clears the
 	// recorded failure and stamps the time (R1).
@@ -310,6 +307,7 @@ func (e *Engine) recordApplied(st *state.State, configName, checksum, jobID stri
 		Checksum: checksum, AppliedAt: now, Signature: sig,
 		RebootChecksum: old.RebootChecksum, RebootCount: old.RebootCount,
 	}
+	track(st, configName) // the end of a switch: only now is the former one forgotten
 	if err := e.saveState(st); err != nil {
 		return fmt.Errorf("record applied checksum: %w", err)
 	}
@@ -375,36 +373,6 @@ func (e *Engine) updateConfig(st *state.State, name string, fn func(*state.Confi
 	if err := e.saveState(st); err != nil {
 		e.warn("state", "cannot save the state", map[string]any{"error": err.Error()})
 	}
-}
-
-// updateBoundConfigs sets the state's bound names to the response order (deduped)
-// and drops any Configs key no longer bound. It never deletes files (retention
-// does that, R5).
-func updateBoundConfigs(st *state.State, details []ActionDetail) {
-	names := make([]string, 0, len(details))
-	seen := map[string]bool{}
-	for _, d := range details {
-		if seen[d.ConfigurationName] {
-			continue
-		}
-		seen[d.ConfigurationName] = true
-		names = append(names, d.ConfigurationName)
-	}
-	st.ConfigNames = names
-	for name := range st.Configs {
-		if !seen[name] {
-			delete(st.Configs, name)
-		}
-	}
-}
-
-// recordedChecksum returns the applied checksum of the bound configuration, or ""
-// when nothing was applied or when not exactly one configuration is bound.
-func recordedChecksum(st *state.State) string {
-	if len(st.ConfigNames) != 1 {
-		return ""
-	}
-	return st.Configs[st.ConfigNames[0]].Checksum
 }
 
 // noteRun records the run outcome in state (last run + history) and returns a

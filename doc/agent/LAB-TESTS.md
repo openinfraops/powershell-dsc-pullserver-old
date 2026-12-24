@@ -44,6 +44,7 @@ outcome. Lab results also feed `VERIFY.md` for the assumptions they confirm.
 | LT-030 | Server 2019 | Two reboots: the configuration asks for a second reboot after the first one. | Two restarts, then `Success`; `reboot_count` is back to 0 in `state.json`. | |
 | LT-031 | Server 2022 | Reboot refused by policy: `reboot_if_needed = false`, then an administrator restarts the machine. | No restart by the agent; `RebootRequested` in every report until the restart; the configuration is applied again after it. | |
 | LT-032 | Server 2016 | Server unreachable after the reboot. | The stored MOF is applied without the server; the kept report is sent once the server is back. | |
+| LT-033 | Server 2022 | Switch: bind the node to another configuration on the server, wait for a refresh, then bind it back. | The new configuration is applied, `dsc-agent status` shows its name, and events 1203 and 1200 have the name and the checksum of both the new and the previous one. | |
 
 > WP12 adds the full matrix. Each row is a single scenario+version combination;
 > the maintainer records a per-row outcome (or an explicit "not tested") so the

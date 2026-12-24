@@ -120,9 +120,9 @@ func TestE2EServerUpdatesMOF(t *testing.T) {
 // TestE2ESeveralConfigurationsRefused: a new node bound to two configurations
 // applies none and reports why, and comes back to normal when one is left.
 //
-// The node must be new: the server only answers about the names the agent sends, and
-// lists all the bound ones only when it sends none. A name added to a node that
-// already knows its configuration is not visible (see doc/agent/STATUS.md).
+// The node must be new: the server lists all the bound names only to a node that sends no
+// checksum. A name added to a node that has a configuration is not visible (see
+// doc/agent/STATUS.md).
 func TestE2ESeveralConfigurationsRefused(t *testing.T) {
 	srv := startServerWrapped(t)
 	csA := seedConfig(t, srv.db, "a", []byte("// mof a"))
@@ -157,6 +157,52 @@ func TestE2ESeveralConfigurationsRefused(t *testing.T) {
 	}
 	if st, _ = stStore.Load(); st.Configs["a"].Checksum != csA || agentState(t, srv) != "Success" {
 		t.Fatalf("one configuration again: %+v, server state %q", st.Configs, agentState(t, srv))
+	}
+}
+
+// TestE2ESwitchConfiguration: the administrator binds the node to another configuration.
+// The node takes it at the next refresh, except during a maintenance, and can go back.
+func TestE2ESwitchConfiguration(t *testing.T) {
+	srv := startServerWrapped(t)
+	sums := map[string]string{"web": seedConfig(t, srv.db, "web", []byte("// mof web")), "sql": seedConfig(t, srv.db, "sql", []byte("// mof sql"))}
+	seedAgent(t, srv.db, e2eAgentID, e2eNodeName, "OK", "web")
+	disableQuarantine(t, srv.db)
+	eng, fs, stStore, _, _ := newE2EEngine(t, srv, false)
+	rebind := func(name string) {
+		mustExecDB(t, srv.db, `UPDATE agent_configurations SET configuration_name = ? WHERE agent_id = ?`, name, e2eAgentID)
+	}
+	cycle := func(step, want string, applied bool) {
+		t.Helper()
+		fs.applied = false
+		fs.metaEntries = []string{metaDataEntry(want, sums[want])}
+		if err := eng.Run(context.Background()); err != nil {
+			t.Fatalf("%s: %v", step, err)
+		}
+		st, _ := stStore.Load()
+		if fs.applied != applied || len(st.ConfigNames) != 1 || st.ConfigNames[0] != want || st.Configs[want].Checksum != sums[want] || len(st.Configs) != 1 {
+			t.Fatalf("%s: applied = %v, state = %v %+v, want %s", step, fs.applied, st.ConfigNames, st.Configs, want)
+		}
+		if got := agentState(t, srv); got != "Success" {
+			t.Fatalf("%s: server state = %q", step, got)
+		}
+	}
+	cycle("first pull", "web", true)
+	cycle("no change", "web", false)
+	setMaintenance(t, srv.db, e2eAgentID)
+	rebind("sql")
+	cycle("bound to sql during a maintenance", "web", false)
+	mustExecDB(t, srv.db, `UPDATE agents SET maintenance = 0 WHERE agent_id = ?`, e2eAgentID)
+	cycle("end of the maintenance", "sql", true)
+	cycle("no change", "sql", false)
+	rebind("web")
+	cycle("back to web", "web", true)
+
+	// Bound to nothing: the node keeps what it has.
+	mustExecDB(t, srv.db, `DELETE FROM agent_configurations WHERE agent_id = ?`, e2eAgentID)
+	fs.applied = false
+	_ = eng.Run(context.Background())
+	if st, _ := stStore.Load(); fs.applied || st.Configs["web"].Checksum != sums["web"] || st.ConfigNames[0] != "web" {
+		t.Fatalf("bound to nothing: applied = %v, state = %+v", fs.applied, st.Configs)
 	}
 }
 

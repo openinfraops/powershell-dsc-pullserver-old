@@ -43,12 +43,14 @@ const (
 
 // RunInfo is a single recorded run for `dsc-agent status`.
 type RunInfo struct {
-	Start     time.Time `json:"start"`
-	End       time.Time `json:"end"`
-	Type      string    `json:"type"`
-	Result    string    `json:"result"`
-	Checksum  string    `json:"checksum"`
-	ErrorCode string    `json:"error_code"`
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
+	Type  string    `json:"type"`
+	// ConfigName and Checksum are the configuration applied when the run ended.
+	ConfigName string `json:"config_name,omitempty"`
+	Result     string `json:"result"`
+	Checksum   string `json:"checksum"`
+	ErrorCode  string `json:"error_code"`
 }
 
 // ConfigState records the per-configuration state the agent tracks for one

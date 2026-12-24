@@ -173,14 +173,14 @@ func TestVerifyRunCopyRejectsTamper(t *testing.T) {
 	if err := os.WriteFile(runMof, []byte("// tampered"), 0o600); err != nil {
 		t.Fatalf("write run mof: %v", err)
 	}
-	if err := e.applier().VerifyRunCopy("web", checksum, runDir); err == nil {
+	if err := e.applier(nil).VerifyRunCopy("web", checksum, runDir); err == nil {
 		t.Fatalf("verifyRunCopy must reject a tampered run copy")
 	}
 	// A matching copy passes.
 	if err := os.WriteFile(runMof, mof, 0o600); err != nil {
 		t.Fatalf("write run mof: %v", err)
 	}
-	if err := e.applier().VerifyRunCopy("web", checksum, runDir); err != nil {
+	if err := e.applier(nil).VerifyRunCopy("web", checksum, runDir); err != nil {
 		t.Fatalf("verifyRunCopy rejected a matching copy: %v", err)
 	}
 }

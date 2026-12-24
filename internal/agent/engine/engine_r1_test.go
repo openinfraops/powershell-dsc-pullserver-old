@@ -70,8 +70,8 @@ func TestFirstCycleLearnsNameFromServer(t *testing.T) {
 	}
 }
 
-// TestSecondCycleSendsChecksum: the second cycle sends the checksum of the bound
-// configuration, and nothing is downloaded when the server says OK.
+// TestSecondCycleSendsChecksum: the second cycle sends the checksum of the applied
+// configuration without its name, so that the server answers for the one bound now, and nothing is downloaded when the server says OK.
 func TestSecondCycleSendsChecksum(t *testing.T) {
 	pull := &fakePuller{
 		actionQueue: []*ActionResponse{actionGet("a"), actionOK("a")},
@@ -84,7 +84,7 @@ func TestSecondCycleSendsChecksum(t *testing.T) {
 			t.Fatalf("Run#%d: %v", i, err)
 		}
 	}
-	want := ClientStatus{ConfigurationName: "a", Checksum: "aa11", ChecksumAlgorithm: "SHA-256"}
+	want := ClientStatus{Checksum: "aa11", ChecksumAlgorithm: "SHA-256"}
 	if len(pull.sentStatuses) != 1 || pull.sentStatuses[0] != want {
 		t.Fatalf("sent statuses = %+v, want %+v", pull.sentStatuses, want)
 	}

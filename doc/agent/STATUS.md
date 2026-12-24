@@ -53,18 +53,16 @@ One row per task of the correction specification.
 
 ### Found during the corrections (maintainer decision needed)
 
-1. **A node that already knows its configuration never sees a new binding.** Observed
-   with the real server handlers: after the first pull the agent sends
-   `ClientStatus = [{ConfigurationName: "a", ...}]`, and `processClientStatus`
-   (`internal/dsc/getdscaction_helpers.go`) answers only about the names it receives. It
-   lists the bound names only when `ClientStatus` is empty. Consequences: (a) when the
-   administrator rebinds the node from `a` to `b`, the server goes on answering `OK` for
-   `a` and the node never changes (three cycles observed, `last_run = ok`); (b) a second
-   configuration bound later is not detected, so F10 only acts on a node that has no
-   configuration yet. The LCM does not declare names either and sends an empty
-   `ConfigurationName`; the server then answers for the first bound name. Sending the
-   checksum with an empty name would fix (a) without a server change, but not (b).
-   Not changed: the specification does not cover it.
+1. *Corrected for a replacement.* **A node that already had a configuration never saw a new
+   binding**: the server answers only about the names it receives. The agent now sends the
+   checksum without a name, like the LCM (`engine/binding.go`), and follows the new
+   configuration once it is applied. Every execution is logged with its name and checksum
+   (events 1203, 1200, 1201). Tests: `TestE2ESwitchConfiguration`,
+   `TestFailedSwitchKeepsTheFormerConfiguration`, `TestOKForAnotherNameChangesNothing`,
+   `TestAlteredFormerMOFIsNotRepairedDuringASwitch`, `TestSwitchSurvivesAReboot`,
+   `TestExecutionTrace`; `TestSecondCycleSendsChecksum` expects no name any more.
+   **Still open**: a second configuration bound in addition is not detected, because the
+   server compares the checksum with the first one only. F10 stays `partial` for that.
 2. *Corrected.* **Required modules were never recognised in a real MOF**, because
    `parseModules` looked for `#pragma` lines that the compiler does not write. The server
    and the agent now share `internal/moflib`. It also reads UTF-16, and a version written

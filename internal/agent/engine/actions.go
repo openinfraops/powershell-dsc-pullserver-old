@@ -7,7 +7,6 @@ import (
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/dscpm"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/logx"
 	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/names"
-	"github.com/openinfraops/powershell-dsc-pullserver/internal/agent/state"
 )
 
 // The answers of the server to GetDscAction.
@@ -77,22 +76,6 @@ func unknownActionStatuses(details []ActionDetail) map[string]bool {
 		}
 	}
 	return seen
-}
-
-// currentStatuses builds the ClientStatus list from the bound configuration
-// names and their per-config checksums (R1). When no configuration is bound it
-// returns an empty, non-nil slice so the body serialises as {"ClientStatus":[]}
-// and never as null (that is how the agent learns its bound names).
-func (e *Engine) currentStatuses(st state.State) []ClientStatus {
-	out := make([]ClientStatus, 0, len(st.ConfigNames))
-	for _, name := range st.ConfigNames {
-		out = append(out, ClientStatus{
-			Checksum:          st.Configs[name].Checksum,
-			ChecksumAlgorithm: "SHA-256",
-			ConfigurationName: name,
-		})
-	}
-	return out
 }
 
 // validateActionNames rejects a GetDscAction response whose configuration names

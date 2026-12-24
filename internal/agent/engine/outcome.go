@@ -118,7 +118,7 @@ func (e *Engine) idleOutcome(ctx context.Context, st *state.State) outcome {
 func (e *Engine) recordOutcome(st *state.State, out outcome) error {
 	st.LastRun.Result = out.result
 	st.LastRun.ErrorCode = out.code
-	st.LastRun.Checksum = recordedChecksum(st)
+	st.LastRun.ConfigName, st.LastRun.Checksum = boundName(st), recordedChecksum(st)
 	if out.result == state.ResultFailed {
 		return fmt.Errorf("engine: run failed (%s)", out.code)
 	}
@@ -158,10 +158,10 @@ func (e *Engine) checkOutcome(ctx context.Context, st *state.State, at *applyAtt
 		// The server derives the drift from the resource lists; the node itself did
 		// not fail.
 		out.result = state.ResultDrift
-		e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected", map[string]any{"checksum": checksum})
+		e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected", map[string]any{"config_name": boundName(st), "checksum": checksum})
 		return out
 	}
-	e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected, correcting it", map[string]any{"checksum": checksum})
+	e.event(logx.EventDrift, logx.LevelWarn, "consistency", "drift detected, correcting it", map[string]any{"config_name": boundName(st), "checksum": checksum})
 	e.correctDrift(ctx, st, at)
 	if at.last != nil {
 		out = e.attemptOutcome(st, at.last)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -198,7 +197,7 @@ func (e *Engine) afterReboot(ctx context.Context, st *state.State) (handled bool
 	if e.Config.Policy.ActionAfterReboot != config.ActionContinue {
 		return false, e.clearReboot(st)
 	}
-	if !slices.Contains(st.ConfigNames, rb.ConfigName) || e.store().Trusted(*st, rb.ConfigName, rb.Checksum) != nil {
+	if _, known := st.Configs[rb.ConfigName]; !known || e.store().Trusted(*st, rb.ConfigName, rb.Checksum) != nil {
 		// The next refresh downloads what is needed.
 		e.warn("reboot", "the stored MOF cannot be applied again, waiting for the next refresh", map[string]any{"config_name": rb.ConfigName})
 		return false, e.clearReboot(st)
@@ -226,7 +225,7 @@ func (e *Engine) resume(ctx context.Context, st *state.State) error {
 		out = outcome{checksum: recordedChecksum(st), entry: report.ObservedEntry(nil, nil)}
 		out.fail("lcm_busy", errLCMBusy.Error())
 	} else {
-		a, err := e.applyStored(ctx, st, name, checksum)
+		a, err := e.applyStored(ctx, st, name, checksum, reasonReboot)
 		at.note(a, err)
 		if a == nil {
 			// Not even started: nothing asks for a reboot any more.
