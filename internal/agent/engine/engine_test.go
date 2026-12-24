@@ -461,6 +461,16 @@ func reportHasKey(kvs []report.KeyValue, key string) bool {
 	return false
 }
 
+// reportHas reports whether the additional data holds this key with this value.
+func reportHas(kvs []report.KeyValue, key, value string) bool {
+	for _, kv := range kvs {
+		if kv.Key == key && kv.Value == value {
+			return true
+		}
+	}
+	return false
+}
+
 // mofInDir reports whether a directory contains exactly one .mof file (the
 // <target>.mof the apply script expects). Used to verify the run directory
 // handed to the script holds the MOF.

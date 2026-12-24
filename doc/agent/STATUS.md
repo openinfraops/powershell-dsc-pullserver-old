@@ -26,7 +26,23 @@ One row per task of the correction specification.
 | F12 | done | `dsc-agent install` changes nothing without a valid `config.json`. `EnsureDefaultConfig`, `DefaultTemplate`, `DefaultTemplateJSON` and `placeholderServerURL` are removed with their tests. | `TestInstallWithoutConfigChangesNothing`, `TestReadmeConfigExampleIsValid` | None. |
 | F8 | done | The decision is in `svc/exit.go` (no build tag): a run loop that ends without a stop request is a failure (service-specific code 1) and is logged. A requested stop reports `StopPending` and is clean. The installer calls `SetRecoveryActionsOnNonCrashFailures(true)`. | `TestServiceErrorIsNotCleanStop` | The service on a real node: V-005. |
 | F9 | done | `test/agent-scripts`: stubs with the real property names, `invoke.ps1`, `run.ps1`, `pstest` for Go tests (skipped without PowerShell, failed when `CI` is set). Both CI jobs run `run.ps1`. | all the tests named in F9.6; bench cases listed in F9.2 to F9.4 | The compiled cases (`set-lcm-agent-mode`, `restore-lcm-mode`) were run on Linux with the DSC compiler of PowerShell 7.1; the run with Windows PowerShell 5.1 happens in the Windows CI job, not seen yet. |
+| F10 | partial | More than one name in the answer of the server: nothing is applied or repaired, the state is kept, the report is `Failure` with `DscAgentWarning = multiple-configurations-unsupported`, code `multiple_configurations`. Consistency runs go on. The tests that applied two configurations are rewritten for one. | `TestSeveralConfigurationsRefused`, `TestE2ESeveralConfigurationsRefused` (replaces `TestE2ETwoConfigurations`) | A second configuration bound to a node that already has one is not visible to the agent: see finding 1 below. |
 <!-- end of corrections -->
+
+### Found during the corrections (maintainer decision needed)
+
+1. **A node that already knows its configuration never sees a new binding.** Observed
+   with the real server handlers: after the first pull the agent sends
+   `ClientStatus = [{ConfigurationName: "a", ...}]`, and `processClientStatus`
+   (`internal/dsc/getdscaction_helpers.go`) answers only about the names it receives. It
+   lists the bound names only when `ClientStatus` is empty. Consequences: (a) when the
+   administrator rebinds the node from `a` to `b`, the server goes on answering `OK` for
+   `a` and the node never changes (three cycles observed, `last_run = ok`); (b) a second
+   configuration bound later is not detected, so F10 only acts on a node that has no
+   configuration yet. The LCM does not declare names either and sends an empty
+   `ConfigurationName`; the server then answers for the first bound name. Sending the
+   checksum with an empty name would fix (a) without a server change, but not (b).
+   Not changed: the specification does not cover it.
 
 ## Phase A (T1-T5)
 

@@ -54,197 +54,122 @@ func actionOK(names ...string) *ActionResponse {
 	return &ActionResponse{NodeStatus: "OK", Details: details}
 }
 
-func TestFirstCycleLearnsNamesFromServer(t *testing.T) {
-	pull := &fakePuller{
-		action:      actionGet("a", "b"),
-		mof:         []byte("// mof"),
-		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
-	}
-	e, _, stState := newTestEngineState(t, pull, state.State{
-		Enrolled: true,
-		AgentID:  "agent-1",
-		Configs:  map[string]state.ConfigState{},
-	})
+// fresh is an enrolled node that has never been bound.
+func fresh() state.State {
+	return state.State{Enrolled: true, AgentID: "agent-1", Configs: map[string]state.ConfigState{}}
+}
+
+func TestFirstCycleLearnsNameFromServer(t *testing.T) {
+	pull := &fakePuller{action: actionGet("a"), mof: []byte("// mof"), mofByConfig: map[string]string{"a": "aa11"}}
+	e, _, st := newTestEngineState(t, pull, fresh())
 	if err := e.Run(context.Background()); err != nil {
 		t.Fatalf("Run: %v", err)
 	}
-	if len(stState.st.ConfigNames) != 2 || stState.st.ConfigNames[0] != "a" || stState.st.ConfigNames[1] != "b" {
-		t.Fatalf("config names = %v, want [a b]", stState.st.ConfigNames)
-	}
-	if stState.st.Configs["a"].Checksum != "aa11" {
-		t.Fatalf("config a checksum = %q, want aa11", stState.st.Configs["a"].Checksum)
-	}
-	if stState.st.Configs["b"].Checksum != "bb22" {
-		t.Fatalf("config b checksum = %q, want bb22", stState.st.Configs["b"].Checksum)
-	}
-	if stState.st.Configs["a"].Checksum == stState.st.Configs["b"].Checksum {
-		t.Fatalf("the two configurations must have different checksums")
-	}
-	if stState.st.LastRun.Result != state.ResultOK {
-		t.Fatalf("last run result = %q, want ok", stState.st.LastRun.Result)
+	if len(st.st.ConfigNames) != 1 || st.st.ConfigNames[0] != "a" || st.st.Configs["a"].Checksum != "aa11" {
+		t.Fatalf("state = %v %+v, want a -> aa11", st.st.ConfigNames, st.st.Configs)
 	}
 }
 
-func TestSecondCycleSendsPerConfigChecksums(t *testing.T) {
+// TestSecondCycleSendsChecksum: the second cycle sends the checksum of the bound
+// configuration, and nothing is downloaded when the server says OK.
+func TestSecondCycleSendsChecksum(t *testing.T) {
 	pull := &fakePuller{
-		actionQueue: []*ActionResponse{actionGet("a", "b"), actionOK("a", "b")},
+		actionQueue: []*ActionResponse{actionGet("a"), actionOK("a")},
 		mof:         []byte("// mof"),
-		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
+		mofByConfig: map[string]string{"a": "aa11"},
 	}
-	e, _, _ := newTestEngineState(t, pull, state.State{
-		Enrolled: true,
-		AgentID:  "agent-1",
-		Configs:  map[string]state.ConfigState{},
-	})
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#1: %v", err)
-	}
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#2: %v", err)
-	}
-	// The second cycle's GetDscAction must carry one entry per bound config with
-	// that config's own checksum.
-	if len(pull.sentStatuses) != 2 {
-		t.Fatalf("sent statuses = %+v, want 2 entries", pull.sentStatuses)
-	}
-	if pull.sentStatuses[0].ConfigurationName != "a" || pull.sentStatuses[0].Checksum != "aa11" {
-		t.Fatalf("status[0] = %+v, want {a aa11}", pull.sentStatuses[0])
-	}
-	if pull.sentStatuses[1].ConfigurationName != "b" || pull.sentStatuses[1].Checksum != "bb22" {
-		t.Fatalf("status[1] = %+v, want {b bb22}", pull.sentStatuses[1])
-	}
-	for _, s := range pull.sentStatuses {
-		if s.ChecksumAlgorithm != "SHA-256" {
-			t.Fatalf("checksum algorithm = %q, want SHA-256", s.ChecksumAlgorithm)
+	e, script, _ := newTestEngineState(t, pull, fresh())
+	for i := 1; i <= 2; i++ {
+		if err := e.Run(context.Background()); err != nil {
+			t.Fatalf("Run#%d: %v", i, err)
 		}
 	}
-}
-
-func TestSecondCycleNoDownloadWhenServerSaysOK(t *testing.T) {
-	pull := &fakePuller{
-		actionQueue: []*ActionResponse{actionGet("a", "b"), actionOK("a", "b")},
-		mof:         []byte("// mof"),
-		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
+	want := ClientStatus{ConfigurationName: "a", Checksum: "aa11", ChecksumAlgorithm: "SHA-256"}
+	if len(pull.sentStatuses) != 1 || pull.sentStatuses[0] != want {
+		t.Fatalf("sent statuses = %+v, want %+v", pull.sentStatuses, want)
 	}
-	e, script, _ := newTestEngineState(t, pull, state.State{
-		Enrolled: true,
-		AgentID:  "agent-1",
-		Configs:  map[string]state.ConfigState{},
-	})
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#1: %v", err)
-	}
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#2: %v", err)
-	}
-	// Only the first cycle downloads/applies both configs; the second says OK.
-	if pull.contentCalls != 2 {
-		t.Fatalf("content calls = %d, want 2 (no re-download on OK)", pull.contentCalls)
-	}
-	if script.applyCount != 2 {
-		t.Fatalf("apply count = %d, want 2", script.applyCount)
+	if pull.contentCalls != 1 || script.applyCount != 1 {
+		t.Fatalf("downloads = %d, applies = %d, want 1 and 1", pull.contentCalls, script.applyCount)
 	}
 }
 
-func TestServerChangesOneConfig(t *testing.T) {
-	pull := &fakePuller{
-		actionQueue: []*ActionResponse{actionGet("a", "b"), {
-			NodeStatus: "Apply",
-			Details:    []ActionDetail{{ConfigurationName: "a", Status: "OK"}, {ConfigurationName: "b", Status: "GetConfiguration"}},
-		}},
-		mof:         []byte("// mof"),
-		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
-	}
-	e, _, stState := newTestEngineState(t, pull, state.State{
-		Enrolled: true,
-		AgentID:  "agent-1",
-		Configs:  map[string]state.ConfigState{},
-	})
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#1: %v", err)
-	}
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#2: %v", err)
-	}
-	// Only b is downloaded again; a's applied checksum is untouched.
-	if pull.contentCalls != 3 {
-		t.Fatalf("content calls = %d, want 3 (a,b first cycle + b second)", pull.contentCalls)
-	}
-	if stState.st.Configs["a"].Checksum != "aa11" {
-		t.Fatalf("config a checksum changed to %q, want aa11", stState.st.Configs["a"].Checksum)
-	}
-	if stState.st.Configs["b"].Checksum != "bb22" {
-		t.Fatalf("config b checksum = %q, want bb22", stState.st.Configs["b"].Checksum)
-	}
-}
-
-func TestFailureOfOneConfigKeepsOther(t *testing.T) {
-	pull := &fakePuller{
-		action:      actionGet("a", "b"),
-		mof:         []byte("// mof"),
-		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
-	}
-	e, script, stState := newTestEngineState(t, pull, state.State{
-		Enrolled:    true,
-		AgentID:     "agent-1",
-		ConfigNames: []string{"a", "b"},
-		Configs: map[string]state.ConfigState{
-			"a": {Checksum: "cc33"},
-			"b": {Checksum: "dd44"},
-		},
-	})
-	// The first apply (config a) fails; the second (config b) succeeds.
-	script.applyErrs = []error{errors.New("apply a failed"), nil}
-
+func TestFailedApplyKeepsPreviousChecksum(t *testing.T) {
+	st0 := fresh()
+	st0.ConfigNames = []string{"a"}
+	st0.Configs["a"] = state.ConfigState{Checksum: "cc33"}
+	pull := &fakePuller{action: actionGet("a"), mof: []byte("// mof"), mofByConfig: map[string]string{"a": "aa11"}}
+	e, script, st := newTestEngineState(t, pull, st0)
+	script.applyErr = errors.New("apply a failed")
 	if err := e.Run(context.Background()); err == nil {
-		t.Fatalf("Run must fail when a configuration failed to apply")
+		t.Fatalf("Run must fail when the configuration failed to apply")
 	}
-	// a keeps its old applied checksum and records the failed one; b is updated.
-	if stState.st.Configs["a"].Checksum != "cc33" {
-		t.Fatalf("config a checksum = %q, want old cc33", stState.st.Configs["a"].Checksum)
+	got := st.st.Configs["a"]
+	if got.Checksum != "cc33" || got.LastFailedChecksum != "aa11" || got.LastError == "" {
+		t.Fatalf("config a = %+v, want the old checksum and the recorded failure", got)
 	}
-	if stState.st.Configs["a"].LastFailedChecksum != "aa11" {
-		t.Fatalf("config a last-failed checksum = %q, want aa11", stState.st.Configs["a"].LastFailedChecksum)
-	}
-	if stState.st.Configs["a"].LastError == "" {
-		t.Fatalf("config a must record a last error")
-	}
-	if stState.st.Configs["b"].Checksum != "bb22" {
-		t.Fatalf("config b checksum = %q, want bb22", stState.st.Configs["b"].Checksum)
-	}
-	if stState.st.LastRun.Result != state.ResultFailed {
-		t.Fatalf("last run result = %q, want failed", stState.st.LastRun.Result)
-	}
-	if pull.report == nil || pull.report.Status != "Failure" {
-		t.Fatalf("report must be Failure, got %+v", pull.report)
+	if st.st.LastRun.Result != state.ResultFailed || pull.report.Status != "Failure" {
+		t.Fatalf("result = %q, wire = %q", st.st.LastRun.Result, pull.report.Status)
 	}
 }
 
-func TestServerDropsAConfig(t *testing.T) {
+// TestServerReplacesTheConfig: when the server binds another configuration, the
+// state of the former one is dropped.
+func TestServerReplacesTheConfig(t *testing.T) {
 	pull := &fakePuller{
-		actionQueue: []*ActionResponse{actionGet("a", "b"), actionGet("a")},
+		actionQueue: []*ActionResponse{actionGet("a"), actionGet("b")},
 		mof:         []byte("// mof"),
 		mofByConfig: map[string]string{"a": "aa11", "b": "bb22"},
 	}
-	e, _, stState := newTestEngineState(t, pull, state.State{
-		Enrolled: true,
-		AgentID:  "agent-1",
-		Configs:  map[string]state.ConfigState{},
-	})
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#1: %v", err)
+	e, _, st := newTestEngineState(t, pull, fresh())
+	for i := 1; i <= 2; i++ {
+		if err := e.Run(context.Background()); err != nil {
+			t.Fatalf("Run#%d: %v", i, err)
+		}
 	}
-	if err := e.Run(context.Background()); err != nil {
-		t.Fatalf("Run#2: %v", err)
+	if _, ok := st.st.Configs["a"]; ok || len(st.st.ConfigNames) != 1 || st.st.Configs["b"].Checksum != "bb22" {
+		t.Fatalf("state = %v %+v, want only b", st.st.ConfigNames, st.st.Configs)
 	}
-	if len(stState.st.ConfigNames) != 1 || stState.st.ConfigNames[0] != "a" {
-		t.Fatalf("config names = %v, want [a]", stState.st.ConfigNames)
+}
+
+// TestSeveralConfigurationsRefused: nothing is applied or repaired, the state stays
+// as it was, the report says why, consistency runs go on, and the node comes back to
+// normal when the server returns one configuration again (F10).
+func TestSeveralConfigurationsRefused(t *testing.T) {
+	mof := []byte("// mof a")
+	cs := sha256Hex(mof)
+	st0 := fresh()
+	st0.ConfigNames = []string{"a"}
+	st0.Configs["a"] = state.ConfigState{Checksum: cs}
+	pull := &fakePuller{actionQueue: []*ActionResponse{actionGet("a", "b"), actionOK("a", "b"), actionOK("a", "a")}, mof: mof, mofChecksum: cs}
+	e, script, st := newTestEngineState(t, pull, st0)
+	// An altered stored MOF: even a repair must not happen.
+	if _, err := writeMOFFilePath(t, e, "a", cs, []byte("// altered")); err != nil {
+		t.Fatal(err)
 	}
-	if _, ok := stState.st.Configs["b"]; ok {
-		t.Fatalf("config b must be dropped from Configs when the server stops listing it")
+	for _, name := range []string{"GetConfiguration", "OK"} {
+		if err := e.Run(context.Background()); err == nil {
+			t.Fatalf("%s: Run must fail", name)
+		}
+		if pull.contentCalls != 0 || script.applyCount != 0 {
+			t.Fatalf("%s: downloads = %d, applies = %d, want none", name, pull.contentCalls, script.applyCount)
+		}
+		if len(st.st.ConfigNames) != 1 || st.st.Configs["a"].Checksum != cs {
+			t.Fatalf("%s: the state changed: %v %+v", name, st.st.ConfigNames, st.st.Configs)
+		}
+		if pull.report.Status != "Failure" || st.st.LastRun.ErrorCode != "multiple_configurations" {
+			t.Fatalf("%s: wire = %q, code = %q", name, pull.report.Status, st.st.LastRun.ErrorCode)
+		}
+		if !reportHas(pull.report.AdditionalData, "DscAgentWarning", "multiple-configurations-unsupported") {
+			t.Fatalf("%s: no marker: %+v", name, pull.report.AdditionalData)
+		}
 	}
-	if stState.st.Configs["a"].Checksum != "aa11" {
-		t.Fatalf("config a checksum = %q, want aa11", stState.st.Configs["a"].Checksum)
+	script.testResult = TestResult{InDesiredState: true}
+	if err := e.RunConsistency(context.Background()); err != nil || pull.report.Status != "Success" {
+		t.Fatalf("consistency run: %v, wire = %q", err, pull.report.Status)
+	}
+	// One name again (listed twice): back to normal, the altered MOF is repaired.
+	if err := e.Run(context.Background()); err != nil || pull.report.Status != "Success" || script.applyCount != 1 {
+		t.Fatalf("one configuration again: err = %v, wire = %q, applies = %d", err, pull.report.Status, script.applyCount)
 	}
 }
 
@@ -281,22 +206,15 @@ func TestReapplyCurrentRemovesEveryRunDir(t *testing.T) {
 	e, script, _ := newTestEngineState(t, pull, state.State{
 		Enrolled:    true,
 		AgentID:     "agent-1",
-		ConfigNames: []string{"a", "b"},
-		Configs: map[string]state.ConfigState{
-			"a": {Checksum: "aa11"},
-			"b": {Checksum: "bb22"},
-		},
+		ConfigNames: []string{"a"},
+		Configs:     map[string]state.ConfigState{"a": {Checksum: "aa11"}},
 	})
 	e.Config.Policy.ConfigurationMode = "ApplyAndAutoCorrect"
 	script.testResult = TestResult{InDesiredState: false}
 
-	// Place the stored MOFs so the drift path can copy them (each under its own
-	// checksum so the layout paths resolve).
+	// Place the stored MOF so the drift path can copy it.
 	if _, err := writeMOFFilePath(t, e, "a", "aa11", []byte("// mof a")); err != nil {
 		t.Fatalf("write mof a: %v", err)
-	}
-	if _, err := writeMOFFilePath(t, e, "b", "bb22", []byte("// mof b")); err != nil {
-		t.Fatalf("write mof b: %v", err)
 	}
 	if err := e.RunConsistency(context.Background()); err != nil {
 		t.Fatalf("RunConsistency: %v", err)

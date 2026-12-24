@@ -108,6 +108,12 @@ The config file is `C:\ProgramData\DscAgent\config.json` (overridable with
 - `server_url` must be HTTPS.
 - `proxy.url` empty means **no proxy**. The proxy comes only from this config,
   never from WinHTTP or the per-user proxy.
+- **One configuration per node.** `Start-DscConfiguration` replaces the current
+  configuration of the node, so two configurations cannot both stay enforced. When the
+  server returns more than one for a node, the agent applies none, keeps the one that
+  is applied, goes on checking it, and reports `Failure` with
+  `DscAgentWarning = multiple-configurations-unsupported`. Partial configurations are
+  not supported either.
 - The registration key is **never** stored in the config, the state file or the
   logs. It is held only as a machine-DPAPI-protected pending file until
   enrolment succeeds, then destroyed.

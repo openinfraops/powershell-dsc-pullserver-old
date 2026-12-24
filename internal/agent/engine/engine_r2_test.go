@@ -72,10 +72,7 @@ func TestUnknownStatusAddsWarningMarker(t *testing.T) {
 	pull := &fakePuller{
 		action: &ActionResponse{
 			NodeStatus: "Apply",
-			Details: []ActionDetail{
-				{ConfigurationName: "web", Status: "Bogus"},
-				{ConfigurationName: "other", Status: "AlsoBogus"},
-			},
+			Details:    []ActionDetail{{ConfigurationName: "web", Status: "Bogus"}},
 		},
 		mof: []byte("// mof"),
 	}

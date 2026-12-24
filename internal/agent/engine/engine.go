@@ -245,6 +245,9 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	if err := validateActionNames(action); err != nil {
 		return err
 	}
+	if several(action.Details) {
+		return e.refuseSeveral(ctx, st, jobID, start, state.RunTypeRefresh)
+	}
 	if len(action.Details) > 0 {
 		// Learn/refresh the bound names and drop any Configs entry no longer bound
 		// (R1). Files are not deleted here; retention (R5) handles cleanup.
@@ -273,6 +276,38 @@ func (e *Engine) runRefresh(ctx context.Context, st *state.State, jobID string, 
 	// it. Other pending reboots are reported, never acted on (review S5).
 	if e.shouldReboot(rep) {
 		st.LastRun.Result = state.ResultReboot
+	}
+	return e.recordOutcome(st, out)
+}
+
+// several reports whether the server returned more than one configuration name.
+func several(details []ActionDetail) bool {
+	for _, d := range details {
+		if d.ConfigurationName != details[0].ConfigurationName {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseSeveral reports a node that is bound to several configurations.
+// Start-DscConfiguration replaces the current configuration of the node: applying
+// two would leave only the last one enforced and tested. This version supports one
+// (F10): nothing is applied or repaired and the state is kept as it is.
+func (e *Engine) refuseSeveral(ctx context.Context, st *state.State, jobID string, start time.Time, runType string) error {
+	out := outcome{checksum: recordedChecksum(st)}
+	out.fail("multiple_configurations", "the server returned several configurations for this node; the agent supports one")
+	if out.checksum != "" {
+		out.entry = observedEntry(nil, nil)
+	}
+	e.warn("apply", "several configurations are bound to this node, nothing is done", nil)
+	res := report.Result{JobId: jobID, OperationType: "Initial"}
+	if runType == state.RunTypeConsistency {
+		res.OperationType = "Consistency"
+	}
+	res.AdditionalData = append(res.AdditionalData, report.KeyValue{Key: "DscAgentWarning", Value: "multiple-configurations-unsupported"})
+	if err := e.deliverReport(ctx, st.AgentID, e.buildReport(st, start, res, out)); err != nil {
+		return fmt.Errorf("engine: send report: %w", err)
 	}
 	return e.recordOutcome(st, out)
 }
@@ -424,6 +459,9 @@ func (e *Engine) runConsistency(ctx context.Context, st *state.State, jobID stri
 	if e.Config.Policy.ConfigurationMode == "ApplyOnly" {
 		e.debug("consistency", "ApplyOnly: consistency check skipped", nil)
 		return nil
+	}
+	if len(st.ConfigNames) > 1 {
+		return e.refuseSeveral(ctx, st, jobID, start, state.RunTypeConsistency)
 	}
 	var at applyAttempts
 	out := e.checkOutcome(ctx, st, &at)
